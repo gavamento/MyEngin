@@ -61,6 +61,7 @@
 #include "Engine/Engine/Animation/AnimatorControllerSelfTest.h"
 #include "Engine/Engine/Animation/SkeletonSelfTest.h"
 #include "Engine/Engine/App/EngineCliSelfTest.h"
+#include "Engine/Engine/App/ProjectSelfTest.h"
 #include "Engine/Engine/App/ProjectSettingsFileSelfTest.h"
 #include "Engine/Engine/Asset/AssetDatabaseSelfTest.h"
 #include "Engine/Engine/Asset/CookedCacheSelfTest.h"
@@ -209,6 +210,7 @@ const SelfTestSuite kSuites[] = {
     { "tag", mye::RunTagSelfTest, SelfTestTier::Fast, "汎用タグ / RT のタグフィルタ / シェーダキャッシュ" },
     { "waterwave", mye::RunWaterWaveSelfTest, SelfTestTier::Fast, "三角関数 (Gerstner波) による水面波" },
     { "enginecli", mye::RunEngineCliSelfTest, SelfTestTier::Fast, "両 Main 共通の CLI フラグ表" },
+    { "project", mye::RunProjectSelfTest, SelfTestTier::Fast, "起動シーンの決め方: マニフェスト / 配布物の boot_scene.json / main.scene.json" },
     { "projectsettingsfile", mye::RunProjectSettingsFileSelfTest, SelfTestTier::Fast, "project_settings.json: 他キーの保持 / 壊れたファイルは上書きしない" },
     { "projectshaderproperties", mye::RunProjectShaderPropertiesSelfTest, SelfTestTier::Fast, "M78a: Properties DSL パース/パック" },
     { "projecteffectrunner", mye::RunProjectEffectRunnerSelfTest, SelfTestTier::Fast, "M78b: ポスト挿入点・ソート" },

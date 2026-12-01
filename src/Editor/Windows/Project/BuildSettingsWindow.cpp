@@ -15,6 +15,7 @@
 #include "Editor/App/ChildProcess.h"
 #include "Engine/Core/Localization/Localization.h"
 #include "Engine/Core/Diagnostics/Log.h"
+#include "Engine/Engine/App/Project.h"
 #include "Engine/Engine/Asset/CookedCache.h"
 #include "Engine/Engine/Asset/TerrainAsset.h"
 #include "Engine/Engine/Asset/AssetDatabase.h"
@@ -51,6 +52,29 @@ std::wstring LowerExt(const fs::path& p)
 // 音声 (.mpcm) は起動時走査が済ませている — cooked ディレクトリごと同梱するので追加作業なし。
 // 地形 (.mterr、M58a) は「シーンに置かれていなければ誰もロードしない」ので、ここで
 // 明示的に焼く必要がある。焼き忘れは配布物にだけ現れて --package を叩かない限り再現しない
+namespace {
+
+// 起動シーンの既定値 (scenes\ からの相対名)。開発時に開くシーン = project.mye.json の bootScene に合わせる。
+// マニフェストが無い (エンジンのリポジトリをそのまま開いた) / scenes\ の外を指す / ファイルが無い → main.scene.json
+std::string DefaultBootSceneName(const EngineContext& ctx)
+{
+    const std::string fallback = "main.scene.json";
+    const std::string prefix = "scenes/";
+    ProjectManifest manifest;
+    if (ctx.projectRoot.empty() || !LoadProjectManifest(ctx.projectRoot, manifest)
+        || manifest.bootScene.compare(0, prefix.size(), prefix) != 0) {
+        return fallback;
+    }
+    const std::string name = manifest.bootScene.substr(prefix.size());
+    std::error_code ec;
+    if (!fs::exists(fs::path(ctx.assetsRoot) / L"scenes" / Utf8ToWide(name), ec)) {
+        return fallback;
+    }
+    return name;
+}
+
+} // namespace
+
 bool BuildSettingsWindow::StageCookWarm(EngineContext& ctx, std::string& detail)
 {
     if (!CookedCache::Enabled()) {
@@ -294,25 +318,20 @@ bool BuildSettingsWindow::StageCopy(EngineContext& ctx, std::string& detail)
         MYE_LOG_INFO("[build] bundled %d cooked file(s) + sealed marker", cooked);
     }
 
-    // 3) ブートシーンを main.scene.json として配置 (Runtime は既定でこれを読む)
+    // 3) 起動シーンを配布物へ伝える: assets\boot_scene.json に名前を書く (読む側は ResolveStartScenePath)。
+    // シーン自体は 2) で元の名前のままコピー済み。main.scene.json という名前でコピーし直すことはしない —
+    // プロジェクトに別の main.scene.json があると上書きで消えるため (Project.h の注記)
+    if (!bootSceneChosen_) {
+        bootScene_ = DefaultBootSceneName(ctx); // CLI で --package-boot を省いた場合もここで決まる
+    }
     const fs::path chosen = assetsSrc / L"scenes" / Utf8ToWide(bootScene_);
-    const fs::path bootDst = out / L"assets" / L"scenes" / L"main.scene.json";
     if (!fs::exists(chosen, ec)) {
         detail = "boot scene not found";
         return false;
     }
-    if (chosen.filename() != L"main.scene.json" && !copyFile(chosen, bootDst)) {
-        detail = "boot scene copy failed";
+    if (!SavePackagedBootScene((out / L"assets").wstring(), "scenes/" + bootScene_)) {
+        detail = "boot scene file write failed";
         return false;
-    }
-    // ブートシーンの .meta (GUID) も main.scene.json の隣へ。無いと配布先の初回起動が新しい .meta を
-    // 作り、content_manifest.json を焼いた時点の assets と中身が変わってしまう
-    if (chosen.filename() != L"main.scene.json") {
-        const fs::path chosenMeta = fs::path(chosen.wstring() + L".meta");
-        if (fs::exists(chosenMeta, ec) && !copyFile(chosenMeta, fs::path(bootDst.wstring() + L".meta"))) {
-            detail = "boot scene meta copy failed";
-            return false;
-        }
     }
 
     // M81c: content_manifest.json を配布物の assets 直下へ焼く。接続時の contentHash はこれを読むだけで
@@ -481,6 +500,7 @@ void BuildSettingsWindow::StartCliPackage(const std::wstring& outDir, bool dds, 
     zipOutput_ = zip;
     if (!bootScene.empty()) {
         bootScene_ = bootScene;
+        bootSceneChosen_ = true;
     }
     results_.clear();
     status_.clear();
@@ -676,6 +696,9 @@ void BuildSettingsWindow::OnImGui(EngineContext& ctx)
         // 既定の出力先 = リポジトリ直下 (assets の親) \dist
         const std::wstring def = (fs::path(ctx.assetsRoot).parent_path() / L"dist").wstring();
         std::snprintf(outputDir_, sizeof(outputDir_), "%s", WideToUtf8(def).c_str());
+        if (!bootSceneChosen_) {
+            bootScene_ = DefaultBootSceneName(ctx);
+        }
         init_ = true;
     }
     if (!ImGui::Begin(Tr(StrId::Win_BuildSettings), &open)) {
@@ -716,6 +739,7 @@ void BuildSettingsWindow::OnImGui(EngineContext& ctx)
         for (const std::string& s : scenes) {
             if (ImGui::Selectable(s.c_str(), s == bootScene_)) {
                 bootScene_ = s;
+                bootSceneChosen_ = true;
             }
         }
         ImGui::EndCombo();

@@ -934,6 +934,13 @@ bool RunSessionSelfTest()
         fs::create_directories(root / L"scripts" / L"Generated", ec);
         put(L"scripts\\Generated\\Schema.cs", "// regenerated at every start");
         check(hashNow() == base, "P3: the engine-generated scripts\\Generated\\ output is not hashed");
+        put(L"boot_scene.json", "{\"bootScene\":\"scenes/main.scene.json\"}");
+        const uint64_t withBoot = hashNow();
+        put(L"boot_scene.json.meta", "generated at first run");
+        check(withBoot != base && hashNow() == withBoot,
+              "P3: the packaged boot_scene.json is hashed, the .meta the first run adds to it is not");
+        fs::remove(root / L"boot_scene.json", ec);
+        fs::remove(root / L"boot_scene.json.meta", ec);
 
         put(L"hero.prefab", "prefaB");
         const uint64_t afterPrefab = hashNow();

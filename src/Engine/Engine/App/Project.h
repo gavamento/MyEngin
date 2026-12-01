@@ -38,4 +38,22 @@ bool SaveProjectManifest(const std::wstring& root, const ProjectManifest& m);
 // bootScene を assets 配下の絶対パス (バックスラッシュ区切り) に解決する
 std::wstring ProjectBootScenePath(const std::wstring& root, const ProjectManifest& m);
 
+// ---- 配布物の起動シーン ----
+// 配布物 (Build Settings / --package の出力) にはマニフェストが無いので、起動シーンは
+// <assets>\boot_scene.json の {"bootScene": "scenes/xxx.scene.json"} で伝える (assets 相対、スラッシュ区切り)。
+// 以前は選んだシーンを main.scene.json という名前でコピーしていたが、プロジェクトに別の
+// main.scene.json があると上書きで消えた (タイトル → 本編のような複数シーンの配布ができなかった)。
+// 開発時 (--project) はマニフェストの bootScene が正本で、このファイルは読まない
+constexpr const wchar_t* kPackagedBootFile = L"boot_scene.json";
+
+bool SavePackagedBootScene(const std::wstring& assetsRoot, const std::string& bootScene);
+// ファイルが無い / 読めない / bootScene が assets 相対の *.scene.json でない (絶対パス・".." を含む) → false
+bool LoadPackagedBootScene(const std::wstring& assetsRoot, std::string& outBootScene);
+
+// 引数でシーンを指定しない起動が開くシーン (絶対パス)。Runtime / ヘッドレス共通の決め方はこの 1 本:
+//   1. projectRoot のマニフェストの bootScene (開発時)
+//   2. assets\boot_scene.json が指すシーン (配布物)。指す先が無ければ WARN を出して 3 へ
+//   3. assets\scenes\main.scene.json (エンジン同梱のデモと、boot_scene.json を持たない古い配布物)
+std::wstring ResolveStartScenePath(const std::wstring& assetsRoot, const std::wstring& projectRoot);
+
 } // namespace mye

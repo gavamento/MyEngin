@@ -16,6 +16,7 @@
 
 #include "Engine/Core/Diagnostics/Log.h"
 #include "Engine/Core/Util/Hash.h"
+#include "Engine/Engine/App/Project.h"
 #include "Engine/Engine/Replay/Replay.h"
 #include "Engine/Engine/Replay/SimSnapshot.h"
 #include "Engine/Platform/Input.h"
@@ -184,6 +185,7 @@ bool CollectContentEntries(const std::wstring& assetsRoot, std::vector<ContentEn
     }
     bool ok = true;
     const std::string manifestKey = AsciiLower(WideToUtf8(kContentManifestName));
+    const std::string bootMetaKey = AsciiLower(WideToUtf8(kPackagedBootFile)) + ".meta";
     for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
          !ec && it != end; it.increment(ec)) {
         if (!it->is_regular_file(ec)) {
@@ -203,6 +205,11 @@ bool CollectContentEntries(const std::wstring& assetsRoot, std::vector<ContentEn
         e.path = AsciiLower(WideToUtf8(p.lexically_relative(root).generic_wstring()));
         if (e.path == manifestKey || e.path == manifestKey + ".meta") {
             continue; // manifest 自身は対象に入れない (自己参照になる)。AssetDatabase が付ける .meta も同様
+        }
+        if (e.path == bootMetaKey) {
+            // 配布物の boot_scene.json は書き出しのときに作られ、.meta は配布先の初回起動で AssetDatabase が付ける。
+            // その .meta で、焼いた時点の contentHash と食い違わないようにする (boot_scene.json 自身は対象)
+            continue;
         }
         if (e.path.compare(0, kGeneratedScriptsDir.size(), kGeneratedScriptsDir) == 0) {
             continue; // 起動時にエンジンが書き出す派生物 (スキーマ由来の C# 糖衣)。元の schema は対象に入っている

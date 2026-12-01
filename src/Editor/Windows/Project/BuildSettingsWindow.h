@@ -61,7 +61,9 @@ private:
 
     char outputDir_[512] = {};
     std::wstring stagingDir_;
-    std::string bootScene_ = "main.scene.json";
+    std::string bootScene_ = "main.scene.json"; // scenes\ からの相対名
+    // 利用者が選んだ / CLI で渡された。false の間は project.mye.json の bootScene に合わせる
+    bool bootSceneChosen_ = false;
     bool init_ = false;
     bool bundleDotnet_ = true;   // .NET ランタイムを同梱して自己完結配布にする
     bool rebuildScripts_ = true; // 段 1 を実行するか

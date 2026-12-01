@@ -34,11 +34,8 @@ std::wstring PrepareStartScene(EngineContext& ctx, const StartSceneOptions& opti
         // golden が静かに変わる。bat 側で撮影前に消している
         scenePath = ShowcaseScenePath(*showcase, ctx.assetsRoot);
     } else if (scenePath.empty()) {
-        scenePath = ctx.assetsRoot + L"\\scenes\\main.scene.json";
-        ProjectManifest manifest; // ブートシーンはマニフェスト優先 (M26)
-        if (!ctx.projectRoot.empty() && LoadProjectManifest(ctx.projectRoot, manifest)) {
-            scenePath = ProjectBootScenePath(ctx.projectRoot, manifest);
-        }
+        // マニフェスト (開発時) → boot_scene.json (配布物) → main.scene.json の順 (Project.h)
+        scenePath = ResolveStartScenePath(ctx.assetsRoot, ctx.projectRoot);
     }
     // ショーケース材質は無条件で登録する (M50a)。--scene で保存済みショーケースを
     // 直接開く経路でも実体が揃う。フラグでゲートすると、使わない側の材質が常に欠落する
