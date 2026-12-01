@@ -32,7 +32,8 @@ struct TextureImportSettings {
     int32_t srgb = 0;         // 0=auto (ロードサイトのヒント) / 1=on (_SRGB) / 2=off (UNORM)
     int32_t generateMips = 1; // 0=off (mip0 のみ) / 1=on (フルチェーン)
     int32_t compress = 0;     // Cook to DDS: 0=auto (BC1/BC3 自動) / 1=none (RGBA8 非圧縮)
-    int32_t filter = 0;       // Sprite2D のサンプラ: 0=auto (linear) / 1=linear / 2=point
+    int32_t filter = 0;       // Sprite2D のサンプラ: 0=auto (linear) / 1=linear / 2=point。
+                              // UI の画像 (UIElement.texture) は 1 のときだけ linear、0 と 2 は point (UIRenderer)
     int32_t pixelsPerUnit = kDefaultPixelsPerUnit; // 1 ワールド単位あたりの画素数
     std::vector<SpriteSlice> sprites;              // 空 = スライスなし (.meta に書かない)
 

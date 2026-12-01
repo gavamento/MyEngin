@@ -297,6 +297,12 @@ bool RunUISelfTest()
             wsum += q[i].w;
         }
         check(n2 >= 2 && wsum <= 10.0f + 1e-3f, "9slice: oversized border shrinks to fit");
+        // キャンバスを半分に縮小表示: スクリーンの border は 4px、UV はテクスチャの 8px のまま
+        // (スクリーンの値で UV を作ると、角の絵の半分が辺へ引き伸ばされる)
+        const int n3 = Build9Slice(0, 0, 100, 50, 4, 4, 4, 4, 64, 64, q, 0.5f);
+        check(n3 == 9 && approx(q[0].w, 4) && approx(q[0].h, 4) && approx(q[0].u1, 8.0f / 64.0f)
+                  && approx(q[0].v1, 8.0f / 64.0f) && approx(q[8].u0, 1.0f - 8.0f / 64.0f),
+              "9slice: a scaled-down canvas keeps the texture-space border in the uv");
     }
 
     // ---- UINav::FindNext (M35): 方向選択 / 半平面除外 / タイブレーク ----

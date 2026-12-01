@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <DirectXMath.h>
@@ -65,7 +66,7 @@ private:
     };
     struct Batch {
         ID3D11ShaderResourceView* srv = nullptr;
-        bool linear = false; // フォント (TTF) は LINEAR、画像/8x8 は POINT
+        bool linear = false; // フォント (TTF) と .meta で linear を選んだ画像は LINEAR、他の画像/8x8 は POINT
         D3D11_RECT scissor = {}; // クリップ (M51e)。全要素で設定 (クリップ無しは RT 全域)
         uint32_t start = 0;
         uint32_t count = 0;
@@ -80,8 +81,16 @@ private:
     void PushTextInRect(const char* s, float rx, float ry, float rw, float rh, float scale,
                         const DirectX::XMFLOAT4& col, int align, bool wrap);
 
+    // UI の画像を補間あり (LINEAR + ミップ) で描くか。.meta の filter が 1 (linear) の画像だけ true。
+    // auto (0) と point (2) は従来どおり POINT (ドット絵やくっきり見せたい枠はにじませない)。
+    // 文字を焼いた画像のように縮小表示で細い線が消えるものは、.meta で linear を選ぶ
+    bool ImageUsesLinear(AssetID texture);
+
     bool ready_ = false;
     AssetID shader_ = {};
+    // ImageUsesLinear の答えの控え (.meta を毎フレーム読まない)。キーはテクスチャの AssetID。
+    // Shutdown で捨てる。.meta を書き換えた場合は次の起動 (またはデバイス復旧) から効く
+    std::unordered_map<uint64_t, bool> imageLinear_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> cb_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> vb_;
     uint32_t vbCapacity_ = 0;
