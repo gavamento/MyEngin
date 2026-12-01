@@ -2248,8 +2248,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             // キャンバスへの換算は sim 側の uilayout::CanvasOfInput が行う。
             // 基準はバックバッファ = Runtime のゲーム画面そのもの。エディタのゲーム UI は
             // GameView RT に描かれるので、**描画側のキャンバスは GameViewWindow が
-            // 自分の RT から別に解く** — エディタでのスクリプト側ヒットテストは
-            // (マウス座標がメインウィンドウのクライアント px なので) 元から近似 (M75i で直す)
+            // 自分の RT から別に解く** — sim 側は下の RebaseSurfaceToArea で、面とマウスを
+            // Game ビューの画像 (GameMouseArea) に取り直して同じ土俵に揃える
             InputSurface surface;
             surface.w = static_cast<int32_t>(swapChain.Width());
             surface.h = static_cast<int32_t>(swapChain.Height());
@@ -2273,6 +2273,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                 InputRect gameArea;
                 if (app.GameMouseArea(gameArea)) {
                     Input::MaskMouseOutside(ctx.inputs[0], gameArea);
+                    // ゲーム面を Game ビューの画像に取り直す: sim の UI ヒットテストが画像の上の位置で判定する
+                    Input::RebaseSurfaceToArea(ctx.inputs[0], gameArea);
                 }
             }
             liveCharsPending = ctx.inputs[0].charCount;

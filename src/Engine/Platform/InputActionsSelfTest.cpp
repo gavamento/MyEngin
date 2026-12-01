@@ -503,6 +503,26 @@ bool RunInputActionsSelfTest()
         InputSnapshot hidden = base;
         Input::MaskMouseOutside(hidden, InputRect{});
         check(hidden.mouseButtons == 0, "game area: an empty area (view not visible) receives no clicks");
+
+        // エディタの Game ビュー: ゲーム面を画像の矩形に取り直す (UI のヒットテストが画像の上の位置で当たる)
+        InputSnapshot rebased = base;
+        rebased.surfW = 1920;
+        rebased.surfH = 1080;
+        rebased.mouseSurfX = static_cast<float>(base.mouseX);
+        rebased.mouseSurfY = static_cast<float>(base.mouseY);
+        Input::RebaseSurfaceToArea(rebased, area);
+        check(rebased.surfW == 640 && rebased.surfH == 360 && rebased.mouseSurfX == 320.0f
+                  && rebased.mouseSurfY == 150.0f,
+              "game area: the surface becomes the image rect and the mouse is measured from its top-left");
+        check(rebased.mouseX == base.mouseX && rebased.mouseY == base.mouseY
+                  && rebased.mouseButtons == base.mouseButtons,
+              "game area: rebasing keeps the client-px position and the buttons");
+        InputSnapshot notVisible = base;
+        notVisible.surfW = 1920;
+        notVisible.mouseSurfX = 7.0f;
+        Input::RebaseSurfaceToArea(notVisible, InputRect{});
+        check(notVisible.surfW == 1920 && notVisible.mouseSurfX == 7.0f,
+              "game area: an empty area leaves the surface as captured");
     }
 
     // ---- マウス量の持ち越し (2026-09-15、PointerDeltaCarry) ----

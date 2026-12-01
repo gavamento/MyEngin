@@ -152,6 +152,13 @@ public:
     // ★EngineLoop が CaptureSnapshot の**直後**に呼ぶ = .rep の記録と verify / synth の置換より前
     static void MaskMouseOutside(InputSnapshot& s, const InputRect& area);
 
+    // ゲーム面を area に取り直す (エディタの Game ビュー用)。面の寸法を area の大きさに、ゲーム面 px のマウスを
+    // area の左上からの位置にする。エディタのマウス座標はメインウィンドウのクライアント px なので、取り直さないと
+    // sim の UI ヒットテスト (キャンバスへの換算) が Game ビューの画像からずれ、ホバーもクリックも当たらない。
+    // mouseX / mouseY (クライアント px) は触らない。空の area (ビューが見えていない) では何もしない。
+    // ★MaskMouseOutside と同じく CaptureSnapshot の直後に呼ぶ (.rep に載るのは取り直した後の値)
+    static void RebaseSurfaceToArea(InputSnapshot& s, const InputRect& area);
+
 private:
     void SetKey(uint8_t vk, bool down);
 
