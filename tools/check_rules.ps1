@@ -440,6 +440,22 @@ $constGroups = @(
             'assets\shaders\rt_common.hlsli'    = '#\s*define\s+MYE_RT_MAX_LIGHTS\s+(\d+)'
         }
     },
+    # シェーディングモデルの番号は G-Buffer (position.w) と MaterialCB を通って GPU へ流れる。
+    # 数と Forward 専用の境界が食い違うと、光パスが知らない番号を既定 GGX として静かに塗る
+    @{
+        label = 'kShadingModelCount / MYE_SHADING_COUNT'
+        sites = @{
+            'src\Engine\Renderer\Device\ShadingModel.h' = 'constexpr\s+int32_t\s+kShadingModelCount\s*=\s*(\d+)'
+            'assets\shaders\common.hlsli'             = '#\s*define\s+MYE_SHADING_COUNT\s+(\d+)'
+        }
+    },
+    @{
+        label = 'kFirstForwardOnlyShadingModel / MYE_SHADING_FIRST_FORWARD_ONLY'
+        sites = @{
+            'src\Engine\Renderer\Device\ShadingModel.h' = 'constexpr\s+int32_t\s+kFirstForwardOnlyShadingModel\s*=\s*(\d+)'
+            'assets\shaders\common.hlsli'             = '#\s*define\s+MYE_SHADING_FIRST_FORWARD_ONLY\s+(\d+)'
+        }
+    },
     @{
         # HLSL 側は #define ではなくローカル配列の宣言 (SampleShadowCSM の vps[3]) が
         # カスケード数の正体なので、配列長そのものを拾う。

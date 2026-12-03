@@ -9,6 +9,7 @@
 #include "Engine/Renderer/Device/GpuBufferUtil.h" // M46a: バッファ生成ヘルパ (共通化)
 #include "Engine/Renderer/Device/GpuResources.h"
 #include "Engine/Renderer/Device/GraphicsDevice.h"
+#include "Engine/Renderer/Device/ShadingModel.h" // IsForwardOnlyShadingModel
 #include "Engine/Renderer/Mesh/MeshBind.h"
 #include "Engine/Renderer/RayTracing/RtPasses.h" // M46b: RT デバッグ表示
 #include "Engine/Renderer/RayTracing/RtTypes.h"  // M46h: 反射の roughness しきい値
@@ -689,6 +690,9 @@ struct DeferredPath::DeferredFrame {
     // M79 sub-03: GBuffer から除外した不透明サーフェスの queue.opaque 添字。
     // RenderGeometry が集め、RenderSurfaceForward (2.65) がここから読んで描く
     std::vector<size_t> surfaceOpaqueIdx;
+    // Forward 専用シェーディングモデル (ShadingModel.h) の不透明アイテムの queue.opaque 添字。
+    // RenderGeometry が集め、RenderForwardOnlyOpaque (2.66) が forward_lit で描く
+    std::vector<size_t> forwardOnlyOpaqueIdx;
     // ---- 1.5) - 1.7) で決まる ----
     bool ssaoOn = false;
     bool ssrWanted = false;
@@ -765,6 +769,9 @@ void DeferredPath::Render(GraphicsDevice& device, const RenderView& view, const 
     RenderSky(device, view, shaders, f);                    // 2.5)
     RenderSsr(device, view, shaders, f);                    // 2.6)
     RenderSurfaceForward(device, view, queue, resources, shaders, f); // 2.65) M79 sub-03
+    // 2.66) Forward 専用シェーディングモデルの不透明。**水面より前** — 水面は深度を書かないので、
+    //       後に描くと水面の下にある物体が水面の上へ上描きされる
+    RenderForwardOnlyOpaque(view, queue, resources, shaders, f);
     water_.Render(device, shaders, view, resources, perFrameCB_.Get(),
                   f.rtReflBound ? f.rtRefl.filtered : nullptr); // 2.7) 水面 (perFrameCB と RT反射テクスチャを渡す)
     RenderTransparent(device, view, queue, resources, shaders, f);  // 3)
@@ -974,6 +981,22 @@ void DeferredPath::RenderGeometry(GraphicsDevice& device, const RenderView& view
                                  "skinned GBuffer shader (material=0x%llx)",
                                  static_cast<unsigned long long>(item.material.value));
                 }
+            }
+            // Forward 専用シェーディングモデルは GBuffer に書かず、光パス後に forward_lit で描く。
+            // ★スキンは forward_lit にスキニングが無いので GBuffer に残す — 光パスも同じ BRDF
+            //   (common.hlsli の ApplyLightingModel) を持つので、追加パラメータの要らないモデルは
+            //   そのまま正しく塗れる。インスタンス run の先頭なら run ごと移す (run は同じ material)
+            if (IsForwardOnlyShadingModel(mat->shadingModel) && !(item.bones != nullptr && item.boneCount > 0)) {
+                size_t count = 1;
+                if (nextRun < runs_.size() && runs_[nextRun].first == idx) {
+                    count = runs_[nextRun].count;
+                    ++nextRun;
+                }
+                for (size_t k = 0; k < count; ++k) {
+                    f.forwardOnlyOpaqueIdx.push_back(idx + k);
+                }
+                idx += count - 1;
+                continue;
             }
             GbufferCmd cmd;
             cmd.first = idx;
@@ -1713,44 +1736,12 @@ void DeferredPath::RenderTransparent(GraphicsDevice& device, const RenderView& v
 {
     ID3D11DeviceContext* dc = f.dc;
     const bool wire = f.wire;
-    const bool froxelBound = f.froxelBound;
-    const bool acousticBound = f.acousticBound;
-    ID3D11Buffer* cbs[2] = { perFrameCB_.Get(), perObjectCB_.Get() };
-    ID3D11Buffer* matCbs[1] = { materialCB_.Get() };
     if (!queue.transparent.empty()) {
         dc->OMSetRenderTargets(1, &view.rtv, view.dsv);
         // 直前の水面 (WaterPass) が Cull None を残すので、ワイヤ表示でなくても必ず張り直す
         // (M40b: 透明メッシュもワイヤ表示)
         dc->RSSetState(wire ? rasterizerWire_.Get() : rasterizer_.Get());
-        // forward_lit はシャドウ t1 / IBL t3-5 / 局所シャドウアトラス t6 /
-        // フロクセル積分結果 t7 / 音響の残光 t8 / 見通しビット t9 を参照 (M38c + M54e + M57e + M65e)。
-        // s0 は光パスで IBL 用に差し替えたのでマテリアル用 (異方性) に戻す。
-        // s1 (比較サンプラ = アトラスと CSM で共有) と s2 (IBL。froxel も流用) は
-        // フレーム頭で bind 済み。
-        // ★スロットを足したら**本数も増やすこと** (増やし忘れると透明メッシュだけが
-        //   前段の光パスが残したもの、または null を読む = 影が出ない/霧が抜ける)
-        ID3D11ShaderResourceView* fwdSrvs[9] = { view.shadowSRV,      nullptr,
-                                                 view.iblIrradiance,  view.iblPrefiltered,
-                                                 view.iblBrdfLut,     view.shadowAtlasSRV,
-                                                 froxelBound ? view.froxelSRV : nullptr,
-                                                 acousticBound ? view.acousticSRV : nullptr,
-                                                 acousticBound ? view.acousticFrontSRV : nullptr };
-        static_assert(froxel::kForwardSrvSlot == 7, "froxel の Forward SRV は統合契約 予約 2 の t7");
-        static_assert(acoustic::kGlowForwardSrvSlot == 8, "音響の Forward SRV は t8 (M65e で 7->8)");
-        static_assert(acoustic::kFrontForwardSrvSlot == 9, "解析的な波面の Forward SRV は t9 (8->9)");
-        // M79 sub-05 round 2: サーフェス色エントリの描画後、次の forward_lit 透明アイテムのために
-        // このバインド一式 (b0-b2 / t1-t9 / s0) を戻す。ForwardPath::DrawUnits の
-        // restoreForwardLitBindings と同じ役目
-        auto bindForwardLitFixed = [&]() {
-            dc->PSSetShaderResources(1, 9, fwdSrvs);
-            // s1/s2 も戻す: 水面 (WaterPass) が同じスロットに自前のサンプラを張る
-            ID3D11SamplerState* matSamplers[3] = { sampler_.Get(), shadowSampler_.Get(), iblSampler_.Get() };
-            dc->PSSetSamplers(0, 3, matSamplers);
-            dc->VSSetConstantBuffers(0, 2, cbs);
-            dc->PSSetConstantBuffers(0, 2, cbs);
-            dc->PSSetConstantBuffers(2, 1, matCbs); // forward_lit の MaterialParams
-        };
-        bindForwardLitFixed();
+        BindForwardLitTail(view, f);
         dc->OMSetDepthStencilState(depthTransparent_.Get(), 0);
         dc->OMSetBlendState(blendAlpha_.Get(), nullptr, 0xFFFFFFFFu);
 
@@ -1770,33 +1761,13 @@ void DeferredPath::RenderTransparent(GraphicsDevice& device, const RenderView& v
                 DrawSurfaceTransparentItem(device, item, *mat, *mesh, *surf, shaders, resources, view);
                 // M79 sub-06: doubleSided (Cull None) は描画直後に既定ラスタライザへ戻す
                 dc->RSSetState(wire ? rasterizerWire_.Get() : rasterizer_.Get());
-                bindForwardLitFixed(); // 次の forward_lit 透明アイテムのためにバインドを戻す
+                BindForwardLitTail(view, f); // 次の forward_lit 透明アイテムのためにバインドを戻す (M79 sub-05 round 2)
                 boundShader = 0;       // 次のアイテムで確実に IA/VS/PS を再バインドさせる
                 bound = MeshBindState{};
                 continue;
             }
 
-            ShaderProgram* prog = shaders.Get(mat->shader);
-            if (!prog || !prog->valid) {
-                continue;
-            }
-            if (mat->shader.value != boundShader) {
-                dc->IASetInputLayout(prog->inputLayout.Get());
-                dc->VSSetShader(prog->vs.Get(), nullptr, 0);
-                dc->PSSetShader(prog->ps.Get(), nullptr, 0);
-                boundShader = mat->shader.value;
-            }
-            // 透明後段は forward_lit をそのまま使う = ノーマルマップは Forward と同じ t2
-            BindMaterialTextures(dc, resources.textures, *mat, kForwardNormalSlot, bound);
-            BindMeshBuffers(dc, *mesh, item.mesh, bound);
-            PerObjectCB po = {};
-            XMStoreFloat4x4(&po.world, XMMatrixTranspose(XMLoadFloat4x4(&item.world)));
-            po.baseColor = SrgbToLinear(mat->baseColor); // M38a: authored 色をリニアへ
-            UploadCB(dc, perObjectCB_.Get(), po);
-            UploadCB(dc, materialCB_.Get(), MakeMaterialCB(*mat));
-            const MeshLodLevel lodRange = mesh->LodRange(item.lod);
-            dc->DrawIndexed(lodRange.indexCount, lodRange.indexStart, 0);
-            prof::AddDraw(static_cast<int>(lodRange.indexCount / 3), item.lod);
+            DrawForwardLitItem(dc, item, *mat, *mesh, shaders, resources, boundShader, bound);
         }
     } else {
         // パーティクル後段のために RTV+DSV を戻しておく
@@ -1807,6 +1778,101 @@ void DeferredPath::RenderTransparent(GraphicsDevice& device, const RenderView& v
     dc->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
     // Wireframe (M40b) はメッシュ描画のみ — 後段 (パーティクル/ポスプロ) は solid に戻す
     if (wire) {
+        dc->RSSetState(rasterizer_.Get());
+    }
+}
+
+// forward_lit で描く後段 (Forward 専用不透明 2.66 / 透明 3) の固定バインド一式を張る。
+// 水面・サーフェス・光パスが同じスロットを差し替えるので、後段の頭と各サーフェス描画の後に呼ぶ
+// (ForwardPath::DrawUnits の restoreForwardLitBindings と同じ役目)。
+// forward_lit はシャドウ t1 / IBL t3-5 / 局所シャドウアトラス t6 /
+// フロクセル積分結果 t7 / 音響の残光 t8 / 見通しビット t9 を参照 (M38c + M54e + M57e + M65e)。
+// s0 は光パスで IBL 用に差し替えたのでマテリアル用 (異方性) に戻す。
+// ★スロットを足したら**本数も増やすこと** (増やし忘れると後段のメッシュだけが
+//   前段の光パスが残したもの、または null を読む = 影が出ない/霧が抜ける)
+void DeferredPath::BindForwardLitTail(const RenderView& view, const DeferredFrame& f)
+{
+    ID3D11DeviceContext* dc = f.dc;
+    const bool froxelBound = f.froxelBound;
+    const bool acousticBound = f.acousticBound;
+    ID3D11Buffer* cbs[2] = { perFrameCB_.Get(), perObjectCB_.Get() };
+    ID3D11Buffer* matCbs[1] = { materialCB_.Get() };
+    ID3D11ShaderResourceView* fwdSrvs[9] = { view.shadowSRV,      nullptr,
+                                             view.iblIrradiance,  view.iblPrefiltered,
+                                             view.iblBrdfLut,     view.shadowAtlasSRV,
+                                             froxelBound ? view.froxelSRV : nullptr,
+                                             acousticBound ? view.acousticSRV : nullptr,
+                                             acousticBound ? view.acousticFrontSRV : nullptr };
+    static_assert(froxel::kForwardSrvSlot == 7, "froxel の Forward SRV は統合契約 予約 2 の t7");
+    static_assert(acoustic::kGlowForwardSrvSlot == 8, "音響の Forward SRV は t8 (M65e で 7->8)");
+    static_assert(acoustic::kFrontForwardSrvSlot == 9, "解析的な波面の Forward SRV は t9 (8->9)");
+    dc->PSSetShaderResources(1, 9, fwdSrvs);
+    // s1/s2 も戻す: 水面 (WaterPass) が同じスロットに自前のサンプラを張る
+    ID3D11SamplerState* matSamplers[3] = { sampler_.Get(), shadowSampler_.Get(), iblSampler_.Get() };
+    dc->PSSetSamplers(0, 3, matSamplers);
+    dc->VSSetConstantBuffers(0, 2, cbs);
+    dc->PSSetConstantBuffers(0, 2, cbs);
+    dc->PSSetConstantBuffers(2, 1, matCbs); // forward_lit の MaterialParams
+}
+
+// forward_lit 系のアイテム 1 個を描く (Forward 専用不透明と透明後段で共有)。
+// boundShader / bound は呼び出し側のループが持ち回る「直前に張ったもの」
+void DeferredPath::DrawForwardLitItem(ID3D11DeviceContext* dc, const RenderItem& item, const Material& mat,
+                                      const Mesh& mesh, ShaderManager& shaders, RenderResources& resources,
+                                      uint64_t& boundShader, MeshBindState& bound)
+{
+    ShaderProgram* prog = shaders.Get(mat.shader);
+    if (!prog || !prog->valid) {
+        return;
+    }
+    if (mat.shader.value != boundShader) {
+        dc->IASetInputLayout(prog->inputLayout.Get());
+        dc->VSSetShader(prog->vs.Get(), nullptr, 0);
+        dc->PSSetShader(prog->ps.Get(), nullptr, 0);
+        boundShader = mat.shader.value;
+    }
+    // 後段は forward_lit をそのまま使う = ノーマルマップは Forward と同じ t2
+    BindMaterialTextures(dc, resources.textures, mat, kForwardNormalSlot, bound);
+    BindMeshBuffers(dc, mesh, item.mesh, bound);
+    PerObjectCB po = {};
+    XMStoreFloat4x4(&po.world, XMMatrixTranspose(XMLoadFloat4x4(&item.world)));
+    po.baseColor = SrgbToLinear(mat.baseColor); // M38a: authored 色をリニアへ
+    UploadCB(dc, perObjectCB_.Get(), po);
+    UploadCB(dc, materialCB_.Get(), MakeMaterialCB(mat));
+    const MeshLodLevel lodRange = mesh.LodRange(item.lod);
+    dc->DrawIndexed(lodRange.indexCount, lodRange.indexStart, 0);
+    prof::AddDraw(static_cast<int>(lodRange.indexCount / 3), item.lod);
+}
+
+// 2.66) Forward 専用シェーディングモデルの不透明 (RenderGeometry が f.forwardOnlyOpaqueIdx に集めたもの)。
+// 光パス・スカイ・SSR の後なので SSAO / SSR / デカール / 画面速度 (TAA の再投影) は乗らない —
+// spec §6.1 に記載の制限。0 件なら何も触らない (既定シーンのビット一致)
+void DeferredPath::RenderForwardOnlyOpaque(const RenderView& view, const RenderQueue& queue,
+                                           RenderResources& resources, ShaderManager& shaders, DeferredFrame& f)
+{
+    if (f.forwardOnlyOpaqueIdx.empty()) {
+        return;
+    }
+    ID3D11DeviceContext* dc = f.dc;
+    dc->OMSetRenderTargets(1, &view.rtv, view.dsv);
+    dc->RSSetState(f.wire ? rasterizerWire_.Get() : rasterizer_.Get());
+    dc->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    BindForwardLitTail(view, f);
+    dc->OMSetDepthStencilState(depthOpaque_.Get(), 0);
+    dc->OMSetBlendState(blendOpaque_.Get(), nullptr, 0xFFFFFFFFu);
+    uint64_t boundShader = 0;
+    MeshBindState bound;
+    for (size_t idx : f.forwardOnlyOpaqueIdx) {
+        const RenderItem& item = queue.opaque[idx];
+        Material* mat = resources.materials.Get(item.material);
+        Mesh* mesh = resources.meshes.GetDrawable(item.mesh);
+        if (!mat || !mesh) {
+            continue;
+        }
+        DrawForwardLitItem(dc, item, *mat, *mesh, shaders, resources, boundShader, bound);
+    }
+    dc->OMSetDepthStencilState(nullptr, 0);
+    if (f.wire) {
         dc->RSSetState(rasterizer_.Get());
     }
 }

@@ -32,6 +32,8 @@
 #include "Engine/Renderer/Shader/ShaderManager.h"             // M78c r2: ShaderDirs() 呼び出し
 #include "Engine/Renderer/RayTracing/RtTypes.h" // kRtReflClassCount (M67)
 #include "Engine/Renderer/Device/ReflectionClassJson.h" // reflectionClass の受理規則 (M67h)
+#include "Engine/Renderer/Device/ShadingModel.h"        // kShadingModelJsonNames
+#include "Engine/Renderer/Device/ShadingModelJson.h"    // shadingModel の受理規則
 #include "Engine/Renderer/Pipeline/RenderTypes.h" // kEmissiveMaxIntensity (M46i)
 
 #include "imgui.h"
@@ -347,6 +349,8 @@ void InspectorWindow::LoadMaterialEdit(EngineContext& ctx, const std::wstring& p
     // M67: 反射クラス。ParseMaterialJson と**同じ関数**を呼ぶ (規則は 1 本、M67h)
     // — ここで拾い方がずれると「Inspector に出る値」と「描画に効く値」が食い違う
     matEdit_.reflectionClass = ParseReflectionClassJson(root);
+    // ParseMaterialJson と同じ関数 (規則は 1 本) — Inspector の表示と描画の値を食い違わせない
+    matEdit_.shadingModel = ParseShadingModelJson(root);
     matEdit_.transparent = root.value("transparent", false);
     // texture/normalMap: 数値 = GUID / 文字列 = 旧相対パス (GUID に変換して保持 —
     // 保存時は常に GUID 数値で書く = M39a の「次回保存で guid 書き」)
@@ -402,6 +406,11 @@ std::string InspectorWindow::MaterialEditToJson(const std::wstring& path) const
     root["roughness"] = matEdit_.roughness;
     root["emissive"] = matEdit_.emissive;                  // M46i
     root["reflectionClass"] = matEdit_.reflectionClass;    // M67
+    // 名前で書く (番号は内部表現)。UI の Combo は範囲内しか選べないが、念のため範囲外は既定へ
+    root["shadingModel"] =
+        kShadingModelJsonNames[(matEdit_.shadingModel >= 0 && matEdit_.shadingModel < kShadingModelCount)
+                                   ? matEdit_.shadingModel
+                                   : 0];
     // サブ参照は GUID 数値で書く (M39a)。0 = 空文字列 (従来互換の「なし」)
     if (matEdit_.textureGuid != 0) {
         root["texture"] = matEdit_.textureGuid;
@@ -564,6 +573,17 @@ void InspectorWindow::DrawMaterialInspector(EngineContext& ctx, const std::wstri
                      kRtReflClassCount);
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s", Tr(StrId::Insp_TipReflClass));
+        }
+    }
+    {
+        const char* modelItems[] = { Tr(StrId::ShadingModel_DefaultLit), Tr(StrId::ShadingModel_Subsurface),
+                                     Tr(StrId::ShadingModel_ClearCoat), Tr(StrId::ShadingModel_Unlit),
+                                     Tr(StrId::ShadingModel_Cloth) };
+        static_assert(sizeof(modelItems) / sizeof(modelItems[0]) == kShadingModelCount,
+                      "modelItems は kShadingModelCount と同数にすること");
+        ImGui::Combo(Tr(StrId::Mat_ShadingModel), &matEdit_.shadingModel, modelItems, kShadingModelCount);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", Tr(StrId::Insp_TipShadingModel));
         }
     }
     ImGui::Checkbox(Tr(StrId::Insp_Transparent), &matEdit_.transparent);

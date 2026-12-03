@@ -147,7 +147,10 @@ float4 PSMain(VSOut i) : SV_Target
         return float4(bgColor, gClearColor.a);
     }
     const float3 n = normalize(gNormal.Load(pixel).xyz * 2.0f - 1.0f);
-    const float3 posW = gPosition.Load(pixel).xyz;
+    const float4 posG = gPosition.Load(pixel);
+    const float3 posW = posG.xyz;
+    // G-Buffer の w = 1 + シェーディングモデル (Forward 専用モデルはここへ来ない — GBuffer に描かれない)
+    const int shadingModel = DecodeShadingModelW(posG.w);
     const float4 matG = gMaterial.Load(pixel);
     const float2 mr = matG.rg; // metallic, roughness
     // 汎用タグ: この面が RT を受けるか (GBuffer material.a)。受けない面は RT の 3 項すべてを
@@ -189,13 +192,13 @@ float4 PSMain(VSOut i) : SV_Target
         if (rtReflOn != 0) {
             refl = gRtRefl.SampleLevel(gIblSampler, rtUv, 0).rgb;
         }
-        color = ApplyLightingHybrid(albedo.rgb, n, posW, gCameraPos, mr.x, mr.y, gAmbient,
+        color = ApplyLightingHybridModel(shadingModel, albedo.rgb, n, posW, gCameraPos, mr.x, mr.y, gAmbient,
                                     gLights, gLightCount, dirShadow, localShadow, gIblEnabled,
                                     gIblSpecMips, gIblIrradiance, gIblPrefiltered, gIblBrdfLut,
                                     gIblSampler, ao, gi, rtGiOn, refl, rtReflOn,
                                     gRtReflFadeStart, gRtReflMaxRough);
     } else {
-        color = ApplyLighting(albedo.rgb, n, posW, gCameraPos, mr.x, mr.y, gAmbient,
+        color = ApplyLightingModel(shadingModel, albedo.rgb, n, posW, gCameraPos, mr.x, mr.y, gAmbient,
                               gLights, gLightCount, dirShadow, localShadow, gIblEnabled,
                               gIblSpecMips, gIblIrradiance, gIblPrefiltered, gIblBrdfLut,
                               gIblSampler, ao);
@@ -210,7 +213,8 @@ float4 PSMain(VSOut i) : SV_Target
     // ★RT 反射が効いている画素では、その重みぶんは既にレイの結果で置き換わっているので
     //   (1-wRt) を掛ける。**フォールバック連鎖は SSR → プローブ → グローバル env** で、
     //   SSR 側は「自分が引く基準値」に同じプローブ放射輝度を使う (ssr_trace.hlsl)
-    if (gProbeCount > 0) {
+    // Unlit は環境反射を持たない (ApplyLightingModel が albedo をそのまま返している)
+    if (gProbeCount > 0 && shadingModel != MYE_SHADING_UNLIT) {
         const float3 V = normalize(gCameraPos - posW);
         const float3 R = reflect(-V, n);
         float pw = 0.0f;

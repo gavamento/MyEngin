@@ -27,6 +27,8 @@ cbuffer MaterialParams : register(b2)
     float  gRoughness;
     int    gHasNormal; // 0=ノーマルマップ無し (幾何法線をそのまま使う)
     float  gEmissive; // M46i: 自己発光の強さ (0 = 発光なし)
+    int    gShadingModel; // MYE_SHADING_* (MeshBind.h の MaterialCB 2 行目)
+    int3   _shadingPad;
 };
 
 // CPU 側は XMFLOAT4X4 (行優先) をそのまま書くため row_major で受ける
@@ -112,7 +114,7 @@ PSOut PSMain(VSOut i)
     const float4 albedo = gAlbedoTex.Sample(gSampler, i.uv) * gBaseColor;
     o.albedo = float4(albedo.rgb, 1.0f);
     o.normal = float4(n * 0.5f + 0.5f, 1.0f);
-    o.position = float4(i.posW, 1.0f);
+    o.position = float4(i.posW, EncodeShadingModelW(gShadingModel)); // w: 1 + シェーディングモデル (>= 0.5 = ジオメトリ有り)
     o.material = float4(gMetallic, gRoughness, EncodeEmissive(gEmissive), gRtReceiver);
     o.velocity = (gVelocityValid != 0) ? ComputeVelocityUv(i.curClip, i.prevClip, gJitterNdc)
                                        : float2(0.0f, 0.0f);

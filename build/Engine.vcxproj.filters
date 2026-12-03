@@ -1254,6 +1254,9 @@
     <ClCompile Include="..\src\Engine\Renderer\Device\ReflectionClassJson.cpp">
       <Filter>Renderer\Device</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\Engine\Renderer\Device\ShadingModelJson.cpp">
+      <Filter>Renderer\Device</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\Engine\Renderer\Device\RenderTexture.cpp">
       <Filter>Renderer\Device</Filter>
     </ClCompile>
@@ -2494,6 +2497,12 @@
       <Filter>Renderer\Device</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Renderer\Device\ReflectionClassJson.h">
+      <Filter>Renderer\Device</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Engine\Renderer\Device\ShadingModel.h">
+      <Filter>Renderer\Device</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Engine\Renderer\Device\ShadingModelJson.h">
       <Filter>Renderer\Device</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Renderer\Device\RenderTexture.h">

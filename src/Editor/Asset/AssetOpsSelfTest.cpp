@@ -28,6 +28,7 @@
 #include "Engine/Engine/Scene/Prefab.h"
 #include "Engine/Engine/Scene/Scene.h"
 #include "Engine/Platform/PathUtil.h"
+#include "Engine/Renderer/Device/ShadingModel.h"
 #include "Engine/Renderer/Device/GraphicsDevice.h"     // M79 sub-04: サーフェステンプレートの実コンパイル確認
 #include "Engine/Renderer/Shader/ProjectShaderProperties.h" // M79 sub-04: properties の JSON 往復確認
 #include "Engine/Renderer/RayTracing/RtTypes.h" // kRtReflClass* (M67)
@@ -715,6 +716,35 @@ bool RunAssetOpsSelfTest()
                                                                res.textures, L"", fp)
                       && fp.reflectionClass == kRtReflClassHero,
                   "material: reflectionClass judges 'non-integer' by value, so 3.0 reads as 3");
+        }
+        // シェーディングモデル: 欠損 = defaultLit (既存 .mat.json は挙動不変)、名前は全種類が往復し、
+        // 未知の名前・番号・他の型は例外を投げず defaultLit。Forward 専用の境界も固定する
+        // (Inspector の保存は kShadingModelJsonNames を書き、読みは同じ ParseShadingModelJson)
+        {
+            Material sm;
+            check(MaterialLibrary::MaterialFromJsonText("{}", res.textures, L"", sm)
+                      && sm.shadingModel == static_cast<int32_t>(ShadingModel::DefaultLit),
+                  "material: missing shadingModel is defaultLit");
+            bool allNames = true;
+            for (int32_t i = 0; i < kShadingModelCount; ++i) {
+                const std::string text = std::string(R"({"shadingModel":")") + kShadingModelJsonNames[i] + "\"}";
+                sm = Material{};
+                allNames = allNames && MaterialLibrary::MaterialFromJsonText(text, res.textures, L"", sm)
+                           && sm.shadingModel == i;
+            }
+            check(allNames, "material: every shadingModel name maps to its index");
+            bool allBad = true;
+            for (const char* t : { R"({"shadingModel":"Subsurface"})", R"({"shadingModel":1})",
+                                   R"({"shadingModel":null})", R"({"shadingModel":["cloth"]})" }) {
+                sm = Material{};
+                allBad = allBad && MaterialLibrary::MaterialFromJsonText(t, res.textures, L"", sm)
+                         && sm.shadingModel == static_cast<int32_t>(ShadingModel::DefaultLit);
+            }
+            check(allBad, "material: unknown / numeric / non-string shadingModel falls back to defaultLit");
+            check(!IsForwardOnlyShadingModel(static_cast<int32_t>(ShadingModel::Unlit))
+                      && IsForwardOnlyShadingModel(static_cast<int32_t>(ShadingModel::Cloth))
+                      && !IsForwardOnlyShadingModel(kShadingModelCount),
+                  "material: forward-only boundary is Cloth (deferred models stay in the G-Buffer)");
         }
         // M67: Create > Material の雛形にキーが載っていること。欠損でも 4 になるので
         // 「書き忘れても動く」= 静かに抜けやすい。雛形 → パースの往復で機械固定する
