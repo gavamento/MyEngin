@@ -74,6 +74,7 @@
     <ClCompile Include="..\src\Engine\Engine\App\EngineCliSelfTest.cpp" />
     <ClCompile Include="..\src\Engine\Engine\App\PerfBenchmark.cpp" />
     <ClCompile Include="..\src\Engine\Engine\App\Project.cpp" />
+    <ClCompile Include="..\src\Engine\Engine\App\ProjectSelfTest.cpp" />
     <ClCompile Include="..\src\Engine\Engine\App\ProjectSettingsFile.cpp" />
     <ClCompile Include="..\src\Engine\Engine\App\ProjectSettingsFileSelfTest.cpp" />
     <ClCompile Include="..\src\Engine\Engine\Asset\AssetDatabase.cpp" />
@@ -474,6 +475,7 @@
     <ClInclude Include="..\src\Engine\Engine\App\EngineCliSelfTest.h" />
     <ClInclude Include="..\src\Engine\Engine\App\PerfBenchmark.h" />
     <ClInclude Include="..\src\Engine\Engine\App\Project.h" />
+    <ClInclude Include="..\src\Engine\Engine\App\ProjectSelfTest.h" />
     <ClInclude Include="..\src\Engine\Engine\App\ProjectSettingsFile.h" />
     <ClInclude Include="..\src\Engine\Engine\App\ProjectSettingsFileSelfTest.h" />
     <ClInclude Include="..\src\Engine\Engine\Asset\AssetDatabase.h" />

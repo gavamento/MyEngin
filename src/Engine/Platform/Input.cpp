@@ -268,6 +268,17 @@ void Input::MaskMouseOutside(InputSnapshot& s, const InputRect& area)
     s.wheelDelta = 0;
 }
 
+void Input::RebaseSurfaceToArea(InputSnapshot& s, const InputRect& area)
+{
+    if (area.w <= 0 || area.h <= 0) {
+        return;
+    }
+    s.surfW = area.w;
+    s.surfH = area.h;
+    s.mouseSurfX = static_cast<float>(s.mouseX - area.x);
+    s.mouseSurfY = static_cast<float>(s.mouseY - area.y);
+}
+
 void PointerDeltaCarry::AddTo(InputSnapshot& s) const
 {
     s.mouseDeltaX += dx;

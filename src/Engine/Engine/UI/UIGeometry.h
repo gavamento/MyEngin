@@ -33,15 +33,22 @@ inline UIQuad BuildFillQuad(float x, float y, float w, float h, int mode, float 
     return q;
 }
 
-// 9-slice: 四隅は原寸 (border px)、辺と中央を伸縮。border は l,t,r,b (テクスチャ px =
-// スクリーン px、Unity の Sprite Border と同じ解釈)。texW/texH はテクスチャ寸法。
+// 9-slice: 四隅は原寸 (border px)、辺と中央を伸縮。border は l,t,r,b (スクリーン px)。
+// texW/texH はテクスチャ寸法。borderScale = スクリーンの border 1 px がテクスチャの何 px ぶんかの逆数
+// (スクリーン px ÷ テクスチャ px。キャンバスを縮小表示しているなら canvasScale)。UV は border を
+// borderScale で割ったテクスチャ px から作る — スクリーンの値のまま UV を作ると、縮小表示で角の絵の
+// 一部しか角に入らず、残りが辺へ引き伸ばされる。1 のとき border はテクスチャ px = スクリーン px
+// (Unity の Sprite Border と同じ解釈)。
 // 戻り値 = 書き込んだクアッド数 (退化した行/列はスキップ、最大 9)。
 // border が大きすぎて矩形に収まらない場合は比率を保って縮める。
 inline int Build9Slice(float x, float y, float w, float h, float l, float t, float r, float b,
-                       float texW, float texH, UIQuad out[9])
+                       float texW, float texH, UIQuad out[9], float borderScale = 1.0f)
 {
     if (w <= 0.0f || h <= 0.0f || texW <= 0.0f || texH <= 0.0f) {
         return 0;
+    }
+    if (!(borderScale > 0.0f)) {
+        borderScale = 1.0f;
     }
     l = std::max(0.0f, l);
     t = std::max(0.0f, t);
@@ -63,8 +70,8 @@ inline int Build9Slice(float x, float y, float w, float h, float l, float t, flo
     const float ws[3] = { l, w - l - r, r };
     const float ys[3] = { y, y + t, y + h - b };
     const float hs[3] = { t, h - t - b, b };
-    const float us[4] = { 0.0f, l / texW, 1.0f - r / texW, 1.0f };
-    const float vs[4] = { 0.0f, t / texH, 1.0f - b / texH, 1.0f };
+    const float us[4] = { 0.0f, l / borderScale / texW, 1.0f - r / borderScale / texW, 1.0f };
+    const float vs[4] = { 0.0f, t / borderScale / texH, 1.0f - b / borderScale / texH, 1.0f };
     int n = 0;
     for (int row = 0; row < 3; ++row) {
         if (hs[row] <= 0.0f) {

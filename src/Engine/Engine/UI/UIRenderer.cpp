@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstring>
 
+#include "Engine/Core/Asset/AssetGuidResolver.h"
+#include "Engine/Core/Asset/ImportMetaResolver.h"
 #include "Engine/Core/Ecs/Components.h"
 #include "Engine/Core/Ecs/World.h"
 #include "Engine/Engine/UI/UIGeometry.h"
@@ -117,6 +119,7 @@ void UIRenderer::Shutdown()
     vbCapacity_ = 0; // 0 に戻さないと復旧後に vb_ 無しで Map する
     sampler_.Reset();
     samplerLinear_.Reset();
+    imageLinear_.clear();
     blend_.Reset();
     depthOff_.Reset();
     raster_.Reset();
@@ -124,6 +127,24 @@ void UIRenderer::Shutdown()
     verts_.clear();
     batches_.clear();
     ready_ = false;
+}
+
+bool UIRenderer::ImageUsesLinear(AssetID texture)
+{
+    const auto it = imageLinear_.find(texture.value);
+    if (it != imageLinear_.end()) {
+        return it->second;
+    }
+    // GUID から元のファイルを引いて .meta を読む。GUID を持たない画像 (.meta 無し) は従来どおり POINT
+    bool linear = false;
+    const std::wstring path = assetguid::ResolvePath(texture.value);
+    if (!path.empty()) {
+        importmeta::TextureImportSettings imp;
+        importmeta::Resolve(path, imp);
+        linear = imp.filter == 1;
+    }
+    imageLinear_.emplace(texture.value, linear);
+    return linear;
 }
 
 void UIRenderer::PushQuad(ID3D11ShaderResourceView* srv, bool linear, float x, float y, float w,
@@ -411,6 +432,7 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
             // パネル / 画像 (M35: 9-slice / fillAmount 対応)
             ID3D11ShaderResourceView* srv = whiteSrv_;
             float texW = 0.0f, texH = 0.0f;
+            bool linear = false; // .meta で linear を選んだ画像だけ補間する (ImageUsesLinear)
             // M75f: Sprite Swap はその状態の画像へ差し替える (無ければ元のテクスチャ)
             const AssetID texture =
                 ((vis.flags & uiwidgets::kVisSprite) != 0) ? vis.sprite : el.texture;
@@ -420,6 +442,7 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
                     srv = t->srv.Get();
                     texW = static_cast<float>(t->width);
                     texH = static_cast<float>(t->height);
+                    linear = ImageUsesLinear(texture);
                 }
             }
             if (el.sliced != 0 && texW > 0.0f) {
@@ -431,19 +454,19 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
                 const int n = uigeom::Build9Slice(
                     rx, ry, rect.w, rect.h, el.sliceBorder.x * canvasScale,
                     el.sliceBorder.y * canvasScale, el.sliceBorder.z * canvasScale,
-                    el.sliceBorder.w * canvasScale, texW, texH, quads);
+                    el.sliceBorder.w * canvasScale, texW, texH, quads, canvasScale);
                 for (int i = 0; i < n; ++i) {
                     const uigeom::UIQuad& q = quads[i];
-                    PushQuad(srv, false, q.x, q.y, q.w, q.h, q.u0, q.v0, q.u1, q.v1, color);
+                    PushQuad(srv, linear, q.x, q.y, q.w, q.h, q.u0, q.v0, q.u1, q.v1, color);
                 }
             } else if (el.fillMode != 0) {
                 const uigeom::UIQuad q =
                     uigeom::BuildFillQuad(rx, ry, rect.w, rect.h, el.fillMode, el.fillAmount);
                 if (q.w > 0.0f && q.h > 0.0f) {
-                    PushQuad(srv, false, q.x, q.y, q.w, q.h, q.u0, q.v0, q.u1, q.v1, color);
+                    PushQuad(srv, linear, q.x, q.y, q.w, q.h, q.u0, q.v0, q.u1, q.v1, color);
                 }
             } else {
-                PushQuad(srv, false, rx, ry, rect.w, rect.h, 0, 0, 1, 1, color);
+                PushQuad(srv, linear, rx, ry, rect.w, rect.h, 0, 0, 1, 1, color);
             }
         }
 

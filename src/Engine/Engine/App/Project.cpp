@@ -17,6 +17,33 @@ std::wstring ManifestPath(const std::wstring& root)
     return root + L"\\" + kProjectManifestFile;
 }
 
+constexpr const char* kSceneSuffix = ".scene.json";
+
+std::wstring AssetsRelativePath(const std::wstring& assetsRoot, const std::string& rel)
+{
+    std::wstring wide = Utf8ToWide(rel);
+    for (wchar_t& c : wide) {
+        if (c == L'/') {
+            c = L'\\';
+        }
+    }
+    return assetsRoot + L"\\" + wide;
+}
+
+// assets の中の *.scene.json を指す相対パスか。配布物の boot_scene.json は手で書き換えられるので、
+// assets の外 (絶対パス / ドライブ指定 / "..") へ出る値は読まない
+bool IsAssetsRelativeScene(const std::string& rel)
+{
+    const std::string suffix = kSceneSuffix;
+    if (rel.size() <= suffix.size() || rel.compare(rel.size() - suffix.size(), suffix.size(), suffix) != 0) {
+        return false;
+    }
+    if (rel.front() == '/' || rel.find('\\') != std::string::npos || rel.find(':') != std::string::npos) {
+        return false;
+    }
+    return rel.find("..") == std::string::npos;
+}
+
 } // namespace
 
 bool IsProjectRoot(const std::wstring& dir)
@@ -76,6 +103,63 @@ std::wstring ProjectBootScenePath(const std::wstring& root, const ProjectManifes
         }
     }
     return root + L"\\assets\\" + rel;
+}
+
+bool SavePackagedBootScene(const std::wstring& assetsRoot, const std::string& bootScene)
+{
+    if (!IsAssetsRelativeScene(bootScene)) {
+        return false;
+    }
+    nlohmann::json j;
+    j["bootScene"] = bootScene;
+    std::ofstream f(std::filesystem::path(assetsRoot + L"\\" + kPackagedBootFile), std::ios::binary);
+    if (!f) {
+        return false;
+    }
+    const std::string text = j.dump(2);
+    f.write(text.data(), static_cast<std::streamsize>(text.size()));
+    f.close();
+    return !f.fail();
+}
+
+bool LoadPackagedBootScene(const std::wstring& assetsRoot, std::string& outBootScene)
+{
+    std::ifstream f(std::filesystem::path(assetsRoot + L"\\" + kPackagedBootFile), std::ios::binary);
+    if (!f) {
+        return false;
+    }
+    try {
+        nlohmann::json j;
+        f >> j;
+        const std::string value = j.value("bootScene", std::string());
+        if (!IsAssetsRelativeScene(value)) {
+            MYE_LOG_WARN("boot_scene.json: bootScene must be an assets-relative *.scene.json");
+            return false;
+        }
+        outBootScene = value;
+        return true;
+    } catch (const nlohmann::json::exception& ex) {
+        MYE_LOG_WARN("boot_scene.json parse error: %s", ex.what());
+        return false;
+    }
+}
+
+std::wstring ResolveStartScenePath(const std::wstring& assetsRoot, const std::wstring& projectRoot)
+{
+    ProjectManifest manifest;
+    if (!projectRoot.empty() && LoadProjectManifest(projectRoot, manifest)) {
+        return ProjectBootScenePath(projectRoot, manifest);
+    }
+    std::string packaged;
+    if (LoadPackagedBootScene(assetsRoot, packaged)) {
+        const std::wstring path = AssetsRelativePath(assetsRoot, packaged);
+        std::error_code ec;
+        if (std::filesystem::exists(path, ec)) {
+            return path;
+        }
+        MYE_LOG_WARN("boot_scene.json points to a missing scene (%s) - starting main.scene.json", packaged.c_str());
+    }
+    return assetsRoot + L"\\scenes\\main.scene.json";
 }
 
 } // namespace mye

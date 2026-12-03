@@ -111,7 +111,7 @@ public:
     std::wstring packageDir;
     bool packageDds = false;
     bool packageZip = false;
-    std::string packageBoot; // --package-boot <scene.json> (空 = 既定 main.scene.json)
+    std::string packageBoot; // --package-boot <scene.json> (空 = project.mye.json の bootScene。無ければ main.scene.json)
     // パイプラインの成否 (M52b)。EditorMain がプロセスの終了コードへ載せる —
     // CI は「dist が出来たか」ではなく exit code で機械判定する
     int packageExitCode = 0;
