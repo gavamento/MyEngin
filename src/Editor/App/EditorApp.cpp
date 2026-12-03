@@ -13,6 +13,7 @@
 
 #include "Editor/ChangeTracking/AssetRegistrySync.h"
 #include "Editor/Asset/AssetOps.h"
+#include "Editor/Asset/ScriptSourceLocator.h"
 #include "Editor/App/ChildProcess.h"
 #include "Editor/App/DeviceLostRescue.h"
 #include "Editor/Widgets/CreateMenu.h"
@@ -1061,6 +1062,29 @@ void EditorApp::OnImGui(EngineContext& ctx)
             feelMonitor_.open = true;
         }
         feelMonitor_.OnImGui(ctx, settings_, selection_, undo_, feelSceneKey);
+    }
+    {
+        // スクリプトの欄の Shift+クリック (Inspector / 手触りモニタ): 宣言の行をソースから探して外部エディタで開く。
+        // 同じフレームに 2 つ来たら手触りモニタ側は次のフレームに回る (依頼は窓が持ったまま)
+        ScriptFieldSourceRequest request;
+        if (inspector_.TakePendingOpenFieldSource(request) || feelMonitor_.TakePendingOpenFieldSource(request)) {
+            const std::wstring dir = request.lang == ScriptLang::Cpp ? CppScriptsDir(ctx) : CSharpScriptsDir(ctx);
+            const ScriptSourceLocation loc = LocateScriptField(dir, request.lang, request.component, request.field);
+            if (loc.path.empty()) {
+                MYE_LOG_WARN("[script] declaration of %s.%s not found under %s", request.component.c_str(),
+                             request.field.c_str(), WideToUtf8(dir).c_str());
+                const std::string message = std::string(Tr(StrId::Insp_FieldSourceMissing)) + " " + request.component
+                    + "." + request.field;
+                toasts_.Notify(LogLevel::Warn, message.c_str());
+            } else {
+                if (!loc.fieldFound) {
+                    // 基底の型で宣言しているなど。型の行を開けば辿れる
+                    MYE_LOG_INFO("[script] field %s not declared directly in %s; opening the type", request.field.c_str(),
+                                 request.component.c_str());
+                }
+                OpenScriptInIde(ctx, settings_.externalEditorCmd, vsLauncher_, loc.path, loc.line);
+            }
+        }
     }
     performanceCompare_.OnImGui();
     timeline_.OnImGui(ctx, playMode_);

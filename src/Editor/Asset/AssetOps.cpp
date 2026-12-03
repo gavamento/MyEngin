@@ -1069,10 +1069,20 @@ std::wstring CreatePostEffectSet(EngineContext& ctx, const std::wstring& dir, co
     return stackPath;
 }
 
+std::wstring CppScriptsDir(EngineContext& ctx)
+{
+    return ScriptsRoot(ctx) + L"\\src\\GameLogic\\Scripts";
+}
+
+std::wstring CSharpScriptsDir(EngineContext& ctx)
+{
+    return ctx.assetsRoot + L"\\scripts";
+}
+
 std::wstring CreateCppScript(EngineContext& ctx, const std::string& rawName)
 {
     const std::string name = SanitizeIdentifier(rawName);
-    const std::wstring dir = ScriptsRoot(ctx) + L"\\src\\GameLogic\\Scripts";
+    const std::wstring dir = CppScriptsDir(ctx);
     std::error_code ec;
     fs::create_directories(dir, ec);
     const std::wstring path = dir + L"\\" + Utf8ToWide(name) + L".cpp";
@@ -1121,7 +1131,7 @@ std::wstring CreateCppScript(EngineContext& ctx, const std::string& rawName)
 std::wstring CreateCSharpScript(EngineContext& ctx, const std::string& rawName)
 {
     const std::string name = SanitizeIdentifier(rawName);
-    const std::wstring dir = ctx.assetsRoot + L"\\scripts";
+    const std::wstring dir = CSharpScriptsDir(ctx);
     std::error_code ec;
     fs::create_directories(dir, ec);
     const std::wstring path = dir + L"\\" + Utf8ToWide(name) + L".cs";

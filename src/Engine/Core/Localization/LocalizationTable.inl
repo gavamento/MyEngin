@@ -836,6 +836,9 @@ MYE_STR(Insp_RemoveComponent, "Remove Component",           "コンポーネン�
 MYE_STR(Insp_ApplyToPrefab,   "Apply to Prefab",            "プレハブに適用")
 MYE_STR(Insp_RevertToPrefab,  "Revert to Prefab",           "プレハブに戻す")
 MYE_STR(Insp_AddToFeelMonitor, "Add to Feel Monitor",       "手触りモニタに追加")
+MYE_STR(Insp_OpenFieldSource, "Click to open this variable in the code", "クリックでこの変数のコードを開く")
+MYE_STR(Insp_FieldSourceMissing, "Declaration not found in the script sources:",
+        "スクリプトのソースに宣言が見つかりません:")
 MYE_STR(Insp_ApplyAll,        "Apply All",                  "すべて適用")
 MYE_STR(Insp_RevertAll,       "Revert All",                 "すべて戻す")
 // 構造上書き = コンポーネント追加/削除の Revert (M50c)

@@ -117,6 +117,12 @@
     <ClCompile Include="..\src\Editor\Asset\AssetPreviewCache.cpp">
       <Filter>Asset</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\Editor\Asset\ScriptSourceLocator.cpp">
+      <Filter>Asset</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Editor\Asset\ScriptSourceLocatorSelfTest.cpp">
+      <Filter>Asset</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\Editor\ChangeTracking\AssetRegistrySync.cpp">
       <Filter>ChangeTracking</Filter>
     </ClCompile>
@@ -697,6 +703,12 @@
       <Filter>Asset</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Editor\Asset\AssetPreviewCache.h">
+      <Filter>Asset</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Editor\Asset\ScriptSourceLocator.h">
+      <Filter>Asset</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Editor\Asset\ScriptSourceLocatorSelfTest.h">
       <Filter>Asset</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Editor\ChangeTracking\AssetRegistrySync.h">

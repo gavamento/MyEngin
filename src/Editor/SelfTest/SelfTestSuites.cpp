@@ -10,6 +10,7 @@
 #include <cstdio>
 
 #include "Editor/Asset/AssetOpsSelfTest.h"
+#include "Editor/Asset/ScriptSourceLocatorSelfTest.h"
 #include "Editor/ChangeTracking/ChangeTrackingSelfTest.h"
 #include "Editor/Scene/CameraPilotSelfTest.h"
 #include "Editor/Tools/Browser/BrowserEmbedSelfTest.h"
@@ -166,6 +167,7 @@ const SelfTestSuite kSuites[] = {
     { "particle", mye::RunParticleSelfTest, SelfTestTier::Fast, "" },
     { "simparallel", mye::RunSimParallelSelfTest, SelfTestTier::Full, "M90g: sim の並列化 (jobs あり / なし一致)" },
     { "assetops", mye::RunAssetOpsSelfTest, SelfTestTier::Fast, "" },
+    { "scriptsourcelocator", mye::RunScriptSourceLocatorSelfTest, SelfTestTier::Fast, "スクリプトの欄の宣言位置探し (Shift+クリックでコードへ)" },
     { "font", mye::RunFontSelfTest, SelfTestTier::Fast, "" },
     { "audio", mye::RunAudioSelfTest, SelfTestTier::Fast, "" },
     { "rt", mye::RunRtSelfTest, SelfTestTier::Fast, "" },

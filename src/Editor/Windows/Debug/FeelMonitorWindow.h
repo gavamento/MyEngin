@@ -6,6 +6,9 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <utility>
+
+#include "Editor/Asset/ScriptSourceLocator.h" // ScriptFieldSourceRequest (留めた欄の Shift+クリック)
 
 namespace mye {
 
@@ -46,9 +49,23 @@ public:
     void OnImGui(EngineContext& ctx, EditorSettings& settings, Selection& selection, UndoStack& undo,
                  const std::string& sceneKey);
 
+    // 留めた C++ スクリプトの欄の名前が Shift+クリックされていれば、その依頼を out へ移して true。
+    // EditorApp が宣言位置を探して外部エディタで開く (InspectorWindow::TakePendingOpenFieldSource と同じ受け渡し)
+    bool TakePendingOpenFieldSource(ScriptFieldSourceRequest& out)
+    {
+        if (pendingFieldSource_.component.empty()) {
+            return false;
+        }
+        out = std::move(pendingFieldSource_);
+        pendingFieldSource_ = ScriptFieldSourceRequest{};
+        return true;
+    }
+
 private:
     void DrawTuning(EngineContext& ctx, EditorSettings& settings, Selection& selection, UndoStack& undo,
                     const std::string& sceneKey);
+
+    ScriptFieldSourceRequest pendingFieldSource_; // component が空 = なし
 };
 
 } // namespace mye

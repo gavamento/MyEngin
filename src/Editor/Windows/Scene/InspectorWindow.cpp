@@ -604,9 +604,29 @@ bool DrawManagedFieldWidget(const char* name, FieldType type, void* buf)
     }
 }
 
+// スクリプトの欄の「コードへ飛ぶ」モード: Shift を押している間は欄を BeginDisabled で描き、クリックを
+// 値の編集ではなく宣言位置を開く依頼にする (チェックボックスが切り替わる・ドラッグが始まるのを防ぐ)。
+// 何かを操作している最中は切り替えない — ドラッグ中に Shift で速くする操作で、掴んでいる部品を失わないように
+bool FieldSourceJumpMode()
+{
+    return ImGui::GetIO().KeyShift && !ImGui::IsAnyItemActive();
+}
+
+// 直前に描いた欄の上でクリックされたか (FieldSourceJumpMode の間だけ呼ぶ)。ホバー中は案内を出す
+bool FieldSourceJumpClicked()
+{
+    if (!ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        return false;
+    }
+    ImGui::SetTooltip("%s", Tr(StrId::Insp_OpenFieldSource));
+    return ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+}
+
 // C# スクリプトコンポーネントのフィールド描画。値は managed インスタンスが保持するため、
 // ManagedHost 経由で get/set する (編集モードでは EnsureInstance で instance を用意)。
-void DrawManagedComponentFields(EngineContext& ctx, ComponentTypeId t, void* comp, EntityID e)
+// Shift+クリックされた欄があれば、その名前を sourceClickedField へ入れる
+void DrawManagedComponentFields(EngineContext& ctx, ComponentTypeId t, void* comp, EntityID e,
+                                std::string& sourceClickedField)
 {
     ManagedHost* mh = ctx.managedHost;
     const int32_t handle = mh->EnsureInstance(t, e, comp);
@@ -619,14 +639,20 @@ void DrawManagedComponentFields(EngineContext& ctx, ComponentTypeId t, void* com
         ImGui::TextDisabled("%s", Tr(StrId::Insp_NoPublicFields));
         return;
     }
+    const bool jumpMode = FieldSourceJumpMode();
     for (size_t i = 0; i < fields->size(); ++i) {
         const ManagedHost::ManagedFieldInfo& f = (*fields)[i];
         uint8_t buf[16] = {};
         if (!mh->GetFieldValue(handle, static_cast<int>(i), buf, static_cast<int>(sizeof(buf)))) {
             continue;
         }
+        ImGui::BeginDisabled(jumpMode);
         if (DrawManagedFieldWidget(f.name.c_str(), f.type, buf)) {
             mh->SetFieldValue(handle, static_cast<int>(i), buf, static_cast<int>(sizeof(buf)));
+        }
+        ImGui::EndDisabled();
+        if (jumpMode && FieldSourceJumpClicked()) {
+            sourceClickedField = f.name;
         }
     }
 }
@@ -1053,7 +1079,11 @@ void InspectorWindow::DrawComponent(EngineContext& ctx, Selection& selection, Un
         // C# スクリプトコンポーネント: フィールドは managed 側が保持 → 専用描画パス
         // (マルチ選択でも primary のみ編集 — managed 状態はエンティティ毎に独立)
         if (comp && row.managed) {
-            DrawManagedComponentFields(ctx, t, comp, tg.e);
+            std::string sourceClickedField;
+            DrawManagedComponentFields(ctx, t, comp, tg.e, sourceClickedField);
+            if (!sourceClickedField.empty()) {
+                pendingFieldSource_ = ScriptFieldSourceRequest{ desc.name, std::move(sourceClickedField), ScriptLang::CSharp };
+            }
             DrawComputeInspectorSection(ctx, desc.name, compute::CallerKind::CSharp); // M91h
             ImGui::PopID();
             return;
@@ -1164,6 +1194,9 @@ void InspectorWindow::DrawComponentFields(EngineContext& ctx, Selection& selecti
             }
         }
     }
+    // C++ スクリプトの欄だけ Shift+クリックで宣言位置へ飛べる (組み込みコンポーネントは利用者のソースを持たない)
+    const bool jumpMode = ctx.scriptHost != nullptr && ctx.scriptHost->IsScriptComponent(row.type)
+        && FieldSourceJumpMode();
     for (const FieldDesc& f : desc.fields) {
         if (f.flags & kFieldHidden) {
             continue;
@@ -1189,8 +1222,13 @@ void InspectorWindow::DrawComponentFields(EngineContext& ctx, Selection& selecti
         if (isJoint && !JointFieldApplies(jointType, f.name)) {
             continue;
         }
+        ImGui::BeginDisabled(jumpMode);
         const bool changed =
             DrawField(ctx, desc.name, comp, f, e, selection, undo, row.fids, row.comps);
+        ImGui::EndDisabled();
+        if (jumpMode && FieldSourceJumpClicked()) {
+            pendingFieldSource_ = ScriptFieldSourceRequest{ desc.name, f.name, ScriptLang::Cpp };
+        }
         if (changed && std::strcmp(desc.name, "Collider") == 0
             && (std::strcmp(f.name, "radius") == 0 || std::strcmp(f.name, "height") == 0
                 || std::strcmp(f.name, "halfExtents") == 0)) {

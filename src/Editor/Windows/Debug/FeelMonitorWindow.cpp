@@ -27,6 +27,7 @@
 #include "Engine/Engine/Scene/GameObject.h"
 #include "Engine/Engine/Scene/Scene.h"
 #include "Engine/Engine/Script/ManagedHost.h"
+#include "Engine/Engine/Script/ScriptHost.h"
 #include "Engine/Platform/InputActions.h"
 
 namespace mye {
@@ -255,7 +256,17 @@ void FeelMonitorWindow::DrawTuning(EngineContext& ctx, EditorSettings& settings,
             fieldLabel = r.field->displayName;
         }
         ImGui::TextUnformatted(fieldLabel);
-        if (r.field != nullptr && r.field->tooltip != nullptr && ImGui::IsItemHovered()) {
+        // C++ スクリプトの欄は名前の Shift+クリックで宣言位置を開く (Inspector と同じ操作)。名前は編集部品ではないので
+        // Inspector のように無効化しなくてよい。エンティティが見つからなくても、型が登録されていればソースは引ける
+        const ComponentTypeId pinType = ComponentRegistry::Get().FindByName(pin.component);
+        const bool scriptField = pinType != kInvalidComponentType && ctx.scriptHost != nullptr
+            && ctx.scriptHost->IsScriptComponent(pinType);
+        if (scriptField && ImGui::GetIO().KeyShift && ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", Tr(StrId::Insp_OpenFieldSource));
+            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                pendingFieldSource_ = ScriptFieldSourceRequest{ pin.component, pin.field, ScriptLang::Cpp };
+            }
+        } else if (r.field != nullptr && r.field->tooltip != nullptr && ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s", r.field->tooltip);
         }
         const char* entityName = "";

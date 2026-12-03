@@ -56,6 +56,8 @@
     <ClCompile Include="..\src\Editor\Asset\AssetOps.cpp" />
     <ClCompile Include="..\src\Editor\Asset\AssetOpsSelfTest.cpp" />
     <ClCompile Include="..\src\Editor\Asset\AssetPreviewCache.cpp" />
+    <ClCompile Include="..\src\Editor\Asset\ScriptSourceLocator.cpp" />
+    <ClCompile Include="..\src\Editor\Asset\ScriptSourceLocatorSelfTest.cpp" />
     <ClCompile Include="..\src\Editor\ChangeTracking\AssetRegistrySync.cpp" />
     <ClCompile Include="..\src\Editor\ChangeTracking\BlobHeadView.cpp" />
     <ClCompile Include="..\src\Editor\ChangeTracking\ChangeFormat.cpp" />
@@ -250,6 +252,8 @@
     <ClInclude Include="..\src\Editor\Asset\AssetOps.h" />
     <ClInclude Include="..\src\Editor\Asset\AssetOpsSelfTest.h" />
     <ClInclude Include="..\src\Editor\Asset\AssetPreviewCache.h" />
+    <ClInclude Include="..\src\Editor\Asset\ScriptSourceLocator.h" />
+    <ClInclude Include="..\src\Editor\Asset\ScriptSourceLocatorSelfTest.h" />
     <ClInclude Include="..\src\Editor\ChangeTracking\AssetRegistrySync.h" />
     <ClInclude Include="..\src\Editor\ChangeTracking\BlobHeadView.h" />
     <ClInclude Include="..\src\Editor\ChangeTracking\ChangeFormat.h" />
