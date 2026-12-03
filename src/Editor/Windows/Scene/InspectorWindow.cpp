@@ -1237,13 +1237,21 @@ void InspectorWindow::DrawComponentFields(EngineContext& ctx, Selection& selecti
         if (!ownUndo) {
             HandleEditUndoMulti(ctx, selection, undo, row.fids, "Modify");
         }
-        // ---- プレハブオーバーライド: 右クリック Revert/Apply + マーカー ----
-        if (tg.isPrefabMember) {
-            // ID は f.name を明示する (M51f)。既定 (最終アイテムの ID) だと
-            // ラベルを TextUnformatted で締める field (mask / anchor 9-grid) が
-            // ID=0 で IM_ASSERT に落ちる
-            if (f.type != FieldType::AssetRef && f.type != FieldType::EntityRef
-                && ImGui::BeginPopupContextItem(f.name)) {
+        // ---- 欄の右クリック: 手触りモニタに追加 / プレハブオーバーライドの Revert・Apply ----
+        // ID は f.name を明示する (M51f)。既定 (最終アイテムの ID) だと
+        // ラベルを TextUnformatted で締める field (mask / anchor 9-grid) が
+        // ID=0 で IM_ASSERT に落ちる
+        const bool feelPinnable = IsFeelPinnable(f);
+        if (f.type != FieldType::AssetRef && f.type != FieldType::EntityRef && (feelPinnable || tg.isPrefabMember)
+            && ImGui::BeginPopupContextItem(f.name)) {
+            // 留めるのは primary の欄だけ (手触りモニタの 1 行は 1 つのエンティティの 1 つの欄)
+            if (feelPinnable && ImGui::MenuItem(Tr(StrId::Insp_AddToFeelMonitor))) {
+                pendingFeelPin_ = FeelPinRequest{ tg.fid, desc.name, f.name };
+            }
+            if (feelPinnable && tg.isPrefabMember) {
+                ImGui::Separator();
+            }
+            if (tg.isPrefabMember) {
                 // 追加 comp ("+C") はベースにフィールドが無く RevertField が
                 // no-op — 押せるのに何も起きないので disabled にする (M50c)。
                 // 構造ごと戻すのはヘッダ右クリックの Revert Added Component
@@ -1260,8 +1268,10 @@ void InspectorWindow::DrawComponentFields(EngineContext& ctx, Selection& selecti
                     ApplyPrefabInstanceAndNotify(ctx, tg.prefabRoot, ctx.scene->EnsureFileId(tg.prefabRoot));
                     ctx.scene->GetWorld().ApplyStructuralChanges();
                 }
-                ImGui::EndPopup();
             }
+            ImGui::EndPopup();
+        }
+        if (tg.isPrefabMember) {
             if (Prefab::IsFieldOverridden(*ctx.scene, *ctx.prefabs, e, desc.name, f)) {
                 ImGui::SameLine();
                 ImGui::TextColored(themeColor::Prefab, "*");

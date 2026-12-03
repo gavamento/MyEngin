@@ -49,6 +49,7 @@
 #include "Engine/Core/Localization/LocalizationSelfTest.h"
 #include "Engine/Renderer/Device/GpuMemorySelfTest.h"
 #include "Engine/Engine/Feel/FeelLibrarySelfTest.h"
+#include "Editor/Windows/Debug/FeelMonitorSelfTest.h"
 #include "Engine/Engine/Feel/FeelMathSelfTest.h"
 #include "Engine/Engine/Feel/FeelSystemSelfTest.h"
 #include "Engine/Engine/Disturbance/DisturbanceFieldSelfTest.h"
@@ -272,6 +273,7 @@ const SelfTestSuite kSuites[] = {
     { "feelmath", mye::RunFeelMathSelfTest, SelfTestTier::Fast, "M94a (手触り): イージング / カーブ / ばね / 値ノイズ" },
     { "feelsystem", mye::RunFeelSystemSelfTest, SelfTestTier::Fast, "M94c (手触り): 再生中の手触り (経過・置換・評価・内容ゲート)" },
     { "feellibrary", mye::RunFeelLibrarySelfTest, SelfTestTier::Fast, "M94d (手触り): .feel.json の往復・名前の解決・FeelTrigger" },
+    { "feelmonitor", mye::RunFeelMonitorSelfTest, SelfTestTier::Fast, "手触りモニタの調整欄: 留められる欄の種類・重複・個人設定の往復" },
     { "springfollow", mye::RunSpringFollowSelfTest, SelfTestTier::Fast, "M94g (手触り): ばね追従 (瞬間移動・収束・空間変換・回転)" },
     { "characterinput", mye::RunCharacterInputSelfTest, SelfTestTier::Fast, "M97a: 入力 → CharacterController (移動方式・キーの変更・ジャンプ・レーン)" },
     { "disturbance", mye::RunDisturbanceFieldSelfTest, SelfTestTier::Fast, "M96: かき乱しフィールド (静止・減衰と復元・注入の境界・源の速度・波紋・寿命・短い並走・復元後の通番・巨大な速度・格子外の風)" },

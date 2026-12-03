@@ -45,6 +45,26 @@ void EditorSettings::Load(const std::wstring& dir)
         particleCompareOffsetX = root.value("particleCompareOffsetX", particleCompareOffsetX);
         particleCpuSimd = root.value("particleCpuSimd", particleCpuSimd);
         feelMuteCamera = root.value("feelMuteCamera", feelMuteCamera);
+        if (root.contains("feelPins") && root["feelPins"].is_array()) {
+            feelPins.clear();
+            for (const nlohmann::json& item : root["feelPins"]) {
+                // 型が違う・欠けている項目は捨てる (手で壊した 1 件で他の留めた欄まで失わない)
+                if (!item.is_object() || !item.contains("scene") || !item["scene"].is_string()
+                    || !item.contains("fileId") || !item["fileId"].is_number_unsigned()
+                    || !item.contains("component") || !item["component"].is_string()
+                    || !item.contains("field") || !item["field"].is_string()) {
+                    continue;
+                }
+                FeelPin pin;
+                pin.scene = item["scene"].get<std::string>();
+                pin.fileId = item["fileId"].get<uint64_t>();
+                pin.component = item["component"].get<std::string>();
+                pin.field = item["field"].get<std::string>();
+                if (pin.fileId != 0 && !pin.component.empty() && !pin.field.empty()) {
+                    feelPins.push_back(std::move(pin));
+                }
+            }
+        }
         changeTrackingEnabled = root.value("changeTrackingEnabled", changeTrackingEnabled);
         if (root.contains("aiChangeAcks") && root["aiChangeAcks"].is_object()) {
             aiChangeAcks.clear();
@@ -147,6 +167,13 @@ void EditorSettings::Save() const
     root["particleCompareOffsetX"] = particleCompareOffsetX;
     root["particleCpuSimd"] = particleCpuSimd;
     root["feelMuteCamera"] = feelMuteCamera;
+    {
+        nlohmann::json pins = nlohmann::json::array();
+        for (const FeelPin& pin : feelPins) {
+            pins.push_back({ { "scene", pin.scene }, { "fileId", pin.fileId }, { "component", pin.component }, { "field", pin.field } });
+        }
+        root["feelPins"] = pins;
+    }
     root["changeTrackingEnabled"] = changeTrackingEnabled;
     {
         nlohmann::json acks = nlohmann::json::object();

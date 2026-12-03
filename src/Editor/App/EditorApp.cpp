@@ -1052,7 +1052,16 @@ void EditorApp::OnImGui(EngineContext& ctx)
     profiler_.OnImGui(ctx, settings_, toasts_, selection_);
     // M94i: カメラの揺れを切る個人設定は窓の開閉に関係なく毎フレーム写す (描画だけに効く)
     ctx.feelMuteCamera = settings_.feelMuteCamera;
-    feelMonitor_.OnImGui(ctx, settings_);
+    {
+        // 留めた欄は文書ごと (Inspector の「手触りモニタに追加」→ 個人設定)。足したら窓を開いて見せる
+        const std::string feelSceneKey = WideToUtf8(actorEdit_ ? actorEdit_->path : scenePath_);
+        FeelPinRequest pinRequest;
+        if (inspector_.TakePendingFeelPin(pinRequest)) {
+            AddFeelPin(settings_, feelSceneKey, pinRequest);
+            feelMonitor_.open = true;
+        }
+        feelMonitor_.OnImGui(ctx, settings_, selection_, undo_, feelSceneKey);
+    }
     performanceCompare_.OnImGui();
     timeline_.OnImGui(ctx, playMode_);
     net_.OnImGui(ctx);

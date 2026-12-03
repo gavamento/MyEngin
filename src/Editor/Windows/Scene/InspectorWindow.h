@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "Editor/Asset/AssetPreviewCache.h"
+#include "Editor/Windows/Debug/FeelMonitorWindow.h" // FeelPinRequest (欄の右クリック「手触りモニタに追加」)
 #include "Editor/Windows/Scene/FeelAssetInspector.h"
 #include "Editor/Windows/Scene/InspectorChangeMarks.h" // M104m2: AI の変更の印
 #include "Editor/Tools/FractureBakeService.h" // M80i: 破片焼きの非同期ワーカー
@@ -90,6 +91,16 @@ public:
         const uint64_t fid = pendingOpenTilePalette_;
         pendingOpenTilePalette_ = 0;
         return fid;
+    }
+    // 欄の右クリック「手触りモニタに追加」が押されていれば、その依頼を out へ移して true。EditorApp が手触りモニタへ渡す
+    bool TakePendingFeelPin(FeelPinRequest& out)
+    {
+        if (pendingFeelPin_.fileId == 0) {
+            return false;
+        }
+        out = std::move(pendingFeelPin_);
+        pendingFeelPin_ = FeelPinRequest{};
+        return true;
     }
     // preview はマテリアルのライブプレビュー用 (M53)。AssetBrowser のサムネイルと同一インスタンス
     // inPlayMode: PlayModeController::InPlayMode() (Editing 以外)。DrawDestructibleNotes が
@@ -184,6 +195,7 @@ private:
     importmeta::TextureImportSettings assetImportEdit_;
     std::wstring pendingOpenSpriteEditor_;
     uint64_t pendingOpenTilePalette_ = 0;
+    FeelPinRequest pendingFeelPin_; // fileId == 0 = なし
     importmeta::ModelLodSettings assetLodEdit_; // モデルの LOD 設定 (M90e)
 
     // マテリアルインスペクタの編集キャッシュ (M40d)。.mat.json のスキーマ固定編集

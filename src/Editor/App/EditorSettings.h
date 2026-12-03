@@ -47,6 +47,16 @@ struct EditorSettings {
     // エディタで Play 中にカメラの揺れ・キックを切る (編集しながら長く見ると酔うため)。個人の好みなのでここ。
     // ゲームの出力倍率 (SetFeelOutputScale) とは別で、sim にも録画にも影響しない
     bool feelMuteCamera = false;
+    // 手触りモニタの調整欄へ留めたフィールド。Inspector の欄を右クリックして足す。どの値を手元で触りたいかは
+    // 人ごとなのでここ。scene はシーン (または編集中のアクター) のパス、fileId はその中のエンティティ。
+    // 名前で持つのは、GameLogic.dll の再ビルドで TypeId やフィールドの並びが変わっても留めたままにするため
+    struct FeelPin {
+        std::string scene;
+        uint64_t fileId = 0;
+        std::string component;
+        std::string field;
+    };
+    std::vector<FeelPin> feelPins;
     // ---- AI Change Tracking (M104j) ----
     // 追跡サービスへの接続・起動を許すか。**既定は無効**: 有効にすると最初のベースラインで
     // .myei_changeslobs\ に追跡対象の内容が複製される (大きいプロジェクトで数百 MB)。個人の判断なのでここ
