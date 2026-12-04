@@ -56,6 +56,13 @@ const CliFlag kEngineCliFlags[] = {
     { L"--width", CliValue::One, [](CliArgs& a) { a.c.width = _wtoi(a.v1); return true; } },
     { L"--height", CliValue::One, [](CliArgs& a) { a.c.height = _wtoi(a.v1); return true; } },
     { L"--no-vsync", CliValue::None, [](CliArgs& a) { a.c.vsync = false; return true; } },
+    // 描画フレームの上限 (0 = 上限なし)。project_settings.json の rendering.maxFps より優先し、書き戻さない
+    { L"--max-fps", CliValue::One,
+      [](CliArgs& a) {
+          const int fps = _wtoi(a.v1);
+          a.c.maxFps = (fps > 0) ? fps : 0;
+          return true;
+      } },
     { L"--screenshot", CliValue::One, [](CliArgs& a) { a.c.screenshotPath = a.v1; return true; } },
     { L"--shot-frame", CliValue::One, [](CliArgs& a) { a.c.screenshotFrame = _wtoi64(a.v1); return true; } },
     { L"--shot-every", CliValue::One, [](CliArgs& a) { a.c.screenshotEvery = _wtoi64(a.v1); return true; } },

@@ -60,6 +60,7 @@
 #include "Engine/Engine/Rendering/ProbeBaker.h"
 #include "Engine/Engine/App/Project.h"
 #include "Engine/Engine/Rendering/RenderPathSetting.h"
+#include "Engine/Engine/Loop/FrameLimiter.h"
 #include "Engine/Engine/Rendering/RenderStatsDump.h"
 #include "Engine/Engine/Rendering/RenderSystem.h"
 #include "Engine/Engine/Net/ClientSession.h"
@@ -485,6 +486,15 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     if (!config.IsCaptureRun() && LoadRenderPathSetting(assetsRoot) == RenderPathKind::Deferred) {
         activePath = &deferredPath;
         MYE_LOG_INFO("[render] start path %s (project_settings.json)", activePath->Name());
+    }
+    // 描画フレームの上限。垂直同期を切った起動 (記録・検証・計測) と撮影・--frames の起動は従来どおり全速
+    FrameLimiter frameLimiter;
+    if (config.vsync && !config.IsCaptureRun() && config.maxFrames <= 0) {
+        frameLimiter.SetMaxFps(config.maxFps >= 0 ? config.maxFps : LoadMaxFpsSetting(assetsRoot));
+        if (frameLimiter.MaxFps() > 0) {
+            MYE_LOG_INFO("[render] frame limit %d fps (%s)", frameLimiter.MaxFps(),
+                         config.maxFps >= 0 ? "--max-fps" : "project_settings.json rendering.maxFps");
+        }
     }
     // 撮影・計測の run だけ統計の読み戻しで GPU を待つ (counts を構成間で一致させる)。対話は待たない
     renderSystem.occlusionStatsWait = config.IsCaptureRun();
@@ -3562,6 +3572,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                     config.startupObserver->OnReady();
                 }
             }
+            frameLimiter.Wait(clock); // 上限があれば次のフレームの時刻まで待つ (Present の待ちの後)
         } else {
             Sleep(10); // 最小化中はスピンしない
         }

@@ -57,6 +57,9 @@ struct EngineConfig {
     bool startHidden = false;
     IStartupObserver* startupObserver = nullptr; // 起動段階の通知 (Editor スプラッシュ等)
     bool vsync = true;
+    // 描画フレームの上限 (FrameLimiter)。-1 = project_settings.json の rendering.maxFps に従う、0 = 上限なし、
+    // N = N fps まで (--max-fps N)。垂直同期を切った起動・撮影・--frames の起動では効かない
+    int maxFps = -1;
     float clearColor[4] = { 0.08f, 0.09f, 0.11f, 1.0f };
     std::wstring screenshotPath; // 空でなければ screenshotFrame で PNG 保存 (検証用)
     int64_t screenshotFrame = 60;

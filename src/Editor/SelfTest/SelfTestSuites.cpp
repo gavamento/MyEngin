@@ -85,6 +85,7 @@
 #include "Engine/Engine/HotReload/DllReloaderSelfTest.h"
 #include "Engine/Engine/HotReload/ReloadHubSelfTest.h"
 #include "Engine/Engine/Loop/DeviceRecoverySelfTest.h"
+#include "Engine/Engine/Loop/FrameLimiterSelfTest.h"
 #include "Engine/Engine/Loop/SimParallelSelfTest.h"
 #include "Engine/Engine/Modal/ModalSelfTest.h"
 #include "Engine/Engine/Navigation/GridNav2DSelfTest.h"
@@ -243,6 +244,7 @@ const SelfTestSuite kSuites[] = {
     { "animatorcontrolleredit", mye::RunAnimatorControllerEditSelfTest, SelfTestTier::Fast, "M89g: コントローラ窓の骨の駆動の編集" },
     { "devicelostrescue", mye::RunDeviceLostRescueSelfTest, SelfTestTier::Fast, "M88a: デバイス消失時の退避保存" },
     { "devicerecovery", mye::RunDeviceRecoverySelfTest, SelfTestTier::Fast, "M88b: 復旧の連続消失制限と旧デバイス参照数ゲート" },
+    { "framelimiter", mye::RunFrameLimiterSelfTest, SelfTestTier::Fast, "描画フレームの上限 (rendering.maxFps)" },
     { "renderstats", mye::RunRenderStatsSelfTest, SelfTestTier::Fast, "M90a: 描画統計のビュー別集計と JSON ダンプ" },
     { "occlusion", mye::RunOcclusionSelfTest, SelfTestTier::Full, "M90b: GPU オクルージョン (max-Z HZB・保守的判定・ON/OFF 画素一致)" },
     { "shadowcull", mye::RunShadowCullSelfTest, SelfTestTier::Fast, "M90d: CSM のカスケード別判定 (近平面を除く 5 面・run 数)" },
