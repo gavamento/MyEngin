@@ -1,7 +1,7 @@
 # Custom Game Engine Specification
 
 - **Engine Name**: MyEngine
-- **Version**: 0.89.4 (エンジンの版 `kEngineVersion`。GitHub Releases の `v0.89.4`、M98 / M106)
+- **Version**: 0.90.4 (エンジンの版 `kEngineVersion`。GitHub Releases の `v0.90.4`、M98 / M106)
 - **Author**: Gavament
 - **Last Updated**: 2026-11-11
 
