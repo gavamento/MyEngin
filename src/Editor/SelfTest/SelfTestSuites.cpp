@@ -11,6 +11,7 @@
 
 #include "Editor/Asset/AssetOpsSelfTest.h"
 #include "Editor/Asset/ScriptSourceLocatorSelfTest.h"
+#include "Editor/Project/ProjectTemplatesSelfTest.h"
 #include "Editor/ChangeTracking/ChangeTrackingSelfTest.h"
 #include "Editor/Scene/CameraPilotSelfTest.h"
 #include "Editor/Tools/Browser/BrowserEmbedSelfTest.h"
@@ -49,6 +50,7 @@
 #include "Engine/Core/Jobs/JobSystemSelfTest.h"
 #include "Engine/Core/Localization/LocalizationSelfTest.h"
 #include "Engine/Renderer/Device/GpuMemorySelfTest.h"
+#include "Engine/Renderer/Device/TextureLoadBatchSelfTest.h"
 #include "Engine/Engine/Feel/FeelLibrarySelfTest.h"
 #include "Editor/Windows/Debug/FeelMonitorSelfTest.h"
 #include "Engine/Engine/Feel/FeelMathSelfTest.h"
@@ -140,6 +142,7 @@
 #include "Engine/Renderer/PostFx/FxStackSelfTest.h"
 #include "Engine/Renderer/PostFx/ProjectEffectRunnerSelfTest.h"
 #include "Engine/Renderer/Shader/ProjectShaderPropertiesSelfTest.h"
+#include "Engine/Renderer/Shader/ShaderManagerPrewarmSelfTest.h"
 #include "Engine/Renderer/Shader/ShaderManagerProjectIndexSelfTest.h"
 #include "Engine/Renderer/Shader/SurfaceDeferredSelfTest.h"
 #include "Engine/Renderer/Shader/SurfaceMaterialSelfTest.h"
@@ -298,6 +301,9 @@ const SelfTestSuite kSuites[] = {
     { "gameliftcliprocess", mye::RunGameLiftCliProcessSelfTest, SelfTestTier::Fast, "M107c: 子プロセス実行器 (偽 CLI = cmd.exe): stdout/stderr 分離・1 MB 超・タイムアウト・取消・環境の到達と親の不変" },
     { "gameliftflow", mye::RunGameLiftFlowSelfTest, SelfTestTier::Fast, "M107d: GameLift 窓の手順 (偽 CLI + 偽ホスト): ボタンの有効/無効と理由・準備の冪等と確認・サーバ起動の argv/環境・参加の再試行と待ち・片付けの順序・取消・設定の往復 (トークン無し)" },
     { "gameliftserver", mye::RunGameLiftServerSelfTest, SelfTestTier::Fast, "M107d: Server.exe 子プロセス (偽サーバ = cmd/powershell): 環境のトークン・ログのファイル化と ProcessReady・stop イベント・猶予内停止と強制終了" },
+    { "projecttemplates", mye::RunProjectTemplatesSelfTest, SelfTestTier::Fast, "テンプレートが書く開始内容 / デモを使うかの判定 / 空の開始シーン / DLL 無しの扱い" },
+    { "textureloadbatch", mye::RunTextureLoadBatchSelfTest, SelfTestTier::Fast, "テクスチャのまとめ読み: 同期ロードとの一致 / sRGB 指定 / 入れ子 / 対象外のファイル (WARP)" },
+    { "shadermanagerprewarm", mye::RunShaderManagerPrewarmSelfTest, SelfTestTier::Fast, "シェーダーキャッシュのあたため: 対象の選び方 / 後の Load の命中 / あたためなしとのバイト一致 (WARP)" },
 };
 
 const SelfTestAlias kAliases[] = {

@@ -1260,13 +1260,16 @@
     <ClCompile Include="..\src\Engine\Renderer\Device\ReflectionClassJson.cpp">
       <Filter>Renderer\Device</Filter>
     </ClCompile>
-    <ClCompile Include="..\src\Engine\Renderer\Device\ShadingModelJson.cpp">
-      <Filter>Renderer\Device</Filter>
-    </ClCompile>
     <ClCompile Include="..\src\Engine\Renderer\Device\RenderTexture.cpp">
       <Filter>Renderer\Device</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\Engine\Renderer\Device\ShadingModelJson.cpp">
+      <Filter>Renderer\Device</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\Engine\Renderer\Device\SwapChain.cpp">
+      <Filter>Renderer\Device</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Engine\Renderer\Device\TextureLoadBatchSelfTest.cpp">
       <Filter>Renderer\Device</Filter>
     </ClCompile>
     <ClCompile Include="..\src\Engine\Renderer\Device\VolumeTexture.cpp">
@@ -1411,6 +1414,9 @@
       <Filter>Renderer\Shader</Filter>
     </ClCompile>
     <ClCompile Include="..\src\Engine\Renderer\Shader\ShaderManager.cpp">
+      <Filter>Renderer\Shader</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Engine\Renderer\Shader\ShaderManagerPrewarmSelfTest.cpp">
       <Filter>Renderer\Shader</Filter>
     </ClCompile>
     <ClCompile Include="..\src\Engine\Renderer\Shader\ShaderManagerProjectIndexSelfTest.cpp">
@@ -2511,16 +2517,19 @@
     <ClInclude Include="..\src\Engine\Renderer\Device\ReflectionClassJson.h">
       <Filter>Renderer\Device</Filter>
     </ClInclude>
+    <ClInclude Include="..\src\Engine\Renderer\Device\RenderTexture.h">
+      <Filter>Renderer\Device</Filter>
+    </ClInclude>
     <ClInclude Include="..\src\Engine\Renderer\Device\ShadingModel.h">
       <Filter>Renderer\Device</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Renderer\Device\ShadingModelJson.h">
       <Filter>Renderer\Device</Filter>
     </ClInclude>
-    <ClInclude Include="..\src\Engine\Renderer\Device\RenderTexture.h">
+    <ClInclude Include="..\src\Engine\Renderer\Device\SwapChain.h">
       <Filter>Renderer\Device</Filter>
     </ClInclude>
-    <ClInclude Include="..\src\Engine\Renderer\Device\SwapChain.h">
+    <ClInclude Include="..\src\Engine\Renderer\Device\TextureLoadBatchSelfTest.h">
       <Filter>Renderer\Device</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Renderer\Device\VolumeTexture.h">
@@ -2701,6 +2710,9 @@
       <Filter>Renderer\Shader</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Renderer\Shader\ShaderManager.h">
+      <Filter>Renderer\Shader</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Engine\Renderer\Shader\ShaderManagerPrewarmSelfTest.h">
       <Filter>Renderer\Shader</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Renderer\Shader\ShaderManagerProjectIndexSelfTest.h">
