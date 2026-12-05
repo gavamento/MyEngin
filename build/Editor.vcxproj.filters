@@ -117,6 +117,12 @@
     <ClCompile Include="..\src\Editor\Asset\AssetPreviewCache.cpp">
       <Filter>Asset</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\Editor\Asset\ScriptSourceLocator.cpp">
+      <Filter>Asset</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Editor\Asset\ScriptSourceLocatorSelfTest.cpp">
+      <Filter>Asset</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\Editor\ChangeTracking\AssetRegistrySync.cpp">
       <Filter>ChangeTracking</Filter>
     </ClCompile>
@@ -546,6 +552,9 @@
     <ClCompile Include="..\src\Editor\Windows\Debug\ConsoleWindow.cpp">
       <Filter>Windows\Debug</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\Editor\Windows\Debug\FeelMonitorSelfTest.cpp">
+      <Filter>Windows\Debug</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\Editor\Windows\Debug\FeelMonitorWindow.cpp">
       <Filter>Windows\Debug</Filter>
     </ClCompile>
@@ -694,6 +703,12 @@
       <Filter>Asset</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Editor\Asset\AssetPreviewCache.h">
+      <Filter>Asset</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Editor\Asset\ScriptSourceLocator.h">
+      <Filter>Asset</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Editor\Asset\ScriptSourceLocatorSelfTest.h">
       <Filter>Asset</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Editor\ChangeTracking\AssetRegistrySync.h">
@@ -1117,6 +1132,9 @@
       <Filter>Windows\Audio</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Editor\Windows\Debug\ConsoleWindow.h">
+      <Filter>Windows\Debug</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Editor\Windows\Debug\FeelMonitorSelfTest.h">
       <Filter>Windows\Debug</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Editor\Windows\Debug\FeelMonitorWindow.h">

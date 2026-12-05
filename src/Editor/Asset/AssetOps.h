@@ -182,6 +182,10 @@ std::wstring WriteScriptSolution(EngineContext& ctx);
 void OpenScriptInIde(EngineContext& ctx, const std::string& editorCmd, VisualStudioLauncher& vs,
                      const std::wstring& path, int line);
 void CompileCSharpScripts(EngineContext& ctx); // assets\scripts\*.cs をエンジン内 Roslyn でコンパイル
+// スクリプトのソースを置くフォルダ (CreateCppScript / CreateCSharpScript が書く場所)。
+//   C++ = <ScriptsRoot>\src\GameLogic\Scripts、C# = <assets>\scripts
+std::wstring CppScriptsDir(EngineContext& ctx);
+std::wstring CSharpScriptsDir(EngineContext& ctx);
 
 // C++ スクリプトのビルド (M51j。**唯一の起動口**)。
 // プロジェクト起動時は <project>\src\GameLogic\Scripts\*.cpp を <project>\cache\ に

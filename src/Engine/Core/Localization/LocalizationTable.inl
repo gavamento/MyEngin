@@ -835,6 +835,10 @@ MYE_STR(Insp_ResetComponent,  "Reset Component",            "コンポーネン�
 MYE_STR(Insp_RemoveComponent, "Remove Component",           "コンポーネントを削除")
 MYE_STR(Insp_ApplyToPrefab,   "Apply to Prefab",            "プレハブに適用")
 MYE_STR(Insp_RevertToPrefab,  "Revert to Prefab",           "プレハブに戻す")
+MYE_STR(Insp_AddToFeelMonitor, "Add to Feel Monitor",       "手触りモニタに追加")
+MYE_STR(Insp_OpenFieldSource, "Click to open this variable in the code", "クリックでこの変数のコードを開く")
+MYE_STR(Insp_FieldSourceMissing, "Declaration not found in the script sources:",
+        "スクリプトのソースに宣言が見つかりません:")
 MYE_STR(Insp_ApplyAll,        "Apply All",                  "すべて適用")
 MYE_STR(Insp_RevertAll,       "Revert All",                 "すべて戻す")
 // 構造上書き = コンポーネント追加/削除の Revert (M50c)
@@ -3032,6 +3036,11 @@ MYE_STR(FeelMon_BufOpen,      "open",                "受付中")
 MYE_STR(FeelMon_BufClosed,    "closed, window",      "閉、窓")
 MYE_STR(FeelMon_NoBuffer,     "No action has bufferTicks (Project Settings > Input).",
                               "bufferTicks を持つアクションが無い (Project Settings > 入力)。")
+MYE_STR(FeelMon_Tuning,       "Tuning",              "調整")
+MYE_STR(FeelMon_TuningHint,   "Right-click a numeric field in the Inspector and choose \"Add to Feel Monitor\" to edit it here.",
+                              "Inspector の数値の欄を右クリックして「手触りモニタに追加」を選ぶと、ここで値を変えられる。")
+MYE_STR(FeelMon_PinMissing,   "(not found in this scene)", "(このシーンに見つからない)")
+MYE_STR(FeelMon_PinRemove,    "Remove from the Feel Monitor", "手触りモニタから外す")
 
 // ---- TwoBoneIK の自動設定 ----
 MYE_STR(Insp_IkJointNone,     "(none)",                "(未設定)")

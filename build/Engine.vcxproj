@@ -167,6 +167,8 @@
     <ClCompile Include="..\src\Engine\Engine\Loop\DeviceRecovery.cpp" />
     <ClCompile Include="..\src\Engine\Engine\Loop\DeviceRecoverySelfTest.cpp" />
     <ClCompile Include="..\src\Engine\Engine\Loop\EngineLoop.cpp" />
+    <ClCompile Include="..\src\Engine\Engine\Loop\FrameLimiter.cpp" />
+    <ClCompile Include="..\src\Engine\Engine\Loop\FrameLimiterSelfTest.cpp" />
     <ClCompile Include="..\src\Engine\Engine\Loop\HeadlessSim.cpp" />
     <ClCompile Include="..\src\Engine\Engine\Loop\PlayerInputSystem.cpp" />
     <ClCompile Include="..\src\Engine\Engine\Loop\SimInit.cpp" />
@@ -561,6 +563,8 @@
     <ClInclude Include="..\src\Engine\Engine\Loop\DeviceRecovery.h" />
     <ClInclude Include="..\src\Engine\Engine\Loop\DeviceRecoverySelfTest.h" />
     <ClInclude Include="..\src\Engine\Engine\Loop\EngineLoop.h" />
+    <ClInclude Include="..\src\Engine\Engine\Loop\FrameLimiter.h" />
+    <ClInclude Include="..\src\Engine\Engine\Loop\FrameLimiterSelfTest.h" />
     <ClInclude Include="..\src\Engine\Engine\Loop\GameFlow.h" />
     <ClInclude Include="..\src\Engine\Engine\Loop\HeadlessSim.h" />
     <ClInclude Include="..\src\Engine\Engine\Loop\PlayerInputSystem.h" />

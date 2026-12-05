@@ -10,6 +10,7 @@
 #include <cstdio>
 
 #include "Editor/Asset/AssetOpsSelfTest.h"
+#include "Editor/Asset/ScriptSourceLocatorSelfTest.h"
 #include "Editor/ChangeTracking/ChangeTrackingSelfTest.h"
 #include "Editor/Scene/CameraPilotSelfTest.h"
 #include "Editor/Tools/Browser/BrowserEmbedSelfTest.h"
@@ -49,6 +50,7 @@
 #include "Engine/Core/Localization/LocalizationSelfTest.h"
 #include "Engine/Renderer/Device/GpuMemorySelfTest.h"
 #include "Engine/Engine/Feel/FeelLibrarySelfTest.h"
+#include "Editor/Windows/Debug/FeelMonitorSelfTest.h"
 #include "Engine/Engine/Feel/FeelMathSelfTest.h"
 #include "Engine/Engine/Feel/FeelSystemSelfTest.h"
 #include "Engine/Engine/Disturbance/DisturbanceFieldSelfTest.h"
@@ -83,6 +85,7 @@
 #include "Engine/Engine/HotReload/DllReloaderSelfTest.h"
 #include "Engine/Engine/HotReload/ReloadHubSelfTest.h"
 #include "Engine/Engine/Loop/DeviceRecoverySelfTest.h"
+#include "Engine/Engine/Loop/FrameLimiterSelfTest.h"
 #include "Engine/Engine/Loop/SimParallelSelfTest.h"
 #include "Engine/Engine/Modal/ModalSelfTest.h"
 #include "Engine/Engine/Navigation/GridNav2DSelfTest.h"
@@ -165,6 +168,7 @@ const SelfTestSuite kSuites[] = {
     { "particle", mye::RunParticleSelfTest, SelfTestTier::Fast, "" },
     { "simparallel", mye::RunSimParallelSelfTest, SelfTestTier::Full, "M90g: sim の並列化 (jobs あり / なし一致)" },
     { "assetops", mye::RunAssetOpsSelfTest, SelfTestTier::Fast, "" },
+    { "scriptsourcelocator", mye::RunScriptSourceLocatorSelfTest, SelfTestTier::Fast, "スクリプトの欄の宣言位置探し (Shift+クリックでコードへ)" },
     { "font", mye::RunFontSelfTest, SelfTestTier::Fast, "" },
     { "audio", mye::RunAudioSelfTest, SelfTestTier::Fast, "" },
     { "rt", mye::RunRtSelfTest, SelfTestTier::Fast, "" },
@@ -240,6 +244,7 @@ const SelfTestSuite kSuites[] = {
     { "animatorcontrolleredit", mye::RunAnimatorControllerEditSelfTest, SelfTestTier::Fast, "M89g: コントローラ窓の骨の駆動の編集" },
     { "devicelostrescue", mye::RunDeviceLostRescueSelfTest, SelfTestTier::Fast, "M88a: デバイス消失時の退避保存" },
     { "devicerecovery", mye::RunDeviceRecoverySelfTest, SelfTestTier::Fast, "M88b: 復旧の連続消失制限と旧デバイス参照数ゲート" },
+    { "framelimiter", mye::RunFrameLimiterSelfTest, SelfTestTier::Fast, "描画フレームの上限 (rendering.maxFps)" },
     { "renderstats", mye::RunRenderStatsSelfTest, SelfTestTier::Fast, "M90a: 描画統計のビュー別集計と JSON ダンプ" },
     { "occlusion", mye::RunOcclusionSelfTest, SelfTestTier::Full, "M90b: GPU オクルージョン (max-Z HZB・保守的判定・ON/OFF 画素一致)" },
     { "shadowcull", mye::RunShadowCullSelfTest, SelfTestTier::Fast, "M90d: CSM のカスケード別判定 (近平面を除く 5 面・run 数)" },
@@ -272,6 +277,7 @@ const SelfTestSuite kSuites[] = {
     { "feelmath", mye::RunFeelMathSelfTest, SelfTestTier::Fast, "M94a (手触り): イージング / カーブ / ばね / 値ノイズ" },
     { "feelsystem", mye::RunFeelSystemSelfTest, SelfTestTier::Fast, "M94c (手触り): 再生中の手触り (経過・置換・評価・内容ゲート)" },
     { "feellibrary", mye::RunFeelLibrarySelfTest, SelfTestTier::Fast, "M94d (手触り): .feel.json の往復・名前の解決・FeelTrigger" },
+    { "feelmonitor", mye::RunFeelMonitorSelfTest, SelfTestTier::Fast, "手触りモニタの調整欄: 留められる欄の種類・重複・個人設定の往復" },
     { "springfollow", mye::RunSpringFollowSelfTest, SelfTestTier::Fast, "M94g (手触り): ばね追従 (瞬間移動・収束・空間変換・回転)" },
     { "characterinput", mye::RunCharacterInputSelfTest, SelfTestTier::Fast, "M97a: 入力 → CharacterController (移動方式・キーの変更・ジャンプ・レーン)" },
     { "disturbance", mye::RunDisturbanceFieldSelfTest, SelfTestTier::Fast, "M96: かき乱しフィールド (静止・減衰と復元・注入の境界・源の速度・波紋・寿命・短い並走・復元後の通番・巨大な速度・格子外の風)" },
