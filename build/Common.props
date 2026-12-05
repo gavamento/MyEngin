@@ -47,6 +47,27 @@
     ★nethost.dll は UCRT (api-ms-win-crt、Windows 10 以降は OS 同梱) にしか依存しないので、そのままでよい。
     ★Debug も /MTd にそろえる = ヒープが分かれることによる不具合を Debug でも同じ形で踏めるようにする。
   -->
+  <!--
+    プリコンパイル済みヘッダー (src\Pch\MyePch.h)。MyeUsePch=true のプロジェクトだけが使う (各 .vcxproj の Globals で宣言)。
+    計測 (2026-12-05、Debug フルビルド): CPU 時間の 96% がヘッダーのパースで、標準ライブラリと json が大半を占めていた。
+    ★各 .cpp を書き換えずに済むよう /FI で強制 include する。ファイルを足しても自動で効く。
+    ★外部コード (external\、C ファイルを含む) は各 .vcxproj 側で NotUsing に落とす (C++ の PCH は C ファイルに使えない)。
+    ★PCH を作る MyePch.cpp はプロジェクトごとにコンパイルされる (構成・フラグがプロジェクトで違うため共有しない)。
+  -->
+  <ItemDefinitionGroup Condition="'$(MyeUsePch)'=='true'">
+    <ClCompile>
+      <PrecompiledHeader>Use</PrecompiledHeader>
+      <PrecompiledHeaderFile>Pch/MyePch.h</PrecompiledHeaderFile>
+      <PrecompiledHeaderOutputFile>$(IntDir)MyePch.pch</PrecompiledHeaderOutputFile>
+      <ForcedIncludeFiles>Pch/MyePch.h;%(ForcedIncludeFiles)</ForcedIncludeFiles>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup Condition="'$(MyeUsePch)'=='true'">
+    <ClCompile Include="$(RepoRoot)src\Pch\MyePch.cpp">
+      <PrecompiledHeader>Create</PrecompiledHeader>
+    </ClCompile>
+    <ClInclude Include="$(RepoRoot)src\Pch\MyePch.h" />
+  </ItemGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
     <ClCompile>
       <Optimization>Disabled</Optimization>

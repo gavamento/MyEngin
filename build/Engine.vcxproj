@@ -11,6 +11,7 @@
     </ProjectConfiguration>
   </ItemGroup>
   <PropertyGroup Label="Globals">
+    <MyeUsePch>true</MyeUsePch>
     <ProjectGuid>{8F2D5C31-1A2B-4E3F-9C4D-5E6F7A8B9C0D}</ProjectGuid>
     <RootNamespace>Engine</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
@@ -1063,6 +1064,13 @@
     <ClCompile Include="..\external\recastnavigation\DebugUtils\Source\RecastDebugDraw.cpp">
       <WarningLevel>Level3</WarningLevel>
       <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+  </ItemGroup>
+  <!-- 外部コードはプリコンパイル済みヘッダーを使わない (C ファイルを含む。Common.props の MyeUsePch 節) -->
+  <ItemGroup>
+    <ClCompile Update="..\external\**">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ForcedIncludeFiles></ForcedIncludeFiles>
     </ClCompile>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

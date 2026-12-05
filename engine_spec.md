@@ -71,6 +71,17 @@ The initial scope deliberately excluded several areas to keep the project comple
 
 The behavioral consistency policy for both configurations is defined in “11. Debug/Release Consistency.”
 
+### 2.2 Build Speed Settings
+
+| Setting | Where | Notes |
+|---|---|---|
+| Precompiled header | `src/Pch/MyePch.h`, `build/Common.props` (`MyeUsePch`) | Standard library + nlohmann/json only, force-included with `/FI`. Opted in by Engine / Editor / Runtime / Server / Launcher; `external\` sources and libvterm / GameLogic do not use it. `Windows.h` / `d3d11.h` stay out so their macros do not reach files that never included them. Build with `/p:MyeUsePch=false` to find missing `#include`s that the PCH hides |
+| 64-bit compiler host | `build/Directory.Build.props` (`PreferredToolArchitecture`) | Must be set before `Microsoft.Cpp.Default.props`, so it cannot live in `Common.props` |
+| vcpkg integration off | `build/Directory.Build.props` (`VcpkgEnabled=false`) | The repository does not use vcpkg; a machine-wide `vcpkg integrate install` would otherwise add its include path and every `.lib` to all builds |
+| Parallel compilation | `build/Common.props` (`MultiProcessorCompilation`) | `/MP` |
+
+Measured on 2026-12-05 (Debug full rebuild, 12 logical cores): 96% of the compiler CPU time was header parsing; the three settings above together cut the wall time from 330 s to 207 s. `/Qpar` (auto-parallelizer) is not used: it parallelizes nothing in this codebase without `#pragma loop(hint_parallel)`, and a parallelized loop would add a `VCOMP140.DLL` dependency.
+
 ---
 
 ## 3. Architecture

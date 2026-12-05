@@ -11,6 +11,7 @@
     </ProjectConfiguration>
   </ItemGroup>
   <PropertyGroup Label="Globals">
+    <MyeUsePch>true</MyeUsePch>
     <ProjectGuid>{C3D4E5F6-4444-4C7D-9E0F-1A2B3C4D5E6F}</ProjectGuid>
     <RootNamespace>Runtime</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
