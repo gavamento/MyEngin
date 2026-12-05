@@ -338,7 +338,9 @@ struct Material {
     //   アラインメント 8 なので、reflectionClass を足した 60 バイトは 64 に丸められる —
     //   その 4 バイトを暗黙パディングのままにすると値が不定になり、
     //   「同じ入力から作った cooked ファイルのバイト列が run ごとに違う」が生まれる
-    int32_t pad0 = 0;
+    // その 4 バイトをシェーディングモデル (ShadingModel.h の番号) に使う。旧 cooked ファイルは
+    // ここが 0 = DefaultLit なので、サイズもレイアウトも変えずに従来の絵のまま読める
+    int32_t shadingModel = 0;
 };
 
 // M79 sub-02: .mat.json の shader が "*.surface" 短名のときの遅延解決状態。

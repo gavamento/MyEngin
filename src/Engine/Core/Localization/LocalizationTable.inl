@@ -913,6 +913,12 @@ MYE_STR(ReflClass_Character,  "Character",                  "キャラクター"
 MYE_STR(ReflClass_Vehicle,    "Vehicle",                    "乗り物")
 MYE_STR(ReflClass_Prop,       "Prop",                       "小物")
 MYE_STR(ReflClass_Default,    "Default",                    "既定")
+MYE_STR(Mat_ShadingModel,     "shading model",              "シェーディングモデル")
+MYE_STR(ShadingModel_DefaultLit, "Default Lit",             "標準 (GGX)")
+MYE_STR(ShadingModel_Subsurface, "Subsurface",              "サブサーフェス")
+MYE_STR(ShadingModel_ClearCoat,  "Clear Coat",              "クリアコート")
+MYE_STR(ShadingModel_Unlit,      "Unlit",                   "ライティングなし")
+MYE_STR(ShadingModel_Cloth,      "Cloth (forward only)",    "布 (Forward 専用)")
 MYE_STR(Insp_NoPublicFields,  "(no public fields)",         "(public なフィールドがありません)")
 MYE_STR(Insp_NoManagedInst,   "(no managed instance — click 'Compile C# Scripts')",
                               "(マネージドインスタンスがありません — 「C# スクリプトをコンパイル」を押してください)")
@@ -977,6 +983,10 @@ MYE_STR(Insp_TipReflClass,    "How conservatively this surface is reused when it
                               "(not what it reflects). Heroes stay sharp, props are reused aggressively",
                               "この面が反射に「映るとき」の再利用の厳しさ (何を映すか、ではありません)。"
                               "主役ほど保守的 = にじませない、小物ほど積極的に再利用します")
+MYE_STR(Insp_TipShadingModel, "Which BRDF lights this surface. Forward-only models are drawn after the deferred "
+                              "lighting pass, without SSAO / SSR / decals / TAA velocity",
+                              "この面を照らす BRDF。Forward 専用のモデルは Deferred の光パスの後に描かれ、"
+                              "SSAO / SSR / デカール / TAA の速度は乗りません")
 MYE_STR(Insp_GenerateMips,    "Generate Mips",              "ミップマップを生成")
 MYE_STR(Insp_CookCompress,    "Cook Compress",              "圧縮 (cook)")
 // M90e: モデルのメッシュ LOD (.meta の "lod")

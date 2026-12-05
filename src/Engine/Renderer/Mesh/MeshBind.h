@@ -28,13 +28,17 @@ struct PerObjectCB {
     float instPad;
 };
 
-// forward_lit.hlsl / deferred_gbuffer.hlsl の MaterialParams (b2) と一致 (16 バイト)
+// forward_lit.hlsl / deferred_gbuffer.hlsl の MaterialParams (b2) と一致 (32 バイト)。
+// 2 行目はシェーディングモデル用に末尾 append。宣言していない HLSL (地形など) は読まないだけ
 struct MaterialCB {
     float metallic;
     float roughness;
     int32_t hasNormal; // 0=ノーマルマップ無し
     float emissive;    // M46i: 自己発光の強さ (0 = 発光なし)
+    int32_t shadingModel; // ShadingModel.h の番号 (HLSL の MYE_SHADING_*)
+    int32_t shadingPad[3];
 };
+static_assert(sizeof(MaterialCB) == 32, "MaterialCB must match HLSL MaterialParams (16-byte rows)");
 
 // ノーマルマップのスロット。★パスで違う — forward_lit は t2 (t1 は影)、GBuffer は t1。
 //   Deferred の透明後段は forward_lit をそのまま使うので t2 側
@@ -88,6 +92,7 @@ inline MaterialCB MakeMaterialCB(const Material& mat)
     mc.roughness = mat.roughness;
     mc.hasNormal = mat.normalTex.IsNull() ? 0 : 1;
     mc.emissive = mat.emissiveIntensity;
+    mc.shadingModel = mat.shadingModel;
     return mc;
 }
 

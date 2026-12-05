@@ -19,6 +19,7 @@ namespace mye {
 
 struct Material;             // GpuResources.h
 struct Mesh;                 // GpuResources.h
+struct MeshBindState;        // MeshBind.h
 struct SurfaceMaterialState; // GpuResources.h (M79 sub-03)
 
 // Deferred レンダリング (engine_spec.md 6.1 Option B / M6.5)。
@@ -86,6 +87,15 @@ private:
     // へ描く。アイテムが 0 件なら RT / ステート / SRV を一切触らない (既定シーンのビット一致)
     void RenderSurfaceForward(GraphicsDevice& device, const RenderView& view, const RenderQueue& queue,
                               RenderResources& resources, ShaderManager& shaders, DeferredFrame& f);
+    // 2.66) Forward 専用シェーディングモデル (ShadingModel.h) の不透明を forward_lit で描く。
+    // SSR の後・水面 (2.7) の前。0 件なら何も触らない
+    void RenderForwardOnlyOpaque(const RenderView& view, const RenderQueue& queue,
+                                 RenderResources& resources, ShaderManager& shaders, DeferredFrame& f);
+    // forward_lit 後段 (2.66 / 3) の固定バインド (b0-b2 / t1-t9 / s0-s2) と、アイテム 1 個の描画
+    void BindForwardLitTail(const RenderView& view, const DeferredFrame& f);
+    void DrawForwardLitItem(ID3D11DeviceContext* dc, const RenderItem& item, const Material& mat,
+                            const Mesh& mesh, ShaderManager& shaders, RenderResources& resources,
+                            uint64_t& boundShader, MeshBindState& bound);
     // M79 sub-05 round 2: device を追加 (透明サーフェスの色エントリが GetOrBuildSurfaceState を
     // 呼ぶために必要)。呼び出し元は Render 1 箇所のみ
     void RenderTransparent(GraphicsDevice& device, const RenderView& view, const RenderQueue& queue,

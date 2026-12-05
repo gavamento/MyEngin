@@ -358,6 +358,7 @@
     <ClCompile Include="..\src\Engine\Renderer\Device\GpuTimer.cpp" />
     <ClCompile Include="..\src\Engine\Renderer\Device\GraphicsDevice.cpp" />
     <ClCompile Include="..\src\Engine\Renderer\Device\ReflectionClassJson.cpp" />
+    <ClCompile Include="..\src\Engine\Renderer\Device\ShadingModelJson.cpp" />
     <ClCompile Include="..\src\Engine\Renderer\Device\RenderTexture.cpp" />
     <ClCompile Include="..\src\Engine\Renderer\Device\SwapChain.cpp" />
     <ClCompile Include="..\src\Engine\Renderer\Device\VolumeTexture.cpp" />
@@ -774,6 +775,8 @@
     <ClInclude Include="..\src\Engine\Renderer\Device\GpuTimer.h" />
     <ClInclude Include="..\src\Engine\Renderer\Device\GraphicsDevice.h" />
     <ClInclude Include="..\src\Engine\Renderer\Device\ReflectionClassJson.h" />
+    <ClInclude Include="..\src\Engine\Renderer\Device\ShadingModel.h" />
+    <ClInclude Include="..\src\Engine\Renderer\Device\ShadingModelJson.h" />
     <ClInclude Include="..\src\Engine\Renderer\Device\RenderTexture.h" />
     <ClInclude Include="..\src\Engine\Renderer\Device\SwapChain.h" />
     <ClInclude Include="..\src\Engine\Renderer\Device\VolumeTexture.h" />

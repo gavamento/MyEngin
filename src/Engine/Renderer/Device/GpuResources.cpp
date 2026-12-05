@@ -24,7 +24,8 @@
 #include "Engine/Platform/PathUtil.h"
 #include "Engine/Renderer/Device/GraphicsDevice.h"
 #include "Engine/Renderer/Shader/ProjectShaderProperties.h" // M79 sub-02: PackPropertiesReflected
-#include "Engine/Renderer/Device/ReflectionClassJson.h" // .mat.json の reflectionClass 受理規則 (M67h)
+#include "Engine/Renderer/Device/ReflectionClassJson.h"
+#include "Engine/Renderer/Device/ShadingModelJson.h" // .mat.json の shadingModel 受理規則 // .mat.json の reflectionClass 受理規則 (M67h)
 #include "Engine/Renderer/Shader/ShaderManager.h"       // M79 sub-02: サーフェスマテリアルの遅延 Load
 #include "Engine/Renderer/Shader/SurfaceProgram.h"
 #include "Engine/Renderer/Shader/SurfaceShaderTypes.h"  // M79b-fix: surface::kPerMaterialCB
@@ -1422,6 +1423,8 @@ static void ParseMaterialJson(const nlohmann::json& root, TextureLibrary& textur
     //   同じ関数を呼ぶ (M67h)。2 か所に同じ if を書き直すと「Inspector に出る値」と
     //   「描画に効く値」が静かに食い違う
     m.reflectionClass = static_cast<int32_t>(ParseReflectionClassJson(root));
+    // シェーディングモデル。欠損 = defaultLit なので既存の .mat.json は挙動不変 (規則は ShadingModelJson.h の 1 本)
+    m.shadingModel = ParseShadingModelJson(root);
 
     // texture/normalMap のサブ参照 (M39a で GUID 化):
     //   数値 = GUID (assetguid::ResolvePath で現在パスへ解決 — リネーム/移動に追従)

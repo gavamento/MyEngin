@@ -325,6 +325,28 @@ letting the Deferred path carry the effects that need a G-Buffer. See ADR-007.
     contributes zero velocity. Consumed by TAA (M55d), motion blur (M55e) and the
     ray-traced temporal lane (M55f).
     `View > Rendering > Velocity Buffer` (or `--velocity-debug`) visualizes it
+- **Shading models** — each material picks a BRDF with `.mat.json` `"shadingModel"`
+  (`Renderer/Device/ShadingModel.h`, mirrored as `MYE_SHADING_*` in `common.hlsli`, checked by
+  `check_rules.ps1` rule 9). A missing key is `defaultLit`; an unknown name, a number or any
+  other type is `defaultLit` plus one warning.
+
+  | Name | Model | Deferred |
+  |---|---|---|
+  | `defaultLit` | Cook-Torrance GGX (unchanged) | G-Buffer |
+  | `subsurface` | wrap diffuse + back transmission | G-Buffer |
+  | `clearCoat` | GGX base under a fixed coat (roughness 0.1, F0 0.04) | G-Buffer |
+  | `unlit` | base colour only; emissive and fog still apply | G-Buffer |
+  | `cloth` | Charlie sheen + Neubelt visibility | **Forward only** |
+
+  Deferred stores `1 + model` in the G-Buffer position `w`, so the existing "`w >= 0.5` means geometry" tests in SSAO,
+  decals and the RT shadow filter still hold. `defaultLit` goes through the unchanged
+  `ApplyLighting` code, so existing images stay bit-identical.
+  **Forward-only** models skip the G-Buffer and are drawn with `forward_lit` right after the
+  opaque surface stage and before water (`DeferredPath::RenderForwardOnlyOpaque`), so they get
+  **no SSAO, SSR, decals or TAA velocity**. Skinned meshes are the exception: they stay in the
+  G-Buffer because `forward_lit` has no skinning, and the lighting pass evaluates the same BRDF.
+  On the ray-traced lighting lane the environment term stays GGX and only direct light follows
+  the model, so the clear coat's environment layer is missing there. See ADR-042
 
 **Temporal antialiasing (M55d, default off).** `CameraPostFx.taaOn` — or the global
 `View > Rendering > TAA` / `--taa` — turns the camera jitter and the TAA resolve on *together*.
@@ -423,7 +445,7 @@ attenuate.
 | Static mesh rendering | Implemented | Frustum culling + instancing |
 | Materials / shader variants | Implemented | `.mat.json`, hot-reloadable |
 | Textures (2D / mipmaps) | Implemented | GUID-keyed, async decode, BCn cooking |
-| Lighting | Implemented | Directional / Point / Spot (max 16) + ambient, Cook-Torrance PBR |
+| Lighting | Implemented | Directional / Point / Spot (max 16) + ambient, Cook-Torrance PBR plus per-material shading models (subsurface / clear coat / unlit / cloth, §6.1) |
 | Particle rendering | Implemented | See Chapter 7 |
 | Shadow mapping | Implemented | 3-cascade CSM with PCF |
 | Post-processing | Implemented | HDR, bloom, tonemap, FXAA, TAA, DoF, motion blur, auto-exposure, LUT |

@@ -86,6 +86,8 @@ cbuffer MaterialParams : register(b2)
     float  gRoughness;
     int    gHasNormal; // 0=ノーマルマップ無し (幾何法線をそのまま使う)
     float  gEmissive; // M46i: 自己発光の強さ (0 = 発光なし)
+    int    gShadingModel; // MYE_SHADING_* (MeshBind.h の MaterialCB 2 行目)
+    int3   _shadingPad;
 };
 
 // CPU 側は XMFLOAT4X4 (行優先) をそのまま書くため row_major で受ける
@@ -162,7 +164,7 @@ float4 PSMain(VSOut i) : SV_Target
     float localShadow[MAX_LIGHTS];
     ResolveLocalShadows(gShadowAtlas, gShadowSampler, gShadowTiles, gLights, gLightCount,
                         gShadowAtlasEnabled, i.posW, gShadowAtlasTexel, localShadow);
-    float3 color = ApplyLighting(albedo.rgb, n, i.posW, gCameraPos, gMetallic, gRoughness,
+    float3 color = ApplyLightingModel(gShadingModel, albedo.rgb, n, i.posW, gCameraPos, gMetallic, gRoughness,
                                  gAmbient, gLights, gLightCount, dirShadow, localShadow,
                                  gIblEnabled, gIblSpecMips, gIblIrradiance, gIblPrefiltered,
                                  gIblBrdfLut, gIblSampler, 1.0f); // SSAO は Deferred のみ

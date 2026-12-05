@@ -44,6 +44,29 @@ float3 ApplyDirectionalLight(float3 albedo, float3 normal, float3 lightDir, floa
 // tools\check_rules.ps1 の規則 9 が 3 者の一致を静的に検査する (M55a で登録)
 #define MAX_LIGHTS 16
 
+// シェーディングモデル (BRDF の種類)。**C++ 正本は Renderer/Device/ShadingModel.h**
+// (数と Forward 専用の境界は tools\check_rules.ps1 規則 9 が照合する)。
+// Deferred は G-Buffer position.w に「1 + 番号」で詰める (w >= 0.5 = ジオメトリ有りの既存判定を保つ)
+#define MYE_SHADING_DEFAULT_LIT 0
+#define MYE_SHADING_SUBSURFACE  1
+#define MYE_SHADING_CLEAR_COAT  2
+#define MYE_SHADING_UNLIT       3
+#define MYE_SHADING_CLOTH       4
+#define MYE_SHADING_COUNT 5
+#define MYE_SHADING_FIRST_FORWARD_ONLY 4
+
+float EncodeShadingModelW(int model)
+{
+    return (float)(model + 1);
+}
+
+// 範囲外 (将来の番号を古いシェーダが読んだ等) は既定 GGX に倒す
+int DecodeShadingModelW(float w)
+{
+    const int model = (int)round(w) - 1;
+    return (model >= 0 && model < MYE_SHADING_COUNT) ? model : MYE_SHADING_DEFAULT_LIT;
+}
+
 // 自己発光強度を G-Buffer (R8G8B8A8 の b チャンネル) へ詰めるときの正規化上限 (M46i)。
 // **C++ 側の kEmissiveMaxIntensity (RenderTypes.h) と必ず一致させること** —
 // tools\check_rules.ps1 の規則 9 が静的に検査する
@@ -399,6 +422,135 @@ float3 ApplyLighting(float3 albedo, float3 normal, float3 posW, float3 cameraPos
                          iblPrefiltered, iblBrdfLut, iblSampler, ao);
 }
 
+// ---- シェーディングモデル別の BRDF ----
+// ★既定 GGX (MYE_SHADING_DEFAULT_LIT) は ApplyLightingModel から **ApplyLighting をそのまま呼ぶ**。
+//   ループを共有化すると全 lit シェーダの演算列が変わって golden が全部動くため、
+//   追加モデルは別ループに置いて既定の経路をビット単位で保つ。
+// 拡散の 1/PI 省略規約 (ApplyLighting のコメント) は全モデルで守る。
+
+static const float MYE_SSS_WRAP = 0.5f;           // ラップ拡散の回り込み量 (0 = Lambert)
+static const float MYE_SSS_TRANSMISSION = 0.5f;   // 背面透過の強さ
+static const float MYE_SSS_TRANSMISSION_POW = 4.0f;
+static const float MYE_CLEARCOAT_ROUGHNESS = 0.1f; // クリア層は固定 (G-Buffer に追加の欄が無い)
+static const float MYE_CLEARCOAT_F0 = 0.04f;       // 屈折率 1.5 相当
+
+// Charlie シーン分布 (Estevez & Kulla 2017, "Production Friendly Microfacet Sheen BRDF")
+float DistributionCharlie(float ndh, float rough)
+{
+    const float a = max(rough * rough, 1e-3f);
+    const float invA = 1.0f / a;
+    const float sin2h = max(1.0f - ndh * ndh, 1e-4f);
+    return (2.0f + invA) * pow(sin2h, invA * 0.5f) / (2.0f * MYE_PI);
+}
+
+// Neubelt & Pettineo 2013 の布用可視項 (分母 4·ndl·ndv を含む形)
+float VisibilityNeubelt(float ndv, float ndl)
+{
+    return saturate(1.0f / max(4.0f * (ndl + ndv - ndl * ndv), 1e-4f));
+}
+
+// ライト 1 本ぶんの反射光 (radiance を掛ける前)。DefaultLit / Unlit はここへ来ない
+float3 DirectBrdfModel(int model, float3 albedo, float3 N, float3 V, float3 Ldir, float ndv,
+                       float metallic, float roughness, float3 F0)
+{
+    const float3 H = normalize(V + Ldir);
+    const float ndlRaw = dot(N, Ldir);
+    const float ndl = saturate(ndlRaw);
+    const float ndh = saturate(dot(N, H));
+    const float vdh = saturate(dot(H, V));
+    if (model == MYE_SHADING_CLOTH) {
+        // 布: 金属を持たない。拡散 + 縁が明るいシーン (色は albedo で染める)
+        const float3 sheen = albedo * (DistributionCharlie(ndh, roughness) * VisibilityNeubelt(ndv, ndl));
+        return (albedo + sheen) * ndl;
+    }
+    const float NDF = DistributionGGX(N, H, roughness);
+    const float G = GeometrySmith(ndv, ndl, roughness);
+    const float3 F = FresnelSchlick(vdh, F0);
+    const float3 specular = (NDF * G * F) / max(4.0f * ndv * ndl, 1e-4f);
+    const float3 kd = (1.0f - F) * (1.0f - metallic);
+    if (model == MYE_SHADING_SUBSURFACE) {
+        // ラップ拡散: 明暗境界の外側まで光を回す (エネルギー保存の (1+w)^2 正規化)
+        const float wrap = saturate((ndlRaw + MYE_SSS_WRAP) / ((1.0f + MYE_SSS_WRAP) * (1.0f + MYE_SSS_WRAP)));
+        // 背面透過: 光源の真裏から覗くと明るい (薄い物体の透け)。ndl に依らない
+        const float trans = pow(saturate(dot(V, -Ldir)), MYE_SSS_TRANSMISSION_POW) * MYE_SSS_TRANSMISSION;
+        return kd * albedo * wrap + specular * ndl + albedo * (trans * (1.0f - metallic));
+    }
+    // MYE_SHADING_CLEAR_COAT: 下地の GGX をクリア層のフレネルぶん減衰させ、クリア層の鏡面を足す
+    const float coatD = DistributionGGX(N, H, MYE_CLEARCOAT_ROUGHNESS);
+    const float coatG = GeometrySmith(ndv, ndl, MYE_CLEARCOAT_ROUGHNESS);
+    const float coatF = FresnelSchlick(vdh, float3(MYE_CLEARCOAT_F0, MYE_CLEARCOAT_F0, MYE_CLEARCOAT_F0)).x;
+    const float coatSpec = (coatD * coatG * coatF) / max(4.0f * ndv * ndl, 1e-4f);
+    return ((kd * albedo + specular) * (1.0f - coatF) + coatSpec) * ndl;
+}
+
+// ApplyLighting のシェーディングモデル版 (引数は ApplyLighting と同じ並び + 先頭に model)。
+// Unlit は albedo をそのまま返す (発光とフォグは呼び出し側が従来どおり足す)
+float3 ApplyLightingModel(int model, float3 albedo, float3 normal, float3 posW, float3 cameraPos,
+                          float metallic, float roughness, float3 ambient, Light lights[MAX_LIGHTS],
+                          int count, float dirShadow, float localShadow[MAX_LIGHTS], int iblEnabled,
+                          float iblSpecMips, TextureCube iblIrradiance, TextureCube iblPrefiltered,
+                          Texture2D iblBrdfLut, SamplerState iblSampler, float ao)
+{
+    if (model == MYE_SHADING_UNLIT) {
+        return albedo;
+    }
+    if (model <= MYE_SHADING_DEFAULT_LIT || model >= MYE_SHADING_COUNT) {
+        return ApplyLighting(albedo, normal, posW, cameraPos, metallic, roughness, ambient, lights,
+                             count, dirShadow, localShadow, iblEnabled, iblSpecMips, iblIrradiance,
+                             iblPrefiltered, iblBrdfLut, iblSampler, ao);
+    }
+    const float3 N = normal;
+    const float3 V = normalize(cameraPos - posW);
+    const float ndv = saturate(dot(N, V));
+    // 布は誘電体扱い (金属の布は無い)。F0 も 0.04 固定
+    const float metal = (model == MYE_SHADING_CLOTH) ? 0.0f : metallic;
+    const float3 F0 = lerp(float3(0.04f, 0.04f, 0.04f), albedo, metal);
+
+    float3 Lo = float3(0.0f, 0.0f, 0.0f);
+    for (int i = 0; i < count; ++i)
+    {
+        const Light L = lights[i];
+        float3 toLightDir;
+        float atten;
+        LightSample(L, posW, toLightDir, atten);
+        if (L.type == 0) {
+            atten = dirShadow;
+        } else {
+            atten *= localShadow[i];
+        }
+        const float3 radiance = L.color * (L.intensity * atten);
+        Lo += DirectBrdfModel(model, albedo, N, V, toLightDir, ndv, metal, roughness, F0) * radiance;
+    }
+
+    float3 ambientTerm;
+    float coatEnvF = 0.0f;
+    float3 coatEnv = float3(0.0f, 0.0f, 0.0f);
+    const float3 R = reflect(-V, N);
+    if (iblEnabled != 0) {
+        const float3 kS = FresnelSchlickRoughness(ndv, F0, roughness);
+        const float3 kD = (1.0f - kS) * (1.0f - metal);
+        const float3 diffuse = iblIrradiance.SampleLevel(iblSampler, N, 0).rgb * albedo * kD;
+        const float3 pre = iblPrefiltered.SampleLevel(iblSampler, R, roughness * iblSpecMips).rgb;
+        const float2 brdf = iblBrdfLut.SampleLevel(iblSampler, float2(ndv, roughness), 0).rg;
+        ambientTerm = diffuse + pre * (F0 * brdf.x + brdf.y);
+        if (model == MYE_SHADING_CLEAR_COAT) {
+            const float2 coatBrdf =
+                iblBrdfLut.SampleLevel(iblSampler, float2(ndv, MYE_CLEARCOAT_ROUGHNESS), 0).rg;
+            coatEnvF = MYE_CLEARCOAT_F0 * coatBrdf.x + coatBrdf.y;
+            coatEnv = iblPrefiltered.SampleLevel(iblSampler, R, MYE_CLEARCOAT_ROUGHNESS * iblSpecMips).rgb
+                      * coatEnvF;
+        }
+    } else {
+        ambientTerm = ambient * albedo * (1.0f - metal);
+    }
+    if (model == MYE_SHADING_SUBSURFACE) {
+        // 拡散環境光は裏からも回り込むので、法線の裏側の irradiance も透過ぶん足す
+        const float3 back = (iblEnabled != 0) ? iblIrradiance.SampleLevel(iblSampler, -N, 0).rgb : ambient;
+        ambientTerm += back * albedo * (MYE_SSS_TRANSMISSION * (1.0f - metal));
+    }
+    return (ambientTerm * (1.0f - coatEnvF) + coatEnv) * ao + Lo;
+}
+
 // M46h: レイトレ反射を IBL スペキュラへ混ぜる重み (1 = 反射 100% / 0 = IBL 100%)。
 // しきい値は RtTypes.h が出所で CB 経由で渡る。RtMath.h の RtReflWeight と同一式
 float RtReflWeight(float roughness, float fadeStart, float maxRough)
@@ -571,6 +723,41 @@ float3 ApplyLightingHybrid(float3 albedo, float3 normal, float3 posW, float3 cam
     return ambientTerm + Lo;
 }
 
+
+// ApplyLightingHybrid のシェーディングモデル版。既定 GGX は Hybrid をそのまま呼ぶ (ビット保存)。
+// それ以外は「環境項 (RT GI / RT 反射 / IBL) は GGX のまま、直接光だけをモデルの値へ差し替える」:
+// 環境 0 で評価した直接光の差分を足す。クリア層の環境反射は RT 経路では足さない (spec 記載の制限)
+float3 ApplyLightingHybridModel(int model, float3 albedo, float3 normal, float3 posW, float3 cameraPos,
+                                float metallic, float roughness, float3 ambient,
+                                Light lights[MAX_LIGHTS], int count, float dirShadow,
+                                float localShadow[MAX_LIGHTS], int iblEnabled,
+                                float iblSpecMips, TextureCube iblIrradiance,
+                                TextureCube iblPrefiltered, Texture2D iblBrdfLut,
+                                SamplerState iblSampler, float ao, float3 gi, int giEnabled,
+                                float3 refl, int reflEnabled, float reflFadeStart, float reflMaxRough)
+{
+    const float3 hybrid = ApplyLightingHybrid(albedo, normal, posW, cameraPos, metallic, roughness,
+                                              ambient, lights, count, dirShadow, localShadow,
+                                              iblEnabled, iblSpecMips, iblIrradiance, iblPrefiltered,
+                                              iblBrdfLut, iblSampler, ao, gi, giEnabled, refl,
+                                              reflEnabled, reflFadeStart, reflMaxRough);
+    if (model <= MYE_SHADING_DEFAULT_LIT || model >= MYE_SHADING_COUNT) {
+        return hybrid;
+    }
+    if (model == MYE_SHADING_UNLIT) {
+        return albedo;
+    }
+    const float3 zero3 = float3(0.0f, 0.0f, 0.0f);
+    const float3 directModel =
+        ApplyLightingModel(model, albedo, normal, posW, cameraPos, metallic, roughness, zero3, lights,
+                           count, dirShadow, localShadow, 0, iblSpecMips, iblIrradiance,
+                           iblPrefiltered, iblBrdfLut, iblSampler, ao);
+    const float3 directGgx =
+        ApplyLighting(albedo, normal, posW, cameraPos, metallic, roughness, zero3, lights, count,
+                      dirShadow, localShadow, 0, iblSpecMips, iblIrradiance, iblPrefiltered,
+                      iblBrdfLut, iblSampler, ao);
+    return hybrid + (directModel - directGgx);
+}
 
 // ---- 距離フォグの係数だけを返す版 (M57追補) ----
 // **ApplyFog は色を返すので粒子には使えない** — 粒子は additive なら「減光 (1-f 倍)」、
