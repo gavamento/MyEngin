@@ -96,9 +96,8 @@ public:
         apiCtx_.pendingSaveSlot = pendingSaveSlot;
         apiCtx_.pendingLoadSlot = pendingLoadSlot;
         apiCtx_.padVibration = padVibration;
-        // v13 (M52i)。★C# レーンはネット中は止まっている (TickServices::netLockstep) ので
-        //   ここが読まれるのは非ネット時だけ。それでも配線しておくのは、Interop.cs が
-        //   位置ミラーで全スロットを写す以上「片方だけ null」という状態を作らないため
+        // v13 (M52i)。C# レーンはネット中は止まっているので読まれるのは非ネット時だけだが、
+        // Interop.cs が位置ミラーで全スロットを写すので「片方だけ null」にしない
         apiCtx_.net = net;
         apiCtx_.cursorLock = cursorLock; // v15 (M64a)。null = 該当スロットが no-op
     }

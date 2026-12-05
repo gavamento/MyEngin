@@ -64,16 +64,14 @@ void AddTransientBurst(std::vector<double>& mix, uint32_t rate, const ModalModeS
     }
 }
 
-// [0, attackSamples) の間だけ 0→1 の線形ランプ。以降は 1.0 (spec §4.1「1 ms 線形アタック」)。
-// 2 次再帰共振器はサンプルごとの sin() 評価を避けるための漸化式なので、アタックは
-// 出力側 (このゲイン) で別途かける — 漸化式そのものに窓をかけると位相が壊れる
+// [0, attackSamples) の間だけ 0→1 の線形ランプ。以降は 1.0。
+// アタックは出力側 (このゲイン) でかける — 漸化式そのものに窓をかけると位相が壊れる
 double AttackGain(size_t n, size_t attackSamples)
 {
     return n < attackSamples ? static_cast<double>(n) / static_cast<double>(attackSamples) : 1.0;
 }
 
-// tanh ソフトクリップ。|x| <= 0.8 は無加工 (spec §4.1「|x| > 0.8 のみ」)。
-// 0.8 を境に連続 (tanh(0) = 0) で、|x| → ∞ で 1.0 に漸近する
+// tanh ソフトクリップ。|x| <= 0.8 は無加工。0.8 を境に連続で、|x| → ∞ で 1.0 に漸近する
 float SoftClip(float x)
 {
     constexpr float kThreshold = 0.8f;
@@ -93,13 +91,12 @@ void BuildModes(const ModalCellFeature& feature, const float k[3], const DmNetHe
 {
     out = ModalModeSet{};
 
-    // 手順 3: mask 閾値。t <= 0 はヘッダ既定 (spec §4.1)。0/1 ちょうどは ln の特異点なので
-    // わずかに内側へ寄せる (どちらへ丸めても聴感に影響しない範囲)
+    // 手順 3: mask 閾値。t <= 0 はヘッダ既定。0 / 1 ちょうどは ln の特異点なので内側へ寄せる
     const float t = post.maskThreshold > 0.0f ? post.maskThreshold : hdr.maskThreshold;
     const float tc = std::clamp(t, 1.0e-6f, 1.0f - 1.0e-6f);
     const float logitThreshold = std::log(tc / (1.0f - tc));
 
-    // 手順 6 のスケール係数。E=0 は「参照材質のまま」= σ1=1 (spec §4.1 手順 6)
+    // 手順 6 のスケール係数。E = 0 は「参照材質のまま」= σ1 = 1
     const float sigma1 = (post.young > 0.0f && hdr.refYoung > 0.0f) ? (post.young / hdr.refYoung) : 1.0f;
     const float sigma2 = (hdr.refDensity > 0.0f) ? (post.density / hdr.refDensity) : 1.0f;
     const float sigma3 = (hdr.refSizeL > 0.0f) ? (post.sizeL / hdr.refSizeL) : 1.0f;
@@ -199,8 +196,7 @@ void ModalSynthRender(const ModalModeSet& modes, AudioClip& out)
         }
 
         // 2 次再帰共振器: y[n] = amp * r^n * sin(theta n) (位相 0) を漸化式で進める。
-        // y[0] = 0、y[1] だけ sin を直接評価し、以降は乗算 2 回 + 減算 1 回で 1 サンプル進む
-        // (sin/cos をサンプルごとに呼ばない — 32 本 × 最大 2 秒でも軽い理由)
+        // y[1] だけ sin を直接評価し、以降は乗算 2 回 + 減算 1 回で 1 サンプル進む
         const double theta = kTwoPi * freq / rate;
         const double r = std::exp(-decay / static_cast<double>(rate));
         const double coeff = 2.0 * r * std::cos(theta);

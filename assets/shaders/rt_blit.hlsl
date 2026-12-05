@@ -30,9 +30,7 @@ VSOut VSMain(uint vid : SV_VertexID)
 float4 PSMain(VSOut i) : SV_Target
 {
     const float2 uv = i.pos.xy / max(gBlitDstSize, float2(1.0f, 1.0f));
-    // M67d: クラス番号 (整数) を線形補間すると境界に「隣り合う 2 クラスの中間の番号」=
-    // 実在しないクラスの色が出るので、mode 4 だけ点サンプルで引く (gBlitMode は
-    // CB のスカラー = uniform な分岐)
+    // クラス番号 (整数) を線形補間すると実在しないクラスの色が出るので、mode 4 だけ点サンプルで引く
     const float4 s = (gBlitMode == 4) ? gSrc.SampleLevel(gBlitPoint, uv, 0)
                                       : gSrc.SampleLevel(gBlitSamp, uv, 0);
     float3 c = s.rgb;
@@ -49,10 +47,8 @@ float4 PSMain(VSOut i) : SV_Target
         c = float3(s.r, s.r, s.r);
     } else if (gBlitMode == 4) {
         // M67d: 反射像側の ReflectionClass (デバッグ 14)。a = クラス番号、rgb = ヒット法線。
-        // ★色表は **rt_common.hlsli::RtReflClassColor と一致させること** —
-        //   このシェーダは rt_common を include できない (向こうの RtSceneCB が b0 で
-        //   RtBlitCB と衝突する) ので写しになっている。デバッグ 13 と 14 で
-        //   同じ物体が違う色に見えたらここがずれている
+        // ★色表は rt_common.hlsli::RtReflClassColor の写し (rt_common は b0 が衝突して include できない)。
+        //   デバッグ 13 と 14 で同じ物体が違う色に見えたらここがずれている
         const float3 kClassColors[5] = {
             float3(1.0f, 0.2f, 0.2f), // 0 Hero      = 赤
             float3(1.0f, 0.6f, 0.1f), // 1 Character = 橙
@@ -60,13 +56,11 @@ float4 PSMain(VSOut i) : SV_Target
             float3(0.2f, 0.8f, 1.0f), // 3 Prop      = 水色
             float3(0.5f, 0.5f, 0.5f), // 4 Default   = 灰
         };
-        // 空 reservoir は cls = -1 = 範囲外 → 黒。**切り捨てでは -1 が 0 (Hero) に
-        // 化ける**ので round で読む (rt_restir_common.hlsli::RtReservoirUnpack と同じ規約)
+        // 空 reservoir は cls = -1 = 範囲外 → 黒。切り捨てでは -1 が 0 (Hero) に化けるので round で読む
         const int cls = (int)round(s.a);
         c = (cls >= 0 && cls < 5) ? kClassColors[cls] : float3(0.0f, 0.0f, 0.0f);
         if (dot(s.rgb, s.rgb) <= 0.0f) {
-            // スカイヒットは cls = 4 (Default) だが法線が無い。デバッグ 13 の
-            // 「一次レイのミス = 黒」と見え方を揃える
+            // スカイヒットは cls = 4 (Default) だが法線が無い → 黒 (デバッグ 13 のミスと見え方を揃える)
             c = float3(0.0f, 0.0f, 0.0f);
         }
     }

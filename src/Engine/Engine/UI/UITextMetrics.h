@@ -4,29 +4,25 @@
 //                                          sim が読むフォント計測表（送り幅の表と文字列の計測）
 //====================================================================================
 #pragma once
-// フォント計測表 (M75d)。Layout Group / ContentSizeFitter / InputField のキャレットは
-// **sim の中で**テキスト幅を要する (HitTest が矩形を解くため) が、実グリフの送り幅は
-// その機械の TTF と stb_truetype の浮動小数の計算に依存するので sim へ入れられない。
-// そこでプロジェクトフォントの送り幅を**整数の表**にしてアセットとしてコミットし、sim はそれだけを読む。
+// フォント計測表 (M75d)。sim の中でテキスト幅を要する (Layout Group / ContentSizeFitter / InputField) が、
+// 実グリフの送り幅は機械の TTF と浮動小数の計算に依存する。そこで送り幅を整数の表にしてアセットとして
+// コミットし、sim はそれだけを読む。
+// 背景: docs/history/audio-acoustic-ui-script.md「UI/UITextMetrics.h」
 //
 //   assets\fonts\<フォント名の stem>.fontmetrics.json
 //   {"format":1, "font":"X.ttf", "fontBytes":N, "basePx":32, "lineH256":N, "advPerLine":1000,
 //    "ranges":[[start, end, [adv, ...]], ...]}
 //
-// * adv は「行高を 1000 とした送り幅」の整数 (uint16)。cook 時に**切り上げ**て作る =
-//   表で測った幅は実グリフで描いた幅を下回らない (箱に合わせた文字が最後の 1 文字で折り返らない)。
-//   JSON に float を書かないのはパーサ実装差を持ち込まないため。
+// * adv は「行高を 1000 とした送り幅」の整数 (uint16)。cook 時に切り上げて作る = 表で測った幅は
+//   実グリフで描いた幅を下回らない。JSON に float は書かない。
 // * ranges の adv 配列は長さ end-start+1 (1 文字ずつ) か 長さ 1 (区間全体が同じ値) のどちらか。
-//   CJK の全角ブロックは 1 行に畳まれる。
-// * 表の選択は**描画のフォントと同じ規則** (fontfiles::ListProjectFontFiles の先頭) の stem。
-//   エンジンリポジトリへは倒さない — FontAtlas もエンジンリポジトリのフォントを見ないので、
-//   倒すと「絵のフォント」と「表のフォント」がずれる。
+// * 表の選択は描画のフォントと同じ規則 (fontfiles::ListProjectFontFiles の先頭) の stem。
+//   エンジンリポジトリへは倒さない (FontAtlas も見ないので、倒すと絵と表のフォントがずれる)。
 // * 表が無い / 文字が表に無いときは下の固定メトリクス。
 //
-// ★読むのは EngineLoop の起動時 1 回だけ (SetActiveFontMetrics)。途中で差し替えると
-//   タイムトラベルの再シムや .rep の検証が割れる (基準解像度 = M75c と同じ扱い)。.rep には載せず、
-//   ネットは NetIdentity.fontMetricsHash で入口照合する。
-// ★描画 (UIRenderer の折返し) は今も実グリフ幅で組む。この表は sim 側の「箱の寸法」専用。
+// ★読むのは EngineLoop の起動時 1 回だけ (SetActiveFontMetrics)。途中で差し替えると再シムや .rep の
+//   検証が割れる。.rep には載せず、ネットは NetIdentity.fontMetricsHash で入口照合する。
+// ★描画 (UIRenderer の折返し) は実グリフ幅で組む。この表は sim 側の「箱の寸法」専用。
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -35,16 +31,14 @@ namespace mye {
 namespace uitext {
 
 // fontScale=1 の行高 (キャンバス単位)。FontAtlas::kUILineH と同値 (UIRenderer.cpp の static_assert)。
-// ここで FontAtlas.h を include しないのは、この表を D3D 非依存の純データに保つため
+// FontAtlas.h は include しない (この表は D3D 非依存の純データ)
 inline constexpr float kLineH = 10.0f;
 
 // 送り幅の分母 (行高 = 1000)
 inline constexpr uint32_t kAdvPerLine = 1000;
 
-// 固定メトリクス: **全文字 0.8 行**。内蔵 8x8 フォント (advance 8 px / 行高 10 px。ASCII 外は
-// '?' で描く) と厳密に同じ = `--font-embedded` で撮るエンジンリポジトリの golden では、
-// 表なしでも箱と文字が 1 画素もずれない。プロポーショナルな TTF に対しては広め (ASCII は
-// 実幅の 2 倍近い) に倒れるが、狭く見積もって勝手に折り返すよりは安全
+// 固定メトリクス: 全文字 0.8 行。内蔵 8x8 フォント (advance 8 px / 行高 10 px) と厳密に同じ =
+// `--font-embedded` の golden では表なしでも箱と文字がずれない。TTF に対しては広めに倒れる
 inline constexpr uint16_t kFixedAdvance = 800;
 
 inline constexpr uint32_t kMaxCodepoint = 0xFFFF;  // 表は BMP のみ (それ以外は固定メトリクス)
@@ -68,7 +62,7 @@ public:
     uint16_t AdvanceOf(uint32_t cp) const;
 
     // sim が読む値 (文字と送り幅の組) だけを畳んだ FNV。0 = 表なし。
-    // ファイルのバイト列を畳まないのは、core.autocrlf で改行が変わっただけの 2 台を弾かないため
+    // ファイルのバイト列は畳まない (改行が違うだけの 2 台を弾かないため)
     uint64_t Hash() const { return hash_; }
 
     const std::string& FontName() const { return fontName_; }
@@ -100,8 +94,7 @@ private:
 // 規則違反は false + error (out は空)
 bool ParseFontMetricsJson(const std::string& jsonText, FontMetrics& out, std::string* error = nullptr);
 
-// 直列化。**同じ表からは常に同じバイト列** (改行 LF、1 区間 1 行、明示配列は 32 文字で区切る) =
-// 作り直しても git の差分が出ない
+// 直列化。同じ表からは常に同じバイト列 (改行 LF、1 区間 1 行、明示配列は 32 文字で区切る)
 std::string SerializeFontMetricsJson(const FontMetrics& metrics);
 
 // <フォントファイル>.ttf → 同じフォルダの <stem>.fontmetrics.json
@@ -122,10 +115,9 @@ struct TextSize {
     int32_t lines = 0;  // 行数 (空文字列は 0)
 };
 
-// textlayout::LayoutText と**同じ行分割規則**で測る: '\n' で常に改行 / wrap && maxW > 0 なら
+// textlayout::LayoutText と同じ行分割規則で測る: '\n' で常に改行 / wrap && maxW > 0 なら
 // 幅を超える文字の直前で折る (行頭 1 文字は必ず載せる) / 制御文字は幅 0 / 末尾の空行は数えない。
-// 送り幅は行ごとに**整数で**積んでから 1 回だけ float へ落とす (加算順に依らず決定的)。
-// sim レーンから呼ばれるので scalar のみ
+// ★送り幅は行ごとに整数で積んでから 1 回だけ float へ落とす (加算順に依らず決定的)。scalar のみ
 TextSize Measure(const char* utf8, float fontScale, bool wrap, float maxW, const FontMetrics& metrics);
 
 } // namespace uitext

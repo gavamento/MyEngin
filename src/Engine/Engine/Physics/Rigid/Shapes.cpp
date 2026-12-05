@@ -14,9 +14,9 @@ namespace mye {
 namespace shapes {
 namespace {
 
-// 決定論のため全て scalar float 演算 (XMVECTOR SIMD を使わない = Debug/Release で同一ビット)。
-// M20 由来のコード (sphere-sphere / 無回転 box) は一字一句そのまま維持している —
-// 無回転シーンの挙動をビット単位で変えないため、書き換え・共通化をしないこと。
+// ★決定論のため全て scalar float 演算 (XMVECTOR SIMD を使わない = Debug/Release で同一ビット)。
+// ★M20 由来のコード (sphere-sphere / 無回転 box) は書き換え・共通化をしない
+//   (無回転シーンの挙動をビット単位で変えないため)
 
 constexpr float kDegenerateEps = 1e-12f;
 
@@ -922,9 +922,8 @@ void ApplyScaledExtents(ShapePose& p, const ColliderComponent& col, float sx, fl
         p.radius = wr;
         p.halfSeg = (wh > wr) ? (wh - wr) : 0.0f;
     }
-    // M41: メッシュはスケールを別持ち (三角形をワールドへ変換する時に掛ける)。
-    // 実体解決もここで一元化 — 全 pose 構築サイト (ソルバ/CC/トリガー/クエリ/レイ) が
-    // 自動で対応する。未接続/未ロードは null のまま = shape=3 は衝突なしに落ちる
+    // M41: メッシュはスケールを別持ち (三角形をワールドへ変換する時に掛ける)。実体解決もここで
+    // 一元化する。未接続/未ロードは null のまま = shape=3 は衝突なしに落ちる
     p.sx = sx;
     p.sy = sy;
     p.sz = sz;
@@ -932,12 +931,10 @@ void ApplyScaledExtents(ShapePose& p, const ColliderComponent& col, float sx, fl
         p.meshData = meshcol::Resolve(col.meshAsset);
     } else if (col.shape == collidershape::kConvex) {
         // M60f: 凸包。`meshAsset` は shape=3 と同じ「メッシュ資産」を指すが、
-        // 三角形スープではなく**その頂点群の凸包**として解決される
+        // 三角形スープではなくその頂点群の凸包として解決される
         p.meshData = convexcol::Resolve(col.meshAsset);
     } else if (col.shape == collidershape::kTerrain) {
-        // M59i: 同じスロットに地形データを載せる (判別は shape 値)。
-        // meshAsset が `.terrain.json` を指す — 自然な使い方は「TerrainComponent と
-        // 同じエンティティに shape=4 の Collider を置き、同じ地形を指す」
+        // M59i: 同じスロットに地形データを載せる (判別は shape 値)。meshAsset が `.terrain.json` を指す
         p.meshData = terraincol::Resolve(col.meshAsset);
     } else if (col.shape == collidershape::kPolygon2D) {
         // M94h: 静的 / kinematic の既定 = プリズムの三角形スープ (shape=3 と同じ経路)。
@@ -954,7 +951,7 @@ void ApplyScaledExtents(ShapePose& p, const ColliderComponent& col, float sx, fl
 
 // ================================================================ 静的メッシュ (M41)
 // 全て「動的形状 vs ワールド変換済み三角形 1 枚」に帰着させる。候補三角形は BVH で AABB
-// カリング → **昇順** 判定 (MeshGatherTris がソート済みで返す = 走査順非依存の決定論)。
+// カリング → 昇順判定 (MeshGatherTris がソート済みで返す = 走査順非依存の決定論)。
 // 最深貫通の三角形を採用 (同深度は小さい三角形番号が勝つ = strict > 更新)。
 
 constexpr int kMeshMaxCandidates = 256; // AABB カリング後の候補三角形上限 (十分に大きい)
@@ -1028,12 +1025,11 @@ int GatherTrisForShape(const ShapePose& mesh, const ShapePose& other, float marg
 }
 
 // ================================================================ 地形 (M59i)
-// ハイトフィールドは「三角形の集まり」という一点でメッシュと同じ扱いができる。
-// 違うのは 2 つだけ:
+// ハイトフィールドは三角形の集まりとしてメッシュと同じ扱いをする。違いは 2 つ:
 //   (a) BVH が要らない — セル格子なので候補は AABB からの矩形走査で直接刻める
 //   (b) 三角形番号が座標そのもの — tri = (iz * tilesX + ix) * 2 + half
-// 巻き順・頂点位置は TerrainSystem::BuildChunkMesh (LOD 0) と**同じ式**にしてある。
-// ずらすと「見えている地面」と「当たる地面」が食い違う。
+// ★巻き順・頂点位置は TerrainSystem::BuildChunkMesh (LOD 0) と同じ式
+//   (ずらすと「見えている地面」と「当たる地面」が食い違う)
 const TerrainCollisionData* TerrainOf(const ShapePose& s)
 {
     return static_cast<const TerrainCollisionData*>(s.meshData);
@@ -1045,10 +1041,9 @@ bool TerrainUsable(const TerrainCollisionData* t)
         && t->data.worldSizeZ > 0.0f;
 }
 
-// texel (tx, tz) の**地形ローカル**頂点。
-// ★HeightAtTexel を直接呼ばない — あちらの引数は uint32_t なので負値が 0xFFFFFFFF に
-//   化け、内部の std::min クランプで「反対側の端」に落ちる。符号付きで受けて自分で
-//   クランプするのが唯一の正しい入口 (TerrainSystem.cpp の HeightClamped と同じ罠)
+// texel (tx, tz) の地形ローカル頂点。
+// ★HeightAtTexel を直接呼ばない (引数が uint32_t なので負値が「反対側の端」に落ちる)。
+//   符号付きで受けて自分でクランプする
 void TerrainLocalVert(const TerrainAsset::TerrainData& d, int32_t tx, int32_t tz, float& x,
                       float& y, float& z)
 {
@@ -1118,7 +1113,7 @@ bool TerrainCellRange(const TerrainAsset::TerrainData& d, float lminX, float lmi
     return ix0 <= ix1 && iz0 <= iz1;
 }
 
-// 他形状のワールド AABB (+margin) と重なるセルの三角形番号を**昇順**で収集
+// 他形状のワールド AABB (+margin) と重なるセルの三角形番号を昇順で収集
 int TerrainGatherTris(const ShapePose& terr, const ShapePose& other, float margin, int32_t* buf,
                       int cap)
 {
@@ -1564,9 +1559,8 @@ bool RayTri(float ox, float oy, float oz, float dx, float dy, float dz, float ax
     return true;
 }
 
-// 地形表面上の最近点 (M59i)。**その点の真下のセルとその周り 1 枚**だけを見る。
-// ハイトフィールドは高さ方向に一価なので、点の XZ を含むセル近傍に必ず最近点がある
-// (メッシュのように「裏側の面のほうが近い」が起きない)。地形の外の点は縁に丸まる
+// 地形表面上の最近点 (M59i)。その点の真下のセルとその周り 1 枚だけを見る (ハイトフィールドは
+// 高さ方向に一価なので、そこに必ず最近点がある)。地形の外の点は縁に丸まる
 float TerrainClosestPoint(const ShapePose& s, float px, float py, float pz, float& qx, float& qy,
                           float& qz)
 {
@@ -1661,7 +1655,7 @@ float MeshClosestPoint(const ShapePose& mesh, float px, float py, float pz, floa
     return best;
 }
 
-// メッシュ vs 他形状 (sphere/box/capsule)。normal は **メッシュ→他形状**、最深三角形を採用
+// メッシュ vs 他形状 (sphere/box/capsule)。normal はメッシュ→他形状、最深三角形を採用
 bool CollideMeshOther(const ShapePose& mesh, const ShapePose& other, float& nx, float& ny,
                       float& nz, float& depth)
 {
@@ -1783,9 +1777,8 @@ bool MeshOtherManifold(const ShapePose& mesh, const ShapePose& other, Manifold& 
 }
 
 // ================================================================ 凸包 (M60f)
-// 凸包が絡むペアだけを ConvexCollision へ回す。球/箱/カプセル同士の既存経路は 1 行も
-// 通らないので、shape=5 を使わないシーンはビット同一のまま。
-// **normal の向きは「凸包 → 相手」**で統一する (呼び出し側が b→a へ揃える)。
+// 凸包が絡むペアだけを ConvexCollision へ回す (shape=5 を使わないシーンはビット同一)。
+// ★normal の向きは「凸包 → 相手」で統一する (呼び出し側が b→a へ揃える)
 
 // 凸包 vs (凸包 / 箱 / 球 / カプセル)
 bool ConvexOtherManifold(const ShapePose& cv, const ShapePose& other, Manifold& out)
@@ -2370,9 +2363,7 @@ void ComputeAabb(const ShapePose& s, float& minX, float& minY, float& minZ, floa
         minZ = wcz - wez; maxZ = wcz + wez;
         return;
     }
-    // 凸包 (M60f): 生成時に測ったローカル AABB をワールドへ (shape=3 と同じ変換)。
-    // 頂点を全部回して厳密な AABB を作ることもできるが、ブロードフェーズの契約は
-    // 「真の接触集合のスーパーセット」なので保守的で構わない (Broadphase.h)
+    // 凸包 (M60f): 生成時に測ったローカル AABB をワールドへ (shape=3 と同じ変換。保守的で構わない)
     if (s.shape == collidershape::kConvex) {
         const ConvexHullData* h = static_cast<const ConvexHullData*>(s.meshData);
         if (!h || !h->Valid()) {
@@ -2453,11 +2444,9 @@ void ComputeAabb(const ShapePose& s, float& minX, float& minY, float& minZ, floa
     maxZ = s.pz + ez;
 }
 
-// 地形へのレイキャスト (M59i)。**XZ 平面のセルを DDA で辿る** — AABB 一括収集にすると
-// 斜めに長いレイが矩形全体を候補にしてしまい、上限で静かに取りこぼす
-// (メッシュは BVH があるので同じ形でも困らない)。
-// ★方向ベクトルは正規化し直さない: ローカル変換は原点も方向も同じスケールで割るので
-//   パラメータ t (= ワールド距離) がそのまま通る
+// 地形へのレイキャスト (M59i)。XZ 平面のセルを DDA で辿る。
+// ★AABB 一括収集にしない (斜めに長いレイが矩形全体を候補にして、上限で静かに取りこぼす)。
+// ★方向ベクトルは正規化し直さない (原点も方向も同じスケールで割るので t = ワールド距離のまま通る)
 bool RayTerrain(const ShapePose& s, float ox, float oy, float oz, float dx, float dy, float dz,
                 float maxDist, float& outT, float& nx, float& ny, float& nz)
 {
@@ -2548,9 +2537,8 @@ bool RayTerrain(const ShapePose& s, float ox, float oy, float oz, float dx, floa
                 }
             }
         }
-        // ★見つかっても即 return しない — 三角形はセルの外まで伸びないが、隣接セルの
-        //   三角形がより手前で当たることがある (斜面を横切るレイ)。次のセルの入口 t が
-        //   すでに現ベストを超えていたら、そこで初めて打ち切ってよい
+        // ★見つかっても即 return しない (隣接セルの三角形がより手前で当たることがある)。
+        //   次のセルの入口 t が現ベストを超えたら打ち切る
         const float tNext = (tMaxX < tMaxZ) ? tMaxX : tMaxZ;
         if (tNext > tExit || tNext > maxDist || (hit && tNext > outT)) {
             break;

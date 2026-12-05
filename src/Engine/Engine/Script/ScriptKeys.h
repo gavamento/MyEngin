@@ -13,13 +13,9 @@ inline MyeEntityId ToShared(EntityID id)
     return { id.index, id.generation };
 }
 
-// Start 済みインスタンスの識別子 (M64b)。
-// ★**エンティティ ID だけでは足りない**。同じエンティティに 2 つ目のスクリプトを
-//   付けると、1 つ目が入れたキーで弾かれて 2 つ目の `Start()` が一度も呼ばれない、
-//   という穴が M64a まで開いていた。`Update` / `LateUpdate` は無条件に回るので
-//   「初期化だけ静かに効かない」という一番追いにくい形で出る。
-// ★エンティティ側は index<<32|generation で 64bit を使い切っているので、
-//   スクリプト型を同じ語に詰めることはできない。2 語持つ。
+// Start 済みインスタンスの識別子 (M64b)。背景: docs/history/audio-acoustic-ui-script.md「Script/ScriptKeys.h」
+// ★エンティティ ID だけでは足りない (同じエンティティの 2 つ目のスクリプトの Start() が呼ばれなくなる)。
+//   エンティティ側が 64bit を使い切っているので 2 語持つ
 struct ScriptStartedKey {
     uint64_t entity = 0; // index<<32 | generation
     uint64_t script = 0; // そのスクリプト型の ComponentTypeId
@@ -34,9 +30,7 @@ struct ScriptStartedKey {
     }
 };
 
-// ★C++ と C# の**両ホストがこの 1 本で**キーを作る。M64b の修正は C++ 側にだけ入り、
-//   C# 側はエンティティだけで引くコピーが残っていた (1 エンティティの 2 本目の C# スクリプトの
-//   Start が呼ばれなかった)
+// ★C++ と C# の両ホストがこの 1 本でキーを作る (ホストごとにコピーを持たない)
 inline ScriptStartedKey MakeScriptStartedKey(EntityID e, uint64_t scriptType)
 {
     ScriptStartedKey k;

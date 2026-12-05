@@ -76,8 +76,7 @@ AssetType AssetDatabase::ClassifyPath(const std::wstring& path)
     if (EndsWith(s, ".anim.json")) {
         return AssetType::Anim;
     }
-    // .physmat.json は .mat.json より先に見る (末尾 9 文字は "smat.json" vs ".mat.json" で
-    // 現状衝突しないが、最長サフィックス優先の規約に揃えて順序でも守る。M59a1)
+    // .physmat.json は .mat.json より先に見る (最長サフィックス優先の規約。M59a1)
     if (EndsWith(s, ".physmat.json")) {
         return AssetType::PhysMat;
     }
@@ -484,8 +483,8 @@ std::wstring GuidResolverThunk(void* user, uint64_t guid)
     return static_cast<AssetDatabase*>(user)->PathForGuid(guid);
 }
 
-// importmeta::Resolve → .meta ディスク読み (M39b)。テーブルを持たず毎回ディスクを読む —
-// 呼び出しはテクスチャロード時のみで、Import Settings 適用が即反映される (無効化不要)
+// importmeta::Resolve → .meta ディスク読み (M39b)。テーブルを持たず毎回ディスクを読む
+// (呼び出しはテクスチャロード時のみ。Import Settings の適用が即反映される)
 bool ImportMetaThunk(void* user, const std::wstring& path, importmeta::TextureImportSettings& out)
 {
     (void)user;

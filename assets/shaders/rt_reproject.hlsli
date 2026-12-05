@@ -1,12 +1,7 @@
 // M67d: 再投影 (前フレームの同じ材質点を探す) の共通関数。SVGF の蓄積 (rt_temporal) と
-// ReSTIR の temporal 再利用 (rt_refl、M67e) が同じ判定を使う — 2 か所に書くと
-// 「片方だけ直して SVGF と ReSTIR の履歴条件がずれる」形で静かに壊れる。
-//
-// C++ 側 src/Engine/Renderer/RayTracing/RtMath.h の同名関数の写しで、
-// **式は 1 文字も変えずに両方更新すること** (RtSelfTest が CPU 側を固定する根拠)。
-//
-// このヘッダは rt_common.hlsli に依存しない (テクスチャも定数バッファも触らない) ので、
-// rt_temporal.cs.hlsl のように rt_common を include しないシェーダからも使える。
+// ReSTIR の temporal 再利用 (rt_refl、M67e) が同じ判定を使う正本。
+// ★C++ の src/Engine/Renderer/RayTracing/RtMath.h の同名関数の写し。式は 1 文字も変えずに両方更新する。
+// rt_common.hlsli に依存しない (テクスチャも定数バッファも触らない)
 
 #ifndef MYE_RT_REPROJECT_INCLUDED
 #define MYE_RT_REPROJECT_INCLUDED
@@ -66,9 +61,7 @@ float RtTemporalAlpha(float histLen)
 }
 
 // 輝度 (Rec.709)。RtMath.h の RtLuminance と同一式。
-// ★rt_restir_common.hlsli も同名関数を持つので**同じガード名**で包む — 両方を
-//   include するシェーダ (rt_refl) で二重定義になると、反射シェーダが丸ごと
-//   コンパイルできず golden (demo_render_rtrefl) が動く
+// ★rt_restir_common.hlsli も同名関数を持つので同じガード名で包む (rt_refl で二重定義にしない)
 #ifndef MYE_RT_LUMINANCE_DEFINED
 #define MYE_RT_LUMINANCE_DEFINED
 float RtLuminance(float3 c)

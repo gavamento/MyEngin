@@ -18,8 +18,7 @@ namespace mye {
 namespace {
 
 // froxel_inject.cs.hlsl の FroxelInjectCB (b0) とレイアウト一致。
-// ★並びを変えたら HLSL 側も同じ順で直すこと — 16 バイト境界だけ合っていれば
-//   コンパイルは通り、「霧の色だけがおかしい」形で静かに壊れる
+// ★並びを変えたら HLSL 側も同じ順で直す (食い違ってもコンパイルは通り、霧の色だけがおかしくなる)
 struct FroxelInjectCB {
     XMFLOAT4X4 invView = {}; // transpose(inverse(view))
     XMFLOAT3 cameraPos = { 0, 0, 0 };
@@ -45,8 +44,7 @@ struct FroxelInjectCB {
 };
 static_assert(sizeof(FroxelInjectCB) == 2720, "HLSL の FroxelInjectCB と一致させること");
 
-// M57c: froxel_temporal.cs.hlsl と froxel_integrate.cs.hlsl が**共有する** CB (b0)。
-// 2 本に分けても片方は行列を読まないだけで、アップロードが 1 回増えるほかに違いが無い
+// M57c: froxel_temporal.cs.hlsl と froxel_integrate.cs.hlsl が共有する CB (b0)
 struct FroxelPostCB {
     XMFLOAT4X4 invView = {};      // transpose(inverse(view))
     XMFLOAT4X4 prevViewProj = {}; // transpose(前フレームの view * projNoJitter)
@@ -75,8 +73,7 @@ bool FroxelPass::Init(GraphicsDevice& device, ShaderManager& shaders)
         MYE_LOG_ERROR("FroxelPass: froxel_inject.cs のコンパイルに失敗した");
         return false;
     }
-    // M57c: テンポラルと積分。**積分が無いと霧は誰にも見えない**ので、こちらが
-    // 落ちたら Init 自体を失敗にする (注入だけ走らせても 7MB を捨てるだけ)
+    // M57c: テンポラルと積分。積分が無いと霧は見えないので、落ちたら Init 自体を失敗にする
     temporalCS_ = shaders.LoadCompute("froxel_temporal.cs");
     integrateCS_ = shaders.LoadCompute("froxel_integrate.cs");
     ShaderProgram* tprog = shaders.Get(temporalCS_);
@@ -91,9 +88,8 @@ bool FroxelPass::Init(GraphicsDevice& device, ShaderManager& shaders)
         || !gpubuf::CreateConstant(device.Device(), sizeof(DisturbanceVolumeCB), dfldVolumeCb_)) {
         return false;
     }
-    // SampleShadowAtlas 用の比較サンプラ。DeferredPath の shadowSampler_ と同じ設定
-    // (LESS_EQUAL / CLAMP) — 面の影と霧のビームが別のサンプラで走ると、
-    // 「柱の影の縁で霧だけが 1 テクセルずれる」という気付きにくい食い違いになる
+    // SampleShadowAtlas 用の比較サンプラ。★DeferredPath の shadowSampler_ と同じ設定にする
+    //   (LESS_EQUAL / CLAMP。違うと影の縁で霧だけが 1 テクセルずれる)
     D3D11_SAMPLER_DESC cs = {};
     cs.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
     cs.AddressU = cs.AddressV = cs.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -102,8 +98,7 @@ bool FroxelPass::Init(GraphicsDevice& device, ShaderManager& shaders)
     if (FAILED(device.Device()->CreateSamplerState(&cs, shadowSampler_.GetAddressOf()))) {
         return false;
     }
-    // M57c: 履歴の再投影用。統合契約 予約 2 の「サンプラは増やさない」は PS のスロットの
-    // 話で、CS は別のバインド空間 (上の shadowSampler_ と同じ理屈)
+    // M57c: 履歴の再投影用
     D3D11_SAMPLER_DESC ls = {};
     ls.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
     ls.AddressU = ls.AddressV = ls.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -170,11 +165,8 @@ bool FroxelPass::Inject(GraphicsDevice& device, ShaderManager& shaders, const Re
     if (!prog || !prog->valid || !prog->cs) {
         return false;
     }
-    // ★グリッドは**ジッタ非適用の射影**で組む (M55b の規約)。ジッタ込みで組むと
-    //   グリッドがフレーム毎に半セル揺れ、M57c の再投影が自分自身とずれる。
-    // ★正射影 (SceneView の Ortho トグル) は視錐台がスラブなので、
-    //   「NDC.xy と view 深度から view 座標を復元する」この式が成り立たない。
-    //   無理に走らせると霧が視点の後ろへ回り込むので、素直に降りる
+    // ★グリッドはジッタ非適用の射影で組む (M55b の規約。ジッタ込みだと再投影が自分自身とずれる)。
+    // ★正射影は視錐台がスラブで、view 座標の復元式が成り立たないので降りる
     const XMFLOAT4X4& p = view.projNoJitter;
     if (std::fabs(p._34) < 1e-6f || std::fabs(p._11) < 1e-6f || std::fabs(p._22) < 1e-6f) {
         if (!orthoWarned_) {
@@ -199,13 +191,11 @@ bool FroxelPass::Inject(GraphicsDevice& device, ShaderManager& shaders, const Re
     c.gridSize[0] = static_cast<uint32_t>(scatter_.Width());
     c.gridSize[1] = static_cast<uint32_t>(scatter_.Height());
     c.gridSize[2] = static_cast<uint32_t>(scatter_.Depth());
-    // グリッドの奥行きは「カメラの far」ではなく maxDistance でも切る。
-    // far=1000m をそのまま 64 スライスへ割ると、指数分布でも近景が粗くなりすぎる
+    // グリッドの奥行きは「カメラの far」ではなく maxDistance でも切る
     c.nearZ = (view.nearZ > 1e-3f) ? view.nearZ : 1e-3f;
     const float wanted = (std::min)(view.farZ, (std::max)(settings.maxDistance, 1.0f));
     c.farZ = (wanted > c.nearZ * 1.01f) ? wanted : c.nearZ * 1.01f;
-    // M57c: テンポラル / 積分 / CPU 参照実装が**同じ深度分割**を使うための控え。
-    // ここを取り違えるとスライスの厚みがずれ、透過率だけが静かに間違う
+    // M57c: テンポラル / 積分 / CPU 参照実装が同じ深度分割を使うための控え
     gridNearZ_ = c.nearZ;
     gridFarZ_ = c.farZ;
     c.sliceJitter = sliceJitter;
@@ -213,8 +203,7 @@ bool FroxelPass::Inject(GraphicsDevice& device, ShaderManager& shaders, const Re
     c.invProj11 = 1.0f / p._22;
     c.anisotropy = settings.anisotropy;
     c.scatterAlbedo = (std::max)(settings.scatterAlbedo, 0.0f);
-    // M43a のハイトフォグと同じプロファイルを共有する (0 = 一様)。
-    // フォグが無効なシーン (fogMode<0) でも高度パラメータ自体は既定 0 なので害はない
+    // M43a のハイトフォグと同じプロファイルを共有する (0 = 一様)
     c.heightFalloff = (std::max)(view.fogHeightFalloff, 0.0f);
     c.baseHeight = view.fogBaseHeight;
     c.ambient = lights.ambient;
@@ -273,9 +262,7 @@ bool FroxelPass::Inject(GraphicsDevice& device, ShaderManager& shaders, const Re
         static_cast<UINT>(froxel::DispatchGroups(scatter_.Height(), froxel::kGroupSize)),
         static_cast<UINT>(scatter_.Depth()));
 
-    // ★RtPasses::UnbindCompute と同じ理由で必ず剥がす。ここを省くと、この後の
-    //   描画パスが同じシャドウアトラスを PS の SRV として張った瞬間に D3D が
-    //   「CS の SRV に居るぞ」と警告を出して片方を黙って外す
+    // ★必ず剥がす (後続の描画パスが同じシャドウアトラスを PS の SRV に張ると D3D が片方を黙って外す)
     ID3D11ShaderResourceView* nullSrvs[kCsSrvCount] = {};
     ID3D11UnorderedAccessView* nullUavs[1] = {};
     dc->CSSetShaderResources(0, kCsSrvCount, nullSrvs);
@@ -298,8 +285,7 @@ void FroxelPass::FillPostCB(const RenderView& view, float sliceJitter, float fee
     c.histValid = histValid ? 1u : 0u;
     c.nearZ = gridNearZ_;
     c.farZ = gridFarZ_;
-    // ★ジッタ非適用の射影から引く (M55b の規約)。Inject と同じ値でなければ
-    //   再投影が「カメラが半ピクセル動いた」ことになり履歴が毎フレーム外れる
+    // ★ジッタ非適用の射影から引く。Inject と同じ値でなければ履歴が毎フレーム外れる
     c.invProj00 = (std::fabs(view.projNoJitter._11) > 1e-6f) ? 1.0f / view.projNoJitter._11 : 0.0f;
     c.invProj11 = (std::fabs(view.projNoJitter._22) > 1e-6f) ? 1.0f / view.projNoJitter._22 : 0.0f;
     c.sliceJitter = sliceJitter;
@@ -331,8 +317,7 @@ VolumeTexture* FroxelPass::Temporal(GraphicsDevice& device, ShaderManager& shade
     if (!h.vol[0].UAV() || !h.vol[1].UAV()) {
         return nullptr;
     }
-    // 「前フレームも同じビューが描かれたか」は viewKey 別の描画通番で見る
-    // (TaaPass::Run の ④ と同じ判定。RT の on/off で履歴が混ざらない)
+    // 「前フレームも同じビューが描かれたか」は viewKey 別の描画通番で見る (TaaPass::Run と同じ判定)
     const bool histValid = h.hasLast && (h.lastSerial + 1u == frameSerial) && prevValid;
     VolumeTexture& dst = h.vol[h.write];
     VolumeTexture& src = h.vol[1 - h.write];
@@ -407,9 +392,7 @@ bool FroxelPass::Integrate(GraphicsDevice& device, ShaderManager& shaders, const
     dc->CSSetConstantBuffers(0, 1, cbs);
     dc->CSSetShaderResources(0, 1, srvs);
     dc->CSSetUnorderedAccessViews(0, 1, uavs, nullptr);
-    // ★Z は割らない (1 スレッドが 1 本の Z 列を手前から舐める)。ここを注入と同じ
-    //   「Depth ぶんのグループ」でディスパッチすると、同じ列を 64 回積分し直して
-    //   結果は同じなのに 64 倍遅くなる
+    // ★Z は割らない (1 スレッドが 1 本の Z 列を舐める。Depth ぶんのグループにすると 64 倍遅くなる)
     dc->Dispatch(
         static_cast<UINT>(froxel::DispatchGroups(scatter_.Width(), froxel::kGroupSize)),
         static_cast<UINT>(froxel::DispatchGroups(scatter_.Height(), froxel::kGroupSize)), 1u);
@@ -426,9 +409,7 @@ ID3D11ShaderResourceView* FroxelPass::Render(GraphicsDevice& device, ShaderManag
                                              const RenderView& view, const SceneLightData& lights,
                                              const FroxelSettings& settings)
 {
-    // ★ジッタと履歴は必ずセットで決める。履歴を持てないビュー (AssetPreview) で
-    //   ジッタだけ載せると、代表点がフレーム毎に動くのに混ぜる相手が居ない =
-    //   霧が奥行き方向に脈打つだけになる (M55d のカメラジッタと TAA の関係と同じ)
+    // ★ジッタと履歴は必ずセットで決める (履歴を持てないビューでジッタだけ載せると霧が脈打つ)
     const bool useTemporal = settings.temporal && view.viewKey > 0
         && view.viewKey < static_cast<uint32_t>(kHistorySlots);
     const float jitter = useTemporal ? froxel::SliceJitter(view.viewFrameIndex) : 0.5f;
@@ -482,10 +463,7 @@ bool FroxelPass::ReadbackStats(GraphicsDevice& device, FroxelVolumeStats& out,
     }
 
     // ---- 2 周目: 「ライトが届いたセル」を数える ----
-    // ★しきい値を 0 にしてはいけない — アンビエント項 (等方散乱の下駄) が全セルに
-    //   乗っているので、0 と比べると常に 100% になって何も測れない。
-    //   ボリューム内の**最小値**を床にすると、一様密度のシーンではそれがちょうど
-    //   アンビエントぶんになり、超えたセル = 局所ライトが届いたセルになる
+    // ★しきい値は 0 ではなくボリューム内の最小値 (アンビエントの下駄が全セルに乗っているため)
     const float floorLum = out.minInscatter;
     out.litMin[0] = w;
     out.litMin[1] = h;
@@ -511,19 +489,15 @@ bool FroxelPass::ReadbackStats(GraphicsDevice& device, FroxelVolumeStats& out,
 void FroxelPass::DebugDumpAB(GraphicsDevice& device, ShaderManager& shaders, const RenderView& view,
                              const SceneLightData& lights, const FroxelSettings& settings)
 {
-    // ★合成後の絵からは「グリッドに何が入ったか」をセル単位で遡れない。ここで読み戻して数えるのが
-    //   唯一の機械的な確認手段になる。A/B (影あり / 影なし) を**同じ実行の中で**
-    //   撮るのは、2 回起動すると別プロセスの WARP 差やタイミング差が混ざるため
-    // ★GpuTimer は 6 フレームのリングで、結果は同じスロットが一周してから回収される。
-    //   撮影が 6 フレームで終わる実行では 1 件も確定せず **0.000 ms が出る** ので、
-    //   ここで空回しして必ず 1 件確定させる (0ms を「速い」と読ませないため)
+    // A/B (影あり / 影なし) は同じ実行の中で撮る (2 回起動すると WARP 差やタイミング差が混ざる)。
+    // ★GpuTimer は 6 フレームのリングで一周後に回収されるので、空回しして必ず 1 件確定させる
+    //   (しないと撮影 run で 0.000 ms が出る)
     for (int i = 0; i < 8; ++i) {
         Inject(device, shaders, view, lights, settings, 0.5f);
     }
     FroxelVolumeStats withShadow;
     std::vector<float> a;
-    // ★A/B はジッタ 0.5 (= ジッタ無しの代表点) で撮る。ジッタ付きで撮ると、
-    //   影の効きを測っているのかジッタの揺れを測っているのか分からなくなる
+    // ★A/B はジッタ 0.5 (= ジッタ無しの代表点) で撮る
     if (!Inject(device, shaders, view, lights, settings, 0.5f)
         || !ReadbackStats(device, withShadow, &a)) {
         MYE_LOG_WARN("Froxel dump: 読み戻しに失敗した (注入が走っていない可能性)");
@@ -553,8 +527,7 @@ void FroxelPass::DebugDumpAB(GraphicsDevice& device, ShaderManager& shaders, con
                  withShadow.litMin[0], withShadow.litMax[0], withShadow.litMin[1],
                  withShadow.litMax[1], withShadow.litMin[2], withShadow.litMax[2]);
     if (abOk) {
-        // 影ありのセルは影なしのセル以下にしかならない。差が出たセル数 = アトラスが
-        // 実際に暗くした体積 = 「ビームが SampleShadowAtlas 由来である」ことの証拠
+        // 影ありのセルは影なしのセル以下にしかならない。差が出たセル数 = アトラスが暗くした体積
         int darkened = 0;
         double sumA = 0.0;
         double sumB = 0.0;
@@ -575,10 +548,8 @@ void FroxelPass::DebugDumpAB(GraphicsDevice& device, ShaderManager& shaders, con
                      withShadow.litCells);
     }
     // ---- M57c ①: 前方積分の値検査 ----
-    // ★「透過率が 1 未満になった」で済ませない (M57b の教訓)。読み戻した注入結果から
-    //   CPU で**同じ前方積分**を組み、GPU の出力と 1 セルずつ突き合わせる。
-    //   スライスの厚みを 1 枚ぶんずらす / 解析積分を厚みの素掛けにする / 透過率を
-    //   掛ける順序を間違える — どれも「それらしい絵」になるので値でしか落とせない
+    // 読み戻した注入結果から CPU で同じ前方積分を組み、GPU の出力と 1 セルずつ突き合わせる
+    // (厚みのずれや掛ける順序の間違いは「それらしい絵」になるので値でしか落とせない)
     if (Inject(device, shaders, view, lights, settings, 0.5f)
         && Integrate(device, shaders, view, scatter_.SRV())) {
         std::vector<float> src;
@@ -609,8 +580,7 @@ void FroxelPass::DebugDumpAB(GraphicsDevice& device, ShaderManager& shaders, con
                             acc[ch] += trans * src[i + ch] * k;
                         }
                         trans *= froxel::SliceTransmittance(sigmaT, thickness);
-                        // half 格納 (相対 5e-4) が 64 スライスぶん積み上がるので
-                        // 1% + 絶対 1e-3 を許す。式の取り違えはこの桁では隠れない
+                        // half 格納の誤差が 64 スライスぶん積み上がるので 1% + 絶対 1e-3 を許す
                         const double te = std::fabs(static_cast<double>(gpu[i + 3]) - trans);
                         maxTransErr = (std::max)(maxTransErr, te);
                         bool bad = te > 1e-3;
@@ -627,8 +597,7 @@ void FroxelPass::DebugDumpAB(GraphicsDevice& device, ShaderManager& shaders, con
                     sumFinalT += trans;
                 }
             }
-            // 一様密度なら全列の最終透過率は e^{-σ_t(far-near)} に一致する
-            // (厚みの総和が far-near ちょうどであることの検算にもなる)
+            // 一様密度なら全列の最終透過率は e^{-σ_t(far-near)} に一致する (厚みの総和の検算)
             const double uniformT = std::exp(-static_cast<double>(settings.density)
                                              * (gridFarZ_ - gridNearZ_));
             MYE_LOG_INFO("Froxel dump:   integrate vs CPU: %d/%d cells out of tolerance / "
@@ -641,10 +610,8 @@ void FroxelPass::DebugDumpAB(GraphicsDevice& device, ShaderManager& shaders, con
     }
 
     // ---- M57c ②: テンポラルの恒等性と再投影 ----
-    // ジッタを止めた (常に 0.5) 状態でカメラが 1 ミリも動いていない前フレームを渡すと、
-    // **再投影は各セルを自分自身へ写す**はずなので、履歴を 0.9 混ぜても結果は
-    // 注入結果と一致しなければならない。ここが割れる = 再投影の式か格納規約がずれている。
-    // 「霧が少しぼやける」形でしか絵に出ないので、値で落とすしかない
+    // ジッタを止めて静止した前フレームを渡すと、再投影は各セルを自分自身へ写すので、
+    // 履歴を混ぜても注入結果と一致しなければならない (割れる = 再投影の式か格納規約のずれ)
     if (view.viewKey > 0 && view.viewKey < static_cast<uint32_t>(kHistorySlots)) {
         XMFLOAT4X4 still;
         XMStoreFloat4x4(&still,
@@ -683,8 +650,7 @@ void FroxelPass::DebugDumpAB(GraphicsDevice& device, ShaderManager& shaders, con
         }
 
         // ---- M57c ③: ジッタ列を回すと本当に別の値へ収束するか ----
-        // ②が「動かない」ことの検査なので、対に「動く」ことも見ておく。
-        // ここが 0 だと、ジッタが CB に載っていない / 履歴が毎フレーム捨てられている
+        // ②の対。ここが 0 だと、ジッタが CB に載っていない / 履歴が毎フレーム捨てられている
         ResetHistory();
         std::vector<float> single;
         std::vector<float> accum;

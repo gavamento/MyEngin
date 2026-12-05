@@ -17,11 +17,10 @@ namespace mye {
 
 class AudioSystem;
 
-// 手続き生成サウンドの資産 (.impact.json)。**ImpactSynth は PCM を作るだけ**なので、
-// ファイル / AudioSystem / SoundLibrary を触る糊はここに閉じる (計画 §18-20)。
+// 手続き生成サウンドの資産 (.impact.json)。ファイル / AudioSystem / SoundLibrary を触る糊はここに閉じる。
 //
 // 1 ファイル = 1 サウンド。起動走査 (RegisterAssetLibraries) が読み、variations 本の PCM を
-// 生成して AudioSystem へ登録し、それらを参照する SoundAsset を SoundLibrary へ**名前キーで**
+// 生成して AudioSystem へ登録し、それらを参照する SoundAsset を SoundLibrary へ名前キーで
 // 登録する。スクリプトは .sound.json と区別なく PlaySound("glass_break") で鳴らせる。
 //
 //   { "engine":"MyEngine", "impactSound":1,
@@ -30,10 +29,9 @@ class AudioSystem;
 //     "sound": { "volume":1.0, "volumeRandom":0.08, "pitchRandom":0.03, "bus":"SE", "priority":180 } }
 //
 // ★名前はファイル名 (glass_break.impact.json → "glass_break")。.sound.json と同じ規約。
-// ★クリップの AssetID は HashStr("synth://<name>#<i>") — M74a の guid:// サブアセット鍵と
-//   同じ「登録名のハッシュ」方式。ファイル GUID と衝突しない専用の名前空間
-// ★SoundLibrary への登録パスは仮想パス "synth://<name>" にする。実ファイルのパスを渡すと
-//   Inspector の SaveToFile が .impact.json を .sound.json の中身で上書きしてしまう
+// クリップの AssetID は HashStr("synth://<name>#<i>") (ファイル GUID と衝突しない専用の名前空間)。
+// ★SoundLibrary への登録パスは仮想パス "synth://<name>" にする (実ファイルのパスを渡すと
+//   Inspector の SaveToFile が .impact.json を .sound.json の中身で上書きする)
 struct ImpactSoundDesc {
     std::string name;          // 名前キー
     ImpactSynthParams synth;   // seed は variation 0 の値。i 本目は seed + i

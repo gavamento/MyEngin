@@ -23,9 +23,8 @@ namespace {
 
 // ---- 既定値ブロブと construct サムネイル -------------------------------------
 //
-// ComponentDesc::construct は `void(*)(void*)` の素の関数ポインタで、ユーザーデータを
-// 渡す口が無い。スキーマは実行時に決まるので、**スロット番号をテンプレート引数に焼いた
-// 関数を kMaxSchemaComponents 個生成**しておき、i 番目のスキーマに i 番目を配る。
+// ComponentDesc::construct は素の関数ポインタで、ユーザーデータを渡す口が無い。スロット番号を
+// テンプレート引数に焼いた関数を kMaxSchemaComponents 個生成しておき、i 番目のスキーマに i 番目を配る
 std::vector<std::vector<uint8_t>>& Blobs()
 {
     static std::vector<std::vector<uint8_t>> blobs;
@@ -69,7 +68,7 @@ std::vector<uint32_t>& RegisteredIds()
 }
 
 // ---- 型マップ ---------------------------------------------------------------
-// **FieldType は閉集合** (Reflection.h)。新しい型はここでも増やさない — スキーマで
+// FieldType は閉集合 (Reflection.h)。新しい型はここでも増やさない — スキーマで
 // 表現できないものは「既存 15 種の組み合わせ」に落とす (固定長配列はフィールド展開)
 struct TypeEntry {
     const char* name;
@@ -211,8 +210,7 @@ bool RegisterOne(const std::filesystem::path& path)
         MYE_LOG_ERROR("[schema] %s: \"name\" is required", pathU.c_str());
         return false;
     }
-    // 安定 ID: v1 では一意性の検証と将来のバイナリ形式向けの予約のみ (実行時の同一性は
-    // 家風どおり nameHash)。0 は「未指定」と区別できないので禁止
+    // 安定 ID: v1 では一意性の検証だけに使う (実行時の同一性は nameHash)。0 は禁止 (「未指定」と区別できない)
     const uint64_t stableId = j.value("id", 0ull);
     if (stableId == 0) {
         MYE_LOG_ERROR("[schema] %s: a non-zero \"id\" is required", pathU.c_str());
@@ -223,9 +221,7 @@ bool RegisterOne(const std::filesystem::path& path)
                       static_cast<unsigned long long>(stableId));
         return false;
     }
-    // ★同名の型が既にあるなら**絶対に登録しない**。ComponentRegistry::Register は
-    //   nameHash 一致で既存 TypeId を返すだけなので、素通しするとサイズもフィールドも
-    //   違う別物 (組込みや C++ スクリプト) にスキーマ名が乗っ取られる
+    // ★同名の型が既にあるなら登録しない (理由は SchemaComponents.h の決定論の契約)
     if (ComponentRegistry::Get().FindByName(name) != kInvalidComponentType) {
         MYE_LOG_WARN("[schema] %s: component '%s' is already registered - skipped", pathU.c_str(),
                      name.c_str());
@@ -301,8 +297,7 @@ bool RegisterOne(const std::filesystem::path& path)
     Blobs().push_back(std::move(blob));
 
     // ---- ComponentDesc ----
-    // 文字列は ComponentRegistry が寿命を保証しないので永続コピーを作る
-    // (ScriptHost の _strdup と同じ扱い。スキーマ数は小さいので解放しない)
+    // 文字列は ComponentRegistry が寿命を保証しないので永続コピーを作る (解放しない)
     ComponentDesc cd;
     cd.name = _strdup(name.c_str());
     cd.nameHash = HashStr(name);
@@ -342,7 +337,7 @@ size_t RegisterSchemaComponentsFrom(const std::wstring& schemaDir)
     if (!fs::is_directory(schemaDir, ec)) {
         return 0;
     }
-    // ★走査順は OS 依存 → 相対パス昇順に**明示ソート**してから登録する。
+    // ★走査順は OS 依存 → 相対パス昇順に明示ソートしてから登録する。
     //   ここが揺れると TypeId の割り当てが run 間で変わり、リプレイが壊れる
     std::vector<fs::path> files;
     for (const fs::directory_entry& e : fs::recursive_directory_iterator(schemaDir, ec)) {

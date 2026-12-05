@@ -62,10 +62,7 @@ constexpr uint32_t kDisturbanceMagic = 0x444C4644u; // 'DFLD' (M96)
 constexpr size_t kHeaderBytes = 4 * sizeof(uint32_t) + sizeof(uint64_t);
 
 // ---- Scene (TimeControl / PersistStore / nextFileId / name / sourcePath / override 表) ----
-//
-// override 表は unordered_map なので、そのまま走査すると blob のバイト列が実行ごとに
-// 変わる (規則 7)。fileId 昇順に整列してから書く — 「同じ状態なら同じ blob」は
-// 撮り直しの比較・desync 診断・selftest の全てが依存する不変条件
+// ★override 表は unordered_map。fileId 昇順に整列してから書く (規則 7。「同じ状態なら同じ blob」が不変条件)
 void WriteScene(ByteWriter& w, const Scene& scene)
 {
     w.U32(kSceneMagic);
@@ -88,8 +85,7 @@ void WriteScene(ByteWriter& w, const Scene& scene)
         w.Blob(blob.data(), blob.size());
     }
 
-    // UI 対話状態 (M70c)。TimeControl の隣に置くという方針どおり Scene 節の中。
-    // EntityID は index/generation の 2 語 x 4 本
+    // UI 対話状態 (M70c)。EntityID は index/generation の 2 語 x 4 本
     const UIInteractionState& ui = scene.UI();
     const auto writeId = [&w](EntityID e) {
         w.U32(e.index);
@@ -151,8 +147,7 @@ struct SceneState {
     InputBufferState inputBuffer; // v51 (M94f)
     PersistStore::Map persist;
     uint64_t nextFileId = 1;
-    // v15 (M71a): ABI v17 GetSceneName でスクリプトが読めるようになった = sim が
-    // 分岐に使う状態。載せないと遷移をまたぐ巻き戻しで名前だけ古いまま復元される
+    // v15 (M71a): sceneName はスクリプトが GetSceneName で読む sim 状態
     std::string name;
     std::wstring sourcePath;
     std::unordered_map<uint64_t, Scene::OverrideSet> overrides;
@@ -324,10 +319,8 @@ void WriteCollision(ByteWriter& w, CollisionSystem* collision)
 }
 
 // ---- ScriptHost の Start 済み記録 ----
-// キーは (エンティティ, スクリプト型) の 2 語 (M64b、v9)。**エンティティ 1 語だけ**にすると、
-// 同じエンティティの 2 つ目のスクリプトが Start されない。
-// ★整列は要らない — `std::set` なので走査順そのものが昇順で決定論
-//   (unordered_set に変えるならここで sort すること)
+// キーは (エンティティ, スクリプト型) の 2 語 (M64b、v9)。
+// ★整列は要らない — std::set なので走査順が昇順 (unordered_set に変えるならここで sort する)
 void WriteScripts(ByteWriter& w, ScriptHost* scripts)
 {
     w.U32(kScrMagic);
@@ -344,8 +337,8 @@ void WriteScripts(ByteWriter& w, ScriptHost* scripts)
 }
 
 // ---- XPBD 変形体の池 (M60'b) ----
-// パーティクル節と同じ流儀: null なら空の節を書く = blob レイアウトは refs の構成に依らず
-// 常に同じ。SoA は PodVector で一括 (要素毎ループは撮影コストに直結する)
+// パーティクル節と同じ流儀: null なら空の節を書く (blob レイアウトは refs の構成に依らない)。
+// SoA は PodVector で一括
 void WriteXpbd(ByteWriter& w, const XpbdBackend* xpbd)
 {
     w.U32(kXpbdMagic);
@@ -411,10 +404,8 @@ bool ReadXpbd(ByteReader& r, std::vector<XpbdBackend::Pool>& out)
 }
 
 // ---- 音響の波スロット表 (M65a) ----
-// ★blob に入るのは**波だけ**。占有グリッドも波ごとの距離場も残光も導出値なので書かない。
-//   復元側は読み終わったあと AcousticField::Invalidate() を呼び、次の Update に
-//   ring 0 から現リングまで**引き直させる**。「増分で育てた場」と「引き直した場」が
-//   ビット同一であることが、この設計が成立している唯一の条件 (AcousticSelfTest が固定する)
+// ★blob に入るのは波だけ (占有グリッド・距離場・残光は導出値)。復元側は読み終わったあと
+//   AcousticField::Invalidate() を呼び、次の Update に ring 0 から引き直させる
 void WriteAcoustic(ByteWriter& w, const AcousticField* field)
 {
     w.U32(kAcousticMagic);
@@ -446,8 +437,8 @@ bool ReadAcoustic(ByteReader& r, std::vector<AcousticField::Wave>& out)
     }
     // 1 波あたりの最小バイト数 = U32 x 12 + U64 x 1
     const size_t count = r.Count(sizeof(uint32_t) * 12 + sizeof(uint64_t));
-    // ★表は常に kMaxWaves 本 (空きも sim 状態)。本数が違う blob を受け入れると、Advance などの
-    //   kMaxWaves 本ループが表の外を読む。空の節 (refs.acoustic == null で書いた 0 本) だけは通す
+    // ★表は常に kMaxWaves 本 (空きも sim 状態)。本数が違う blob は拒む (kMaxWaves 本ループが表の外を読む)。
+    //   空の節 (refs.acoustic == null で書いた 0 本) だけは通す
     if (count != 0 && count != AcousticField::kMaxWaves) {
         MYE_LOG_ERROR("[snapshot] acoustic wave table has %zu slots (expected %u)", count,
                       AcousticField::kMaxWaves);
@@ -477,10 +468,8 @@ bool ReadAcoustic(ByteReader& r, std::vector<AcousticField::Wave>& out)
 void WriteLoop(ByteWriter& w, const InputSnapshot* prevTickInput, const uint64_t* audioHandleSeq)
 {
     w.U32(kLoopMagic);
-    // M52g: 前 tick 入力は **kMaxPlayers 本のレーン配列**。実効レーン数 (playerCount) では
-    // なく常に上限本数を書くのは、blob のレイアウトを起動オプションから独立させるため —
-    // --local-players 2 で撮った blob を 1 レーンの実行で復元できないと、
-    // クラッシュ .rep がマルチプレイ設定に縛られてしまう
+    // 前 tick 入力は kMaxPlayers 本のレーン配列 (M52g)。常に上限本数を書く =
+    // blob のレイアウトを起動オプション (--local-players) から独立させる
     w.U32(kMaxPlayers);
     const InputSnapshot zero = {};
     for (uint32_t p = 0; p < kMaxPlayers; ++p) {
@@ -709,9 +698,9 @@ bool CaptureSimSnapshot(const SimRefs& refs, std::vector<std::byte>& out)
     WriteCompute(w, refs.compute); // M91d (v49)
     WriteTilemap(w, refs.tilemap); // M94k (v57)
     WriteDisturbance(w, refs.scene->Disturbance()); // M96 (v70)
-    // ★World は**最後**に置く。復元は「小さい節を全部一時領域へ読み切ってから
-    //   World::SnapshotRead (それ自体が全読み後に一括差し替え) を呼ぶ」順で走るので、
-    //   World の差し替え前の失敗では現世界に手が付かない (差し替え後の Nav 節の失敗だけ例外。RestoreSimSnapshot 参照)
+    // ★World は最後に置く。復元は小さい節を全部一時領域へ読み切ってから World::SnapshotRead を
+    //   呼ぶので、World の差し替え前の失敗では現世界に手が付かない
+    //   (差し替え後の Nav 節の失敗だけ例外。RestoreSimSnapshot 参照)
     refs.scene->GetWorld().SnapshotWrite(w);
     return true;
 }
@@ -849,8 +838,7 @@ bool RestoreSimSnapshot(const SimRefs& refs, const std::byte* data, size_t size)
     }
     if (refs.acoustic != nullptr) {
         refs.acoustic->WavesForSnapshot() = std::move(acousticWaves);
-        // ★これを忘れると「戻した波」と「戻す前に育てた距離場」が組み合わさり、
-        //   タイムトラベル/ロールバックの再シムでだけ結果が変わる
+        // ★忘れると「戻した波」と「戻す前の距離場」が組み合わさり、再シムでだけ結果が変わる
         refs.acoustic->Invalidate();
     }
     if (refs.collision != nullptr) {

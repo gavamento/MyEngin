@@ -1,19 +1,14 @@
-// 地形の Forward パス (M58c、spec §6.5)。deferred_terrain.hlsl と対で、
-// 「Forward / Deferred のどちらで描いても地形が同じように見える」を成立させる。
+// 地形の Forward パス (M58c、spec §6.5)。deferred_terrain.hlsl と対で、どちらで描いても地形が同じに見える。
+// 背景: docs/history/shaders-core-platform.md「forward_terrain.hlsl — PerFrame のオフセットの穴」
 //
-// ★**b0 の PerFrame は forward_lit.hlsl と同一レイアウトの完全ミラー。** 地形は
-//   ライティング一式 (ライト配列 / CSM / IBL / フォグ) を読むので前半だけでは足りない。
-//   **Forward 系 CB に末尾 append したら本ファイルにも足すこと** — 同期対象は
-//   forward_lit / forward_lit_instanced / forward_skinned / **forward_terrain** の 4 本 +
-//   C++ ミラー (ForwardPath.cpp / DeferredPath.cpp の PerFrameCB)。食い違うと定数バッファの
-//   ずれとして静かに壊れる (絵が暗くなる/影が消える形で出る)。
-// ★**地形固有の値は b4** (b1-b3 を張り替えるとホストの透明描画が壊れる。
-//   理由は deferred_terrain.hlsl の頭のコメントに書いた)。b4 の中身とレイヤの bind /
-//   ブレンド本体は terrain_common.hlsli — deferred_terrain.hlsl と共有している。
-// ★t0 (albedo) / t2 (normal) は宣言しない — 地形はマテリアルテクスチャを持たない
-//   (`Material` はテクスチャ 2 枚までで 4 レイヤ x (albedo+normal) = 8 枚が入らない。M58d)。
-//   レイヤのテクスチャは t20 以降の自前スロットへ逃がしてある。
-//   t1 (CSM) と t3-t5 (IBL) は ForwardPath がフレーム頭で張ったものをそのまま読む。
+// ★b0 の PerFrame は forward_lit.hlsl と同一レイアウトの完全ミラー。Forward 系 CB に末尾 append したら
+//   本ファイルにも足す。同期対象は forward_lit / forward_lit_instanced / forward_skinned / forward_terrain の
+//   4 本 + C++ ミラー (ForwardPath.cpp / DeferredPath.cpp の PerFrameCB)。
+//   食い違うと CB のずれとして静かに壊れる。
+// ★地形固有の値は b4 (b1-b3 を張り替えるとホストの透明描画が壊れる。理由は deferred_terrain.hlsl の頭)。
+//   b4 の中身とレイヤのブレンド本体は terrain_common.hlsli (deferred_terrain.hlsl と共有)。
+// ★t0 (albedo) / t2 (normal) は宣言しない。レイヤのテクスチャは t20 以降の自前スロット。
+//   t1 (CSM) と t3-t5 (IBL) は ForwardPath がフレーム頭で張ったものをそのまま読む
 
 #include "common.hlsli"
 #include "terrain_common.hlsli"
@@ -58,9 +53,8 @@ cbuffer PerFrame : register(b0)
     float    _fogPad2;
     float3   gSunColor;
     float    _fogPad3;
-    // ---- M54e: 局所ライトのシャドウアトラス。**地形は読まないが宣言だけ要る** —
-    //      この後ろのフロクセル (M57e) 以降のオフセットがこれを前提にしているので、
-    //      飛ばすと後ろが丸ごとずれる ----
+    // ---- M54e: 局所ライトのシャドウアトラス。★地形は読まないが宣言は要る
+    //      (飛ばすと後ろのフロクセル以降のオフセットが丸ごとずれる) ----
     int      gShadowAtlasEnabled;
     float    gShadowAtlasTexel;
     float2   _atlasPad;
@@ -73,15 +67,11 @@ cbuffer PerFrame : register(b0)
     float4   gFroxelViewZRow;
     float2   gFroxelScreenSize;
     float2   _froxelPad;
-    // ---- M65e: 音響の残光ボリューム (末尾 append)。
-    //      **w = 0 で従来と完全に同一の式**。★形は DeferredPath / ForwardPath の
-    //      PerFrameCB と共有 (RenderTypes.h の AcousticCB) — 片方だけ足すと
-    //      Deferred の透明後段だけがゴミを読む (M54e の轍) ----
+    // ---- M65e: 音響の残光ボリューム (末尾 append)。forward_lit.hlsl と同一 (形は AcousticCB) ----
     float4   gAcousticGridMin; // xyz = セル(0,0,0) の最小角のワールド座標
     float4   gAcousticInvSize; // xyz = 1/(dim*cellSize)
     float4   gAcousticParams;  // x=強さ y=法線押し出し[m] z=面の色の混ぜ具合 w=有効
-    // ---- 2026-09-12「描画だけ円」(末尾 append。front.z = 0 で従来と同一の式)。
-    //      形は RenderTypes.h の AcousticCB (C++ ミラーは 3 つとも同じ構造体) ----
+    // ---- 「描画だけ円」(末尾 append)。forward_lit.hlsl と同一 ----
     float4   gAcousticFront;   // x=残光の残存率/tick y=cellSize z=有効 w=波の数
     float4   gAcousticWaves[MYE_ACOUSTIC_WAVE_SLOTS * 2]; // [2s]=(原点,半径) [2s+1]=(振幅,上限,tick/m,名残)
 };
@@ -94,7 +84,7 @@ Texture3D              gFroxelVolume  : register(t7); // M57e (ForwardPath が�
 // M65e: 残光ボリューム。番号の正本は acoustic_common.hlsli の MYE_ACOUSTIC_FWD_SRV_SLOT
 // (Forward の SRV 本数と剥がし忘れの注意も同 hlsli)
 Texture3D                gAcousticGlow  : MYE_ACOUSTIC_REG(MYE_ACOUSTIC_FWD_SRV_SLOT);
-// 2026-09-12「描画だけ円」: 見通しビット (Load で読む整数テクスチャ。番号の正本は同 hlsli)
+// 「描画だけ円」の見通しビット (Load で読む整数テクスチャ。番号の正本は同 hlsli)
 Texture3D<uint> gAcousticFrontMask : MYE_ACOUSTIC_REG(MYE_ACOUSTIC_FRONT_FWD_SRV_SLOT);
 SamplerState           gLayerSampler  : register(s0); // 異方性 WRAP (レイヤの繰り返し)
 SamplerComparisonState gShadowSampler : register(s1);
@@ -129,11 +119,10 @@ VSOut VSMain(VSIn v)
 float4 PSMain(VSOut i) : SV_Target
 {
     const float3 nGeom = normalize(i.normalW);
-    // ★スプラットのサンプルは**分岐の外**で行う (ddx/ddy を使う PerturbNormal が
-    //   非一様フローに入らないように)。影の分岐より先に済ませておく
+    // ★スプラットのサンプルは分岐の外で行う (ddx/ddy を使う PerturbNormal を非一様フローに入れない)
     TerrainSurfaceSample surf = SampleTerrainSurface(gLayerSampler, gIblSampler, i.uv);
     float3 n = PerturbNormal(nGeom, i.posW, i.uv, normalize(surf.normalTS));
-    // M96 sub-13: 跡 (強さ 0 = 何もしない)。SampleLevel だけなので上の PerturbNormal の勾配は壊さない
+    // M96: 跡 (強さ 0 = 何もしない)。SampleLevel だけなので上の PerturbNormal の勾配は壊さない
     ApplyTerrainTrail(i.posW, surf.albedo, n);
 
     float dirShadow = 1.0f;
@@ -146,9 +135,7 @@ float4 PSMain(VSOut i) : SV_Target
                                  gTerrainSurface.y, gAmbient, gLights, gLightCount, dirShadow,
                                  gIblEnabled, gIblSpecMips, gIblIrradiance, gIblPrefiltered,
                                  gIblBrdfLut, gIblSampler, 1.0f);
-    // ---- M65e: 音響の残光 (gAcousticParams.w == 0 で従来とビット恒等) ----
-    // ★足すのは**フォグより前**。残光は面から出ていく放射なので霧が掛かる側に居るのが正しい。
-    // ★サンプラは s2 (IBL 用 LINEAR/CLAMP) を流用 = サンプラは 1 つも増えない
+    // ---- M65e: 音響の残光 (w == 0 で従来とビット恒等)。足す位置とサンプラの正本: acoustic_common.hlsli ----
     if (gAcousticParams.w != 0.0f) {
         const float glow = AcousticSample(gAcousticGlow, gIblSampler, i.posW, n,
                                           gAcousticGridMin.xyz, gAcousticInvSize.xyz,

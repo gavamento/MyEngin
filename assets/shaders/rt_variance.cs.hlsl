@@ -1,15 +1,10 @@
-// M46e: SVGF 第 2 段 — 分散推定。テンポラル蓄積 (rt_temporal) が積んだ輝度モーメント
-// (μ, μ²) から「今の推定値がどれだけノイズを含んでいるか」を出し、A-Trous の
-// 輝度エッジ停止に渡す。出力は rgb = 蓄積色そのまま / a = 分散。
-//
-// 履歴が浅い (< gVarHistoryMin) と μ,μ² が信用できないので 5x5 の空間推定に落とす。
-// 空間タップは深度 (カメラ距離の相対差) と法線で棄却する = 別の面を巻き込まない。
-//
-// シード凍結 (--rt-freeze-seed / スクリーンショット既定) では毎フレーム同じ 1 サンプルを
-// 積むだけなのでテンポラル分散が 0 に潰れる。gVarForceSpatial=1 で空間推定を強制し、
-// 実効サンプル数 1 として扱う (凍結画でも A-Trous が効く)。
+// M46e: SVGF 第 2 段 — 分散推定。テンポラル蓄積 (rt_temporal) が積んだ輝度モーメント (μ, μ²) から
+// 推定値のノイズ量を出し、A-Trous の輝度エッジ停止に渡す。出力は rgb = 蓄積色そのまま / a = 分散。
+// 履歴が浅い (< gVarHistoryMin) ときは 5x5 の空間推定に落とす (タップは深度と法線で棄却する)。
+// シード凍結 (--rt-freeze-seed / スクリーンショット既定) ではテンポラル分散が 0 に潰れるので、
+// gVarForceSpatial=1 で空間推定を強制し、実効サンプル数 1 として扱う
 
-// C++ の kRtAtrousRadius と一致検査される (tools/check_rules.ps1 規則 9)
+// C++ の kRtAtrousRadius と同値 (規則 9 が照合)
 #define MYE_RT_ATROUS_RADIUS 2
 
 cbuffer RtVarianceCB : register(b2)

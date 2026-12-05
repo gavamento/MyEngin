@@ -56,11 +56,9 @@ bool CrashRing::TakeSnapshot(const SimRefs& refs, uint64_t tick)
     const size_t recordBytes = static_cast<size_t>(ReplayTickRecordBytes(lanes, flags));
     const size_t need = sizeof(MyeReplayHeader) + scratch_.size() + config_.maxTicks * recordBytes;
 
-    // ★ここから ready_ = true までは .rep として一貫していない。
-    //   image_ の再確保も含むので、この区間で落ちたら crash.rep は諦める (crash.txt は残る)。
-    //   ★recordBytes_ の更新も**この中**でやること — ハンドラは RecordBytes() と
-    //     イメージ内のヘッダ (playerCount) を突き合わせて長さを出すので、
-    //     フラグを下ろす前に片方だけ書き換えると一貫しないイメージが出口を通れてしまう
+    // ★ここから ready_ = true までは .rep として一貫していない (この区間で落ちたら crash.rep は諦める)。
+    //   ★recordBytes_ の更新もこの中でやる — ハンドラは RecordBytes() とイメージ内のヘッダを
+    //     突き合わせて長さを出すので、片方だけ先に書き換えると一貫しないイメージが出口を通る
     ready_ = false;
     recordBytes_ = recordBytes;
     if (image_.size() < need) {

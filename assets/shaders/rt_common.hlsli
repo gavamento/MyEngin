@@ -1,16 +1,16 @@
 // ハイブリッド・パストレーシング (M46) の共通定義: GPU データレイアウト + BVH トラバーサル。
 // C++ 側 src/Engine/Renderer/RayTracing/RtTypes.h (構造体) と RtMath.h (数式) の写し。
-// **変更時は C++ 側も必ず同時に更新すること** (selftest が RtMath.h 経由で数式を検証する)。
+// ★変更時は C++ 側も同時に更新する (selftest が RtMath.h 経由で数式を検証する)
 
 #ifndef MYE_RT_COMMON_INCLUDED
 #define MYE_RT_COMMON_INCLUDED
 
-// C++ の kRtStackDepth / kRtMaxVisit と一致検査される (tools/check_rules.ps1 規則 9)
+// C++ の kRtStackDepth / kRtMaxVisit と同値 (規則 9 が照合)
 #define MYE_RT_STACK_DEPTH 32
 #define MYE_RT_MAX_VISIT 512
 
 // M67: ReflectionClass の段数 (0=Hero / 1=Character / 2=Vehicle / 3=Prop / 4=Default)。
-// C++ の kRtReflClassCount と一致検査される (規則 9)
+// C++ の kRtReflClassCount と同値 (規則 9 が照合)
 #define MYE_RT_REFL_CLASS_COUNT 5
 
 // ---- GPU データレイアウト (RtTypes.h と一致) ----
@@ -69,8 +69,7 @@ struct RtLight {
     float2 _pad;
 };
 
-// C++ の kMaxLights (RenderTypes.h) / common.hlsli の MAX_LIGHTS と同値。
-// tools\check_rules.ps1 の規則 9 が 3 者の一致を静的に検査する (M55a で登録)
+// C++ の kMaxLights (RenderTypes.h) / common.hlsli の MAX_LIGHTS と同値 (規則 9 が照合)
 #define MYE_RT_MAX_LIGHTS 16
 
 // シーンバッファ (全 RT シェーダ共通の t0-t6 / b0-b1 / s0)
@@ -295,14 +294,11 @@ int RtHitReflectionClass(RtHit hit)
     return gRtInstances[hit.inst].reflectionClass;
 }
 
-// M67: クラス → デバッグ表示色 (モード 13 = 一次ヒット / 14 = 反射像側 で共通)。
-// **スカイ / 未定義は黒** — 「何も当たっていない」と「クラス 4 の面」を混同しないため
-// (灰色は 4 = Default に割り当ててある)
+// M67: クラス → デバッグ表示色 (モード 13 = 一次ヒット / 14 = 反射像側 で共通)。スカイ / 未定義は黒
 float3 RtReflClassColor(int cls)
 {
-    // ★範囲外は黒。**MYE_RT_REFL_CLASS_COUNT を実際に添字の上限として使っている**のは
-    //   ここだけ — 定義するだけだと規則 9 の照合が形だけになり、段数を増やしたときに
-    //   「HLSL は 5 のまま」でも誰も気付けない
+    // ★範囲外は黒。MYE_RT_REFL_CLASS_COUNT を添字の上限として実際に使うのはここだけ
+    //   (定義するだけだと規則 9 の照合が形だけになる)
     if (cls < 0 || cls >= MYE_RT_REFL_CLASS_COUNT) {
         return float3(0.0f, 0.0f, 0.0f);
     }
@@ -424,8 +420,7 @@ float3 RtCosineHemisphere(float3 n, float2 u)
 }
 
 // 円錐 (半頂角 acos(cosMax)) の内側を立体角に対して一様にサンプルする (M46g)。
-// cosMax = 1 で dir そのもの (点光源 = 完全に硬い影)。基底は RtCosineHemisphere と同じ
-// Duff らの分岐なし ONB。**RtMath.h の RtSampleCone と同一式 (変更時は両方更新)**
+// cosMax = 1 で dir そのもの (点光源 = 完全に硬い影)
 float3 RtSampleCone(float3 dir, float cosMax, float2 u)
 {
     const float cosT = cosMax + u.x * (1.0f - cosMax);
@@ -439,12 +434,8 @@ float3 RtSampleCone(float3 dir, float cosMax, float2 u)
     return normalize(t1 * (sinT * cos(phi)) + t2 * (sinT * sin(phi)) + dir * cosT);
 }
 
-// GGX の可視法線分布 (VNDF) サンプリング (Heitz 2018, JCGT)。
-// ワールド空間の法線 n と視線方向 v (面 → カメラ) から half vector を返す。
-// alpha = roughness² (common.hlsli::DistributionGGX と同じ規約)。
-// alpha = 0 で n そのものへ退化する = 完全鏡面。
-// 接空間の基底は RtCosineHemisphere / RtSampleCone と同じ Duff らの分岐なし ONB。
-// **RtMath.h の RtGgxVndf と同一式 (変更時は両方更新)**
+// GGX の可視法線分布 (VNDF) サンプリング (Heitz 2018, JCGT)。法線 n と視線方向 v (面 → カメラ) から
+// half vector を返す。alpha = roughness² (common.hlsli::DistributionGGX と同じ規約)。alpha = 0 で n に退化
 float3 RtGgxVndf(float3 n, float3 v, float alpha, float2 u)
 {
     // n を z 軸とする正規直交基底
@@ -500,9 +491,8 @@ float3 RtSkyRadiance(float3 dir)
     return RtSkyRadianceLod(dir, 2.0f);
 }
 
-// ヒット点の直接光 (拡散のみ)。common.hlsli::LightSample (ApplyLighting の減衰) と同じ式を複製し、
-// 拡散の 1/PI 省略も踏襲する (ラスタと明るさの次元を揃えるため)。
-// 影レイは太陽のみ — ローカルライトが影を落とさないのはラスタ側と同じ
+// ヒット点の直接光 (拡散のみ)。common.hlsli::LightSample と同じ減衰の式の複製で、1/PI 省略も踏襲する。
+// 影レイは太陽のみ (ローカルライトが影を落とさないのはラスタ側と同じ)
 float3 RtDirectLight(float3 P, float3 N, float3 albedo, float metallic)
 {
     float3 Lo = float3(0.0f, 0.0f, 0.0f);
@@ -533,13 +523,11 @@ float3 RtDirectLight(float3 P, float3 N, float3 albedo, float metallic)
     return albedo * (1.0f - metallic) * Lo;
 }
 
-// M67d: 反射レイの **first hit** の幾何。ReSTIR の reservoir が運ぶ「サンプル y」そのもので、
-// 放射輝度 (Ls) と対で 1 サンプルを成す。
-//   pos = ヒット点のワールド座標。**ミス (スカイ) はレイ方向**を入れる — 無限遠の
-//         サンプルに座標は無く、再利用側が要るのは方向だけのため (spec §4.2)
-//   nrm = 両面反転後の法線。**ゼロ = スカイのセンチネル** (Jacobian が 1 に落ちる目印)
+// M67d: 反射レイの first hit の幾何 (ReSTIR の reservoir が運ぶサンプル。Ls と対)。
+//   pos  = ヒット点のワールド座標。ミス (スカイ) はレイ方向を入れる (spec §4.2)
+//   nrm  = 両面反転後の法線。ゼロ = スカイのセンチネル (Jacobian が 1 に落ちる目印)
 //   inst = ヒットしたインスタンス index (ミス = -1)
-//   cls  = ヒットしたインスタンスの ReflectionClass (ミス = 4 = Default = 静的背景扱い)
+//   cls  = ヒットしたインスタンスの ReflectionClass (ミス = 4 = Default)
 struct RtFirstHit {
     float3 pos;
     float3 nrm;
@@ -548,23 +536,11 @@ struct RtFirstHit {
 };
 
 // レイに沿った放射輝度を bounces 回まで積む。skyLod = ミス時のスカイ mip。
-// cosine 重点サンプリングと 1/PI 省略規約により、throughput は albedo の積そのものになる
-// (BRDF の 1/PI を省いた分と pdf の PI が相殺する)。
-//
-// envOnLastHit = 1 で、打ち切り点のヒット面に「環境からの拡散入射」を近似で足す
-// (法線方向のスカイ放射輝度 × albedo)。**反射 (M46h) では必須** — 反射は
-// ラスタのスペキュラ環境項を丸ごと置き換えるので、映り込んだ面の明るさが
-// ラスタで見たときの明るさと揃っていないと、日向を向いていない面が黒く抜ける。
-// 逆に**拡散 GI (M46c) では 0** — GI はラスタの拡散環境項を置き換える側なので、
-// バウンス先にも環境項を足すと同じ光を二重に数えることになる。
-//
-// v1 制限: ヒット点のシェーディングは拡散のみ — 二次ヒット面の鏡面反射は評価しない
-// (金属に映った金属は黒く落ちる)。マテリアルは定数のみでテクスチャは引かない
-//
-// M67d: **本体はこちら** — 1 周目のヒット情報 (fh) も一緒に返す版。ReSTIR は
-// 「どこに当たったか」を reservoir に積むので、放射輝度だけでは足りない。
-// RtTraceRadianceLod はこれを呼ぶ薄いラッパにして**式を複製しない**
-// (複製すると片方だけ直されて GI と反射の明るさが静かにずれる)
+// cosine 重点サンプリングと 1/PI 省略規約により、throughput は albedo の積そのものになる。
+// envOnLastHit = 1: 打ち切り点のヒット面に環境からの入射を近似で足す。
+//   ★反射 (M46h) では 1 が必須 (映り込んだ面の明るさをラスタと揃える)。拡散 GI (M46c) では 0 (二重計上になる)
+// v1 制限: ヒット点のシェーディングは拡散のみ (金属に映った金属は黒く落ちる)。テクスチャは引かない。
+// M67d: 1 周目のヒット情報 (fh) も返すこちらが本体。RtTraceRadianceLod はこれを呼ぶ薄いラッパ (式を複製しない)
 float3 RtTraceRadianceFirstHit(float3 ro, float3 rd, float tMax, int bounces, inout uint3 seed,
                                float skyLod, float envOnLastHit, out RtFirstHit fh)
 {
@@ -587,8 +563,7 @@ float3 RtTraceRadianceFirstHit(float3 ro, float3 rd, float tMax, int bounces, in
             N = -N; // 裏面ヒットは法線を反転 (マテリアルは両面扱い)
         }
         if (b == 0) {
-            // ★ここは**代入だけ**にする — 計算行に手を入れると、fh を使わない
-            //   ラッパ経由の GI / 反射の出力まで動く
+            // ★ここは代入だけにする (計算行に手を入れると、fh を使わない GI / 反射の出力まで動く)
             fh.pos = P;
             fh.nrm = N;
             fh.inst = hit.inst;
@@ -597,13 +572,10 @@ float3 RtTraceRadianceFirstHit(float3 ro, float3 rd, float tMax, int bounces, in
         const RtMaterial m = RtHitMaterial(hit);
         radiance += throughput * (RtDirectLight(P, N, m.baseColor, m.metallic) + m.emissive);
         if (b + 1 >= bounces) {
-            // 打ち切り点。これ以上バウンスしないので、ラスタが同じ面に与える環境項
-            // (IBL 拡散 + IBL スペキュラ) を追加のレイ無しで 1 発近似する。
-            //   拡散  = 法線方向のスカイ放射輝度 × albedo (粗い mip = irradiance の代用)。
-            //           スカイ無しなら gRtAmbient = ラスタの簡易アンビエントと同値
-            //   鏡面  = 鏡面方向のスカイ放射輝度 × F0 (mip を roughness で選ぶのは
-            //           ラスタの prefiltered サンプルと同じ規約)。**これが無いと
-            //           映り込んだ金属面が真っ黒になる** — 金属は拡散項が 0 のため
+            // 打ち切り点。ラスタが同じ面に与える環境項を追加のレイ無しで 1 発近似する。
+            //   拡散 = 法線方向のスカイ放射輝度 × albedo (スカイ無しなら gRtAmbient)
+            //   鏡面 = 鏡面方向のスカイ放射輝度 × F0 (mip は roughness で選ぶ)。
+            //   無いと映り込んだ金属面が真っ黒になる
             const float3 f0 = lerp(float3(0.04f, 0.04f, 0.04f), m.baseColor, m.metallic);
             const float3 envDiffuse = RtSkyRadianceLod(N, 4.0f) * m.baseColor
                 * (1.0f - m.metallic);

@@ -70,17 +70,17 @@ struct FrameTarget {
     int height = 0;
     float clearColor[4] = { 0.08f, 0.09f, 0.11f, 1.0f };
     // ---- M42a: シーン深度 SRV 基盤 (末尾 append) ----
-    // depthSRV/dsvReadOnly は dsv と同一テクスチャのビュー。null = 深度読み系効果を無効化
-    // (AssetPreview 等)。viewKey はビュー別の前フレーム状態のキー (M44d モーションブラー用
-    // 先行予約): 0=保存なし 1=runtime バックバッファ 2=SceneView 3=GameView
+    // depthSRV/dsvReadOnly は dsv と同一テクスチャのビュー。null = 深度読み系効果を無効化 (AssetPreview 等)。
+    // viewKey = ビュー別の前フレーム状態のキー: 0=保存なし 1=runtime バックバッファ 2=SceneView 3=GameView
     ID3D11ShaderResourceView* depthSRV = nullptr;
     ID3D11DepthStencilView* dsvReadOnly = nullptr;
     uint32_t viewKey = 0;
 };
 
+// 背景: docs/history/engine-core.md「RenderSystem.h — 設定項目の背景」
+//
 // 描画補間 (M36b): 前 tick 末のワールド行列スナップショット。EngineLoop が tick 頭に採取し、
-// Render が interpAlpha (= accumulator/fixedDt) で現在値と成分 lerp する。
-// render-only — sim / WorldHash / リプレイには一切干渉しない (verify 中は alpha=1 固定)。
+// Render が interpAlpha (= accumulator/fixedDt) で現在値と成分 lerp する。render-only (sim に干渉しない)
 struct PrevWorldStore {
     std::vector<DirectX::XMFLOAT4X4> world;   // entity.index キー
     std::vector<uint32_t> generation;         // entity.generation + 1 (0 = 無効スロット)
@@ -93,9 +93,8 @@ struct PrevWorldStore {
     }
 };
 
-// M55c の PrevRenderWorldStore (「前フレームに **実際に描いた** world 行列」) は
-// RenderTypes.h にある。ここ (Engine 層) ではなく Renderer 層に置いたのは、
-// RenderSelfTest が Renderer 層にあり、上位層を include できないため。
+// M55c の PrevRenderWorldStore (前フレームに実際に描いた world 行列) は RenderTypes.h にある
+// (RenderSelfTest が Renderer 層にあり、上位層を include できないため)
 
 // エディタカメラ等でシーンカメラを上書きするためのビュー指定
 struct CameraOverride {
@@ -105,9 +104,7 @@ struct CameraOverride {
     float nearZ = 0.1f;
     float farZ = 1000.0f;
     int32_t debugViewMode = 0; // SceneView 表示モード (M40b): 0=Lit 1=Unlit 2=Wireframe
-    // M55b: 呼び出し側が組んだ射影をそのまま使う。SceneView は Ortho トグルと
-    // ギズモ/ピッキング用に同じ行列を自前で持っているので、渡してもらって二重構築しない
-    // (fovYDeg/nearZ/farZ から組み直す従来経路は hasProj=false のときだけ通る)。
+    // M55b: true = 呼び出し側が組んだ射影をそのまま使う (false = fovYDeg/nearZ/farZ から組む)
     bool hasProj = false;
     DirectX::XMFLOAT4X4 proj = {};
 };
@@ -123,9 +120,8 @@ void CollectEnvironment(World& world, RenderView& view);
 class RenderSystem {
 public:
     // 戻り値: カメラが見つかった (または override があった) か。
-    // particles を渡すとシーン描画後に Forward 後段としてパーティクルを重ねる
-    // (M6.5 の Deferred でも共通の後段 — spec 7 章 / 6.1)。
-    // vfx (M29c) は Sprite/Trail/TextMesh をメッシュ後・パーティクル前に重ねる
+    // particles = シーン描画後に Forward 後段として重ねる (Deferred でも共通)。
+    // vfx (M29c) = Sprite/Trail/TextMesh をメッシュ後・パーティクル前に重ねる
     //
     // M94v: 主カメラに PixelPerfectCamera2D があり zoom > 1 && upscaleRT なら、screenTarget ではなく
     // 低解像度 RT に全段を描き、最後に整数倍で screenTarget.rtv へ貼る (UI / ImGui は呼び出し側が後段でフル解像度に描く)
@@ -142,10 +138,8 @@ public:
     PostProcess::Settings postFxSettings;
     bool enablePostFx = true; // false で HDR 配管を丸ごとバイパス (従来の直描き)
     bool enableShadows = true; // false で影を全部無効 (M17。CSM と局所アトラスの親スイッチ)
-    // M54e: 局所ライト (スポット/点) の影だけを切る。enableShadows が親で、こちらが子。
-    // アトラスは 4096^2 = 64MB + タイル数ぶんの深度パスなので、CSM は残したまま
-    // 局所影のコストだけを外せる口が要る (View > 影 メニュー)。
-    // ★false にすると GpuLight::shadowFaces が全部 0 のまま = シェーダは M54c 以前の式
+    // M54e: 局所ライト (スポット/点) の影だけを切る (enableShadows が親)。
+    // false = GpuLight::shadowFaces が全部 0 = シェーダは影なしの式
     bool enableLocalShadows = true;
     bool enableSsao = true;    // SSAO (M38e、Deferred パスのみ効く)
     bool enableInstancing = true; // メッシュ GPU インスタンシング (M38f、A/B 比較用トグル)
@@ -212,16 +206,13 @@ public:
     bool lastPixelPerfectValid = false;
     pixelperfect2d::Result lastPixelPerfect;
 
-    // ワールド追従 UI (uilayout): 直近の Render() が解決したカメラの view×projNoJitter。
-    // 補間済み・ジッタ無し = 3D パスと同じ絵の位置に UI が乗る。呼び出し側 (EngineLoop /
-    // GameViewWindow) は自分の Render() の**直後**に読む前提 (単一スレッドなので競合しない)
+    // ワールド追従 UI (uilayout): 直近の Render() が解決したカメラの view×projNoJitter (補間済み・ジッタ無し)。
+    // 呼び出し側は自分の Render() の直後に読む
     bool lastCamValid = false;
     DirectX::XMFLOAT4X4 lastViewProjNoJitter = {};
 
     // M58c: 地形アセットの解決に使う assets\ の絶対パス (EngineLoop が設定)。
-    // **空 = 地形を 1 枚も収集しない** — AssetPreviewCache の専用 RenderSystem は
-    // ここを空のままにしてあるので、サムネイル描画に地形が混ざることはない。
-    // ポインタでなく実体で持つのは、EngineLoop のローカルとの寿命関係を考えなくて済むため
+    // 空 = 地形を 1 枚も収集しない (AssetPreviewCache の RenderSystem は空のまま)
     std::wstring assetsRoot;
 
     // スクリプトの DebugDrawLine (v7、M37)。EngineLoop が接続。非 null かつ非空で
@@ -235,100 +226,61 @@ public:
     // M46b: レイトレのデバッグ表示 (Deferred のみ)。0 = off、値の意味は RenderTypes.h の rtDebugMode の凡例が正本。
     // BVH の構築と転送は、これが非 0 か RT のレーン (GI / 影 / 反射) のどれかが有効なときに走る
     int rtDebugMode = 0;
-    // M46c: GI を撃つ内部解像度の倍率 / 二次光線のバウンス数 /
-    // 乱数をフレームで進めない (リプレイ・スクリーンショットの決定性を保つため)
+    // M46c: GI を撃つ内部解像度の倍率 / 二次光線のバウンス数 / 乱数をフレームで進めない (撮影の決定性)
     float rtResolutionScale = 0.5f;
     int rtBounces = 1;
     bool rtFreezeSeed = false;
-    // M46d: テンポラル蓄積 (1spp のノイズを前フレームの再投影で均す)。
-    // false で 1spp 生のまま = A/B 比較用
-    bool rtTemporal = true;
-    // M46e: SVGF 空間フィルタ (分散推定 + エッジ停止 A-Trous)。
-    // 幾何バッファがテンポラルパスの副産物なので rtTemporal=false では動かない
-    bool rtSvgf = true;
-    // M46f: 最終画像への合成 (Deferred のみ)。true でライトパスの拡散環境項
-    // (IBL irradiance / 定数アンビエント) をレイトレ GI で置き換える。
-    // false かつ rtDebugMode==0 なら BVH の構築も転送も走らない = 従来と完全に同じ経路
-    bool enableRtGi = false;
-    // M46g: 平行光のシャドウ係数をレイトレで作る (Deferred のみ)。true にすると
-    // ライトパスが CSM のサンプルをレイトレの可視率で置き換える (カスケード境界も
-    // 深度バイアスも無くなる)。透明後段 (Forward) と CSM 自体は従来どおり
-    bool enableRtShadow = false;
-    // M46h: スペキュラ環境項をレイトレ反射で置き換える (Deferred のみ)。
-    // roughness が kRtReflMaxRoughness を超える面は従来どおり IBL プリフィルタのまま
-    // (ローブが広すぎて 1spp が成立せず、かつ IBL との差も縮むため)
-    bool enableRtRefl = false;
-    // タグによる RT の一括 ON/OFF 規則。物ごとの判定は ResolveRtScope (RtScope.h) —
-    // 個別設定 (RayTracingComponent) → この規則 → 既定 OFF の順。
-    // 出所は project_settings.json の "rayTracingTags" (EngineLoop が起動時に読む) と
-    // CLI の --rt-receiver-tags / --rt-scene-tags (ON 規則の上書き)、エディタの RT メニュー
+    bool rtTemporal = true; // M46d: テンポラル蓄積。false = 1spp 生のまま (A/B 用)
+    bool rtSvgf = true;     // M46e: SVGF 空間フィルタ。rtTemporal=false では動かない (幾何バッファが副産物)
+    // M46f〜h: RT の 3 レーン (Deferred のみ)。全部 false かつ rtDebugMode==0 なら BVH の構築も転送も走らない
+    bool enableRtGi = false;     // 拡散環境項 (IBL irradiance / 定数アンビエント) をレイトレ GI で置き換える
+    bool enableRtShadow = false; // 平行光の CSM サンプルをレイトレの可視率で置き換える
+    bool enableRtRefl = false;   // スペキュラ環境項を置き換える。roughness > kRtReflMaxRoughness の面は IBL のまま
+    // タグによる RT の一括 ON/OFF 規則。物ごとの判定は ResolveRtScope (RtScope.h): 個別設定 → この規則 → 既定 OFF。
+    // 出所は project_settings.json の "rayTracingTags" (EngineLoop が起動時に読む)、CLI の --rt-receiver-tags /
+    // --rt-scene-tags (ON 規則の上書き)、エディタの RT メニュー
     RtTagRules rtTagRules;
-    // M67d: ReSTIR 反射 (--rt-restir / View > RT デバッグのトグル)。RT 反射が前提。
-    // false なら反射シェーダの uniform 分岐が M67d 以前の経路を走る = 絵はビット一致。
-    // ★rtdebug::NeedsRestir のモードでは RenderSystem が強制的に立てる (影の kShadowVisibility と同じ流儀)
+    // M67d: ReSTIR 反射 (--rt-restir)。RT 反射が前提。false = 絵は ReSTIR 導入前とビット一致。
+    // rtdebug::NeedsRestir のモードでは RenderSystem が強制的に立てる (実効状態は RtRestirEffective)
     bool rtReflRestir = false;
-    // M67d: 再利用の強さ (クラス表 / 後段 SVGF / 空間再利用 / 可視レイ / クラス上書き)。
-    // **非永続** — チューニング UI (M67f) が実行中に書き換えるだけで保存しない
+    // M67d: 再利用の強さ。非永続 (チューニング UI が実行中に書き換えるだけ)
     RtReflRestirParams rtReflRestirParams;
-    // M55b: TAA 用カメラジッタの振幅 (サブピクセル単位。1.0 = ±0.5 画素の全振幅)。
-    // ジッタ列は viewKey 別の描画通番から引くので実時間に依存しない (決定的撮影で再現する)。
-    // ★M55d: **ジッタが載るのは RenderView::taaEnabled != 0 のビューだけ**。
-    //   TAA が走らないのにジッタだけ載せると画面が毎フレーム半ピクセル揺れるので、
-    //   「TAA off = ジッタ 0 = 従来と 1 ビットも変わらない絵」を判定 1 箇所で守る。
-    //   この値は「TAA が有効なときの振幅」で、0 にすればジッタだけ止められる (A/B 用)
+    // M55b: TAA 用カメラジッタの振幅 (サブピクセル単位。1.0 = ±0.5 画素、0 = ジッタだけ止める)。
+    // ジッタ列は viewKey 別の描画通番から引く (実時間に依存しない)。
+    // ★ジッタが載るのは RenderView::taaEnabled != 0 のビューだけ (TAA off = 従来とビット一致の絵)
     float jitterAmplitude = 1.0f;
-    // M55c: velocity バッファ (GBuffer RT4) の可視化 (--velocity-debug / View メニュー)。
-    // 0 = off。Deferred のみ。velocity の中身を直接見る目視口
-    int velocityDebugMode = 0;
-    // M56c: HZB (min-Z ピラミッド) の可視化 (--hzb-debug N / Rendering メニュー)。
-    // 0 = off / N = ミップ N-1 を表示。Deferred のみ。**0 のときはピラミッドを組みもしない** —
-    // ただし下の enableSsr でも組まれる (SSR が HZB を読む)
+    int velocityDebugMode = 0; // M55c: velocity バッファ (GBuffer RT4) の可視化。0 = off。Deferred のみ
+    // M56c: HZB の可視化。0 = off / N = ミップ N-1。Deferred のみ。0 なら組みもしない (enableSsr でも組まれる)
     int hzbDebugMip = 0;
     // --hzb-debug-max: hzbDebugMip の表示を min-Z ではなくオクルージョン用 max-Z にし、
     // GPU 判定で隠れた物の AABB も重ねる (Deferred / Forward)。hzbDebugMip != 0 のときだけ効く
     bool hzbDebugMax = false;
-    // M56d: SSR (スクリーンスペース反射、--ssr / Rendering メニュー)。**Deferred のみ**。
-    // シーンカメラに CameraPostFx があればそちらの ssrOn が勝つ (TAA と同じ規則)。
-    // true にすると HZB も一緒に組まれる — SSR にとって唯一の加速構造なので
+    // M56d: SSR。Deferred のみ。シーンカメラに CameraPostFx があればそちらの ssrOn が勝つ。HZB も一緒に組まれる
     bool enableSsr = false;
-    // M56f: 焼き上がったローカル反射プローブ束への**非所有ポインタ** (実体は ProbeBaker が
-    // 所有する ReflectionProbeArray)。null = プローブ無し = 従来と完全に同じ絵。
-    // ★ここを埋めるのは「ベイクした所有者」= EditorApp / EngineLoop で、RenderSystem は
-    //   毎フレーム view へ写すだけ。**AssetPreviewCache の RenderSystem はここを埋めない**
-    //   ので、サムネイルにプローブが漏れることは構造的に起きない。
-    // ★束を破棄する前に必ず nullptr へ戻すこと (ぶら下がりポインタになる)
+    // M56f: 焼き上がったローカル反射プローブ束への非所有ポインタ (実体は ProbeBaker)。null = プローブ無し。
+    // 埋めるのは所有者 (EditorApp / EngineLoop)。AssetPreviewCache の RenderSystem は埋めない。
+    // ★束を破棄する前に必ず nullptr へ戻す
     const ReflectionProbeSet* reflectionProbes = nullptr;
 
     // ---- M57b/M57c: フロクセル・ボリュメトリック (--froxel) ----
-    // ★既定 off。積分結果は光パスが最終画像へ合成する (Deferred M57d / Forward M57e)。
-    //   on のあいだだけ 3D テクスチャを確保する (注入 7MB + 積分 7MB +
-    //   テンポラル履歴が viewKey あたり 14MB)。
-    // ★シーンカメラに CameraPostFx があれば **そちらの froxelOn が勝つ**
-    //   (TAA / ポスプロと同じ規則)。SceneView のエディタカメラは常にこの値
+    // 既定 off。on のあいだだけ 3D テクスチャを確保する。
+    // シーンカメラに CameraPostFx があればそちらの froxelOn が勝つ (SceneView のエディタカメラは常にこの値)
     bool enableFroxel = false;
     FroxelSettings froxelSettings;
-    // --froxel-dump N: **そのビューの N 回目の描画**で全セルを読み戻し、影あり/なしの
-    // 統計をログへ出す (フレーム番号ではなく viewKey 毎の描画通番。決定的撮影モードでは
-    // 両者が一致する)。負値 = 何もしない。7MB を Map する完全同期経路なので調査専用
+    // --froxel-dump N: そのビューの N 回目の描画 (viewKey 毎の描画通番) で全セルを読み戻して統計をログへ。
+    // 負値 = 何もしない。完全同期経路なので調査専用
     int froxelDumpFrame = -1;
 
     // ---- M65d: 音響の残光ボリューム ----
-    // ★sim が焼いた残光への**非所有ポインタ** (実体は EngineLoop が持つ AcousticField)。
-    //   null = ボリュームの無いシーン = 従来と完全に同じ絵。埋めるのは所有者
-    //   (EngineLoop) で、RenderSystem は毎フレーム転送して view へ写すだけ。
-    //   ★**AssetPreviewCache の RenderSystem はここを埋めない** ので、サムネイルに
-    //     音の光が漏れることは構造的に起きない (reflectionProbes と同じ流儀)。
-    //   ★実体を壊す前に必ず nullptr へ戻すこと (ぶら下がりポインタになる)
+    // sim が焼いた残光への非所有ポインタ (実体は EngineLoop が持つ AcousticField)。null = 従来と同じ絵。
+    // 埋めるのは所有者 (EngineLoop)。AssetPreviewCache の RenderSystem は埋めない。
+    // ★実体を壊す前に必ず nullptr へ戻す
     const AcousticField* acousticField = nullptr;
-    // 合成の強さ。0 にすると転送はするが絵には出ない (M65e の消費側が乗算で使う)
-    float acousticIntensity = 1.0f;
-    // --acoustic-dump N: **そのビューの N 回目の描画**で 3D テクスチャを全セル読み戻し、
-    // CPU 側の残光配列と**バイト単位で突き合わせる**。負値 = 何もしない。
-    // ★これが RowPitch / DepthPitch の取り違え (= Z がずれるが絵は出る) を捕まえる
-    //   唯一の網。130KB を Map する完全同期経路なので調査専用 (--froxel-dump と同じ型)
+    float acousticIntensity = 1.0f; // 合成の強さ。0 = 転送はするが絵には出ない
+    // --acoustic-dump N: N 回目の描画で 3D テクスチャを読み戻し、CPU 側の残光配列とバイト単位で照合する。
+    // 負値 = 何もしない。RowPitch / DepthPitch の取り違えを捕まえる唯一の網。調査専用
     int acousticDumpFrame = -1;
-    // 2026-09-12「描画だけ円」: false なら見通しビットを転送せず、残光だけの絵 (従来) に戻す
-    bool acousticFront = true;
+    bool acousticFront = true; // 「描画だけ円」: false = 見通しビットを転送せず、残光だけの絵に戻す
 
     // ---- M96: かき乱しフィールド (2D 層の霧) ----
     // ★sim が持つ場の状態への**非所有ポインタ**と、その状態を持つシーンの World (Scene が所有)。
@@ -382,13 +334,8 @@ public:
     float RtReflDenoiseGpuMs() const { return rtPasses_.ReflDenoiseGpuMs(); }
     // M67d: ReSTIR の 2 パス目。off のときは 0 (Begin/End を 1 度も呼ばないため)
     float RtRestirGpuMs() const { return rtPasses_.RestirGpuMs(); }
-    // M67h: ReSTIR が**実際に走っている**か = reservoir が確保され、チューニングの
-    // スライダが絵に効くか。デバッグ 12 (reservoir の M) / 14 (反射像側のクラス) は
-    // reservoir そのものを映すので、トグルが off でも下の Update が強制的に立てる
-    // (RT 影のデバッグ 9 が enableRtShadow と独立に撃つのと同じ流儀)。
-    // ★実効状態の判定はここ 1 本。**rtReflRestir / rtDebugMode を直接読む第 3 の経路を
-    //   作らないこと** — M67 review-1 minor 1 は、エディタの BeginDisabled がこの式を
-    //   知らずに「絵は出ているのにスライダが灰色」になっていた欠陥そのもの
+    // M67h: ReSTIR が実際に走っているか (デバッグ 12 / 14 はトグルが off でも強制的に立てる)。
+    // ★実効状態の判定はここ 1 本。rtReflRestir / rtDebugMode を直接読む別の経路を作らない
     bool RtRestirEffective() const
     {
         return rtReflRestir || rtdebug::NeedsRestir(rtDebugMode);
@@ -413,9 +360,8 @@ public:
     // 直近フレームで履歴を混ぜられたか (0 = 初フレーム / 通番が飛んだ / テンポラル off)
     bool FroxelHistoryValid() const { return froxelPass_.LastHistoryValid(); }
     float FroxelSliceJitter() const { return froxelPass_.LastSliceJitter(); }
-    // M65d: 残光ボリュームの統計 (ProfilerWindow 表示用)。cells が 0 = まだ 1 度も
-    // 転送していない (= ボリュームが無いか、一度も音が鳴っていない)。
-    // ms が 0 でも「速い」ではなく「通番が同じで転送を省いた」フレームでありうる
+    // M65d: 残光ボリュームの統計 (ProfilerWindow 表示用)。cells が 0 = まだ 1 度も転送していない。
+    // ms が 0 = 通番が同じで転送を省いたフレームでありうる
     float AcousticUploadMs() const { return acousticPass_.LastUploadMs(); }
     int AcousticCellCount() const { return acousticPass_.CellCount(); }
     // 直近フレームに SRV を光パスへ供給できたか (= 残光が実際に絵へ載る状態か)
@@ -475,17 +421,12 @@ private:
     // M54d: タイル割当ログの既出セット (lightLogSeen_ と同じ理由・同じ方式)
     uint64_t shadowLogSeen_[8] = {};
     int shadowLogSeenCount_ = 0;
-    // M54b: ライト選別ログの既出セット (描画専用)。「直近値と違ったら出す」にすると、
-    // SceneView と GameView が同じ RenderSystem を共有していて選別結果が食い違う場合に
-    // 毎フレーム 2 行出続ける。出たことのある組み合わせを覚えて 1 回ずつだけ出す
+    // M54b: ライト選別ログの既出セット (描画専用)。出たことのある組み合わせを覚えて 1 回ずつだけ出す
     uint64_t lightLogSeen_[8] = {};
     int lightLogSeenCount_ = 0;
-    // M56c: HZB を組んだ GPU 時間。パス側 (DeferredPath::hzb_) の計測を Render 直後に写す。
-    // ここに置くのは ProfilerWindow が IRenderPath を持っていないから (postFx_ / rtPasses_ の
-    // ように RenderSystem がパスを所有していれば直接読めるが、パスは呼び出し側の持ち物)。
+    // M56c/d: HZB / SSR の GPU 時間。パス側 (DeferredPath) の計測を Render 直後に写す。
     // 複数ビューを描くフレームでは最後に描いたビューの値が残る (PostFxGpuMs と同じ規約)
     float hzbGpuMs_ = 0.0f;
-    // M56d: SSR の GPU 時間。hzbGpuMs_ と同じ理由・同じ規約でここに置く
     float ssrGpuMs_ = 0.0f;
     // M90a: 同上 (パス側の計測を写す) と、Render 全体の計測
     float gbufferGpuMs_ = 0.0f;
@@ -504,17 +445,10 @@ private:
     RenderQueue queue_;     // フレーム毎に再利用 (アロケーション回避)
     PostProcess postFx_;    // HDR 中間 + トーンマップ (遅延 Init)
     ShadowPass shadowPass_; // 平行光シャドウマップ (遅延 Init)
-    // M54c: 局所ライトのシャドウアトラス。**影を投げる局所ライトが初めて現れるまで
-    // Init しない** — 4096^2 R32 = 64MB を、影を使わないシーン (AssetPreview の別
-    // RenderSystem を含む) にまで払わせないため
-    ShadowAtlas shadowAtlas_;
-    // M57b: フロクセルの注入パス。**enableFroxel が立つまで Init しない** —
-    // 3D テクスチャ 7MB と CS を、霧を使わないシーン (AssetPreview の別 RenderSystem を
-    // 含む) にまで払わせないため (ShadowAtlas の 64MB と同じ理由)
-    FroxelPass froxelPass_;
-    // M65d: 音響の残光ボリューム。**acousticField が繋がるまで 1 バイトも確保しない**
-    // (ShadowAtlas の 64MB / FroxelPass の 7MB と同じ遅延確保の流儀)
-    AcousticVolumePass acousticPass_;
+    // 以下 3 つは使われるまで確保しない (AssetPreview の別 RenderSystem にまで払わせない)
+    ShadowAtlas shadowAtlas_;         // M54c: 局所ライトの影 (4096^2 R32 = 64MB)
+    FroxelPass froxelPass_;           // M57b: フロクセルの注入パス
+    AcousticVolumePass acousticPass_; // M65d: 音響の残光ボリューム
     // M96: かき乱しフィールドの 2D 層のテクスチャ配列。場が現れるまで 1 バイトも確保しない
     DisturbanceFieldPass disturbancePass_;
     DisturbanceVolumePass disturbanceVolumePass_; // M96g
@@ -600,23 +534,19 @@ private:
     RtPasses rtPasses_;
     std::vector<RtScene::InstanceDesc> rtInstances_; // フレーム毎に再構築
     uint32_t rtFrameCounter_ = 0; // 乱数列をフレームでずらすための描画専用カウンタ
-    // M58c: 地形。TerrainSystem がチャンクのキャッシュ + 視錐台カリングを持ち、
-    // ここで Renderer 層の型 (TerrainDrawList) へ写して RenderView から指す
+    // M58c: 地形。TerrainSystem の結果を Renderer 層の型 (TerrainDrawList) へ写して RenderView から指す
     TerrainSystem terrainSystem_;
     std::vector<TerrainDrawItem> terrainScratch_; // フレーム毎の収集バッファ (再利用)
     TerrainDrawList terrainList_;                 // view.terrain が指す実体
-    // M56a: デカール。ECS から集めて Renderer 層の純データへ写すだけなので、
-    // 地形と違いキャッシュもチャンク分割も要らない = 専用システムを持たない
-    DecalDrawList decalList_; // view.decals が指す実体
+    DecalDrawList decalList_; // M56a: デカール。view.decals が指す実体 (ECS から写すだけ)
     // 水面 (view.water が指す実体)
     WaterDrawData waterData_;
     // viewKey 毎の「前フレームに描いた水面の時刻」(サーフェス水面の速度エントリ = TAA の出所)。
     // 水面の時刻は tick 補間なのでフレームごとの進みは一定でなく、前 tick の値では代用できない
     float prevWaterTime_[4] = {};
     bool prevWaterTimeValid_[4] = {};
-    // M78c/d: シーンカメラの fxStack から生成するユーザーポスト／コンピュートのランナー。
-    // viewKey 毎に持つ (TaaPass の履歴・prevVP_ と同じ流儀)。1 つを共有すると Scene View と
-    // Game View を同時に開いたときに毎フレーム作り直しになり、フレームをまたいで積む CS の結果が消える。
+    // M78c/d: シーンカメラの fxStack から生成するユーザーポスト／コンピュートのランナー。viewKey 毎に持つ
+    // (共有すると Scene View と Game View の同時表示で毎フレーム作り直しになり、フレームをまたいで積む CS の結果が消える)。
     // CameraOverride (エディタ視界) には適用しない (CameraPostFx と同じ規則)
     ProjectEffectRunner  projectEffectRunner_[4];
     ProjectComputeRunner projectComputeRunner_[4];

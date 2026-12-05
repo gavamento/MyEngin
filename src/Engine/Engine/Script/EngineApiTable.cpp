@@ -66,11 +66,9 @@ int32_t WritePartEntities(const std::vector<EntityID>& hits, MyeEntityId* outPar
     return total;
 }
 
-// UI を解く土俵 (M70b)。**レーン 0 の入力に記録されたゲーム面**から解く (M75b で
-// uilayout::CanvasOfInput に一本化 = uiinteract::Evaluate と同じ関数) — ここでライブの
-// ウィンドウ実寸を読むと、UIElement が kComponentNoHash なせいで「窓の大きさで当たり判定が
-// 変わるのに replay もワールドハッシュも緑」になる (Input.h の InputSnapshot 解説)。
-// 0 = 未確定 (ヘッドレス / 旧い記録) は基準解像度へ倒れる
+// UI を解く土俵 (M70b)。レーン 0 の入力に記録されたゲーム面から解く (uilayout::CanvasOfInput =
+// uiinteract::Evaluate と同じ関数)。★ライブのウィンドウ実寸を読まない (窓の大きさで当たり判定が
+// 変わるのに replay もハッシュも緑になる)。0 = 未確定 (ヘッドレス / 旧い記録) は基準解像度へ倒れる
 void UiCanvasOf(void* engine, int& outW, int& outH)
 {
     const uilayout::CanvasInfo c = uilayout::CanvasOfInput(Ctx(engine)->input);
@@ -78,8 +76,8 @@ void UiCanvasOf(void* engine, int& outW, int& outH)
     outH = c.h;
 }
 
-// v8 (M45): 再生ハンドルを 1 つ予約する。**採番は push 側 = 記録/検証でもゲートされない**
-// ので、同じスクリプト呼出順なら常に同じ値が返る (v7 Instantiate の fileId 予約と同型)。
+// v8 (M45): 再生ハンドルを 1 つ予約する。採番は push 側 = 記録/検証でもゲートされないので、
+// 同じスクリプト呼出順なら常に同じ値が返る。
 uint64_t ReserveAudioHandle(ScriptApiContext* c)
 {
     if (c->audioHandleSeq == nullptr) {
@@ -624,8 +622,7 @@ void BuildEngineApi(MyeEngineApi& out, ScriptApiContext* ctx)
     out.MouseButton = [](void* engine, int button) -> int {
         return Ctx(engine)->input.MouseDown(button) ? 1 : 0;
     };
-    // ★**クライアント実 px** を返す。UI のヒットテストはキャンバス座標なので、
-    //   この値をそのまま UIHitTest に渡すと解像度に応じてズレる — UI を触るなら MouseCanvasPos を使う
+    // クライアント実 px を返す。UI のヒットテストはキャンバス座標なので、UI を触るなら MouseCanvasPos を使う
     out.MousePos = [](void* engine, int32_t* x, int32_t* y) {
         if (x) { *x = Ctx(engine)->input.mouseX; }
         if (y) { *y = Ctx(engine)->input.mouseY; }
@@ -739,8 +736,7 @@ void BuildEngineApi(MyeEngineApi& out, ScriptApiContext* ctx)
         e.a = volume;
         e.handle = ReserveAudioHandle(c);
         c->audioQueue->push_back(e);
-        // v3 の戻り値は int なので下位 31bit だけ返す。ハンドルは **tick を跨いで一意** だが、
-        // 停止には v8 の StopVoice(uint64) を使うこと (int へ潰すと 2^31 再生目以降で衝突しうる)
+        // v3 の戻り値は int なので下位 31bit だけ返す。停止には v8 の StopVoice(uint64) を使う
         return static_cast<int>(e.handle & 0x7FFFFFFFull);
     };
     out.StopSound = [](void* engine, int voice) {
@@ -758,9 +754,8 @@ void BuildEngineApi(MyeEngineApi& out, ScriptApiContext* ctx)
 
     // ---- 剛体操作 (v4、M28a)。velocity は hash 対象の sim 状態だが、スクリプト実行順は
     // 決定論なので直接更新してよい (SetLocalPosition と同格)。蓄積フィールドは持たない ----
-    // M59h: 速度・力を触るスロットは**必ず起こす**。眠っているボディはソルバが
-    // 丸ごと飛ばすので、起こさずに velocity を書くと「書いたのに動かない」になる
-    // (起こすだけの ABI は WakeRigidbody、状態の読み出しは IsSleeping)
+    // ★M59h: 速度・力を触るスロットは必ず起こす (眠っているボディはソルバが丸ごと飛ばすので、
+    //   起こさずに velocity を書くと「書いたのに動かない」になる)
     out.AddForce = [](void* engine, MyeEntityId id, MyeVec3 f) -> int {
         auto* rb = Sc(engine)->GetWorld().GetComponent<RigidbodyComponent>(ToEngine(id));
         if (!rb || rb->isKinematic) { return 0; }
@@ -887,8 +882,7 @@ void BuildEngineApi(MyeEngineApi& out, ScriptApiContext* ctx)
         EffectSystem::RestartEffect(w, ToEngine(id));
         return 1;
     };
-    // PlayEffect: tick 末の spawn キューに積む (Prefab::Instantiate は内部で構造変更を確定するため
-    // イテレーション中には呼べない。EngineLoop が ApplyStructuralChanges 直前に drain する)
+    // PlayEffect: tick 末の spawn キューに積む (Prefab::Instantiate はイテレーション中には呼べない)
     out.PlayEffect = [](void* engine, const char* prefabKey, MyeVec3 pos, MyeEntityId parent) {
         auto* q = Ctx(engine)->effectQueue;
         if (q && prefabKey) {
@@ -962,9 +956,8 @@ void BuildEngineApi(MyeEngineApi& out, ScriptApiContext* ctx)
         el->color = { color.r, color.g, color.b, color.a };
         return 1;
     };
-    // ★M70c: フォーカスの正本はエンジン (UIInteractionState) へ移った。UIElement.focused は
-    // 毎 tick そのミラーとして書き直される表示専用の値なので、ここで直接書いても次の tick で
-    // 戻ってしまう。旧スロットは **UISetFocused への委譲**にして意味を保つ (規則は 1 本)
+    // M70c: フォーカスの正本は UIInteractionState。UIElement.focused は毎 tick 書き直されるミラーなので、
+    // 旧スロットは UISetFocused への委譲にしてある
     out.SetUIFocused = [](void* engine, MyeEntityId id, int focused) -> int {
         Scene* sc = Sc(engine);
         auto* el = sc->GetWorld().GetComponent<UIElementComponent>(ToEngine(id));
@@ -977,10 +970,8 @@ void BuildEngineApi(MyeEngineApi& out, ScriptApiContext* ctx)
         el->focused = focused ? 1 : 0; // 同 tick 中に読み返せるようミラーも即時更新
         return 1;
     };
-    // フォーカスナビ (M35 の純関数を駆動)。★M70c で実装は uiinteract::FindNextFocus へ。
-    // **これは「次の候補を教える」だけでフォーカスを動かさない** — フォーカスの正本は
-    // エンジンが持つ UIInteractionState で、動かす口は UISetFocused。
-    // 自前でフォーカスを持ちたいスクリプト (M70c 以前の書き方) のために残してある
+    // フォーカスナビ (実装は uiinteract::FindNextFocus)。「次の候補を教える」だけでフォーカスは動かさない
+    // (動かす口は UISetFocused)。自前でフォーカスを持つスクリプトのために残してある
     out.UIFocusNav = [](void* engine, MyeEntityId current, int dir) -> MyeEntityId {
         int canvasW = 0, canvasH = 0;
         UiCanvasOf(engine, canvasW, canvasH);
@@ -1024,11 +1015,9 @@ void BuildEngineApi(MyeEngineApi& out, ScriptApiContext* ctx)
     };
 
     // ---- オーディオ (v8、M45g) ----
-    // 全て **キューへ積むだけ** で、実際の発音は EngineLoop がハッシュ後に drain する
-    // (voice 状態を hashed state へ戻さないための境界)。read API は恒久的に作らない。
-    //
-    // ★ハンドルを返す 2 本は M45a のスタブと**同じ位置で採番する** — 引数が不正でも
-    //   採番を飛ばさないこと。飛ばすと記録と検証で採番列がずれる
+    // 全てキューへ積むだけで、実際の発音は EngineLoop がハッシュ後に drain する。read API は作らない
+    // (voice 状態を hashed state へ戻さない)。
+    // ★ハンドルを返す 2 本は、引数が不正でも採番を飛ばさない (飛ばすと記録と検証で採番列がずれる)
     out.PlaySound2 = [](void* engine, const char* soundKey, float volume, float pitch) -> uint64_t {
         ScriptApiContext* c = Ctx(engine);
         const uint64_t handle = ReserveAudioHandle(c);
@@ -1077,8 +1066,7 @@ void BuildEngineApi(MyeEngineApi& out, ScriptApiContext* ctx)
         e.b = pitch; // ピッチは b に載せる規約 (ScriptAudioOp のコメント参照)
         c->audioQueue->push_back(e);
     };
-    // ★「AudioSource を持っているか」は**シーンデータ由来 = 決定論**なので sim が読んでよい
-    //   (オーディオランタイムの状態ではない)。読んで良いのはこの所持判定までで、
+    // ★「AudioSource を持っているか」はシーンデータ由来 = 決定論なので sim が読んでよい。
     //   再生中かどうかは絶対に返さない
     out.PlayAudioSource = [](void* engine, MyeEntityId id) -> int {
         ScriptApiContext* c = Ctx(engine);
@@ -1116,8 +1104,7 @@ void BuildEngineApi(MyeEngineApi& out, ScriptApiContext* ctx)
         }
         ScriptAudioEvent e;
         e.op = ScriptAudioOp::SetBusVolume;
-        // ★バス名のハッシュ規則は AudioSystem の 1 本だけを使う (大文字小文字無視のため
-        //   小文字化してからハッシュする)。ここで素の HashStr を書くと FindBus と食い違う
+        // ★バス名のハッシュは AudioSystem::HashBusName を使う (素の HashStr だと FindBus と食い違う)
         e.key = AudioSystem::HashBusName(busName);
         e.a = volume;
         c->audioQueue->push_back(e);
@@ -1149,9 +1136,7 @@ void BuildEngineApi(MyeEngineApi& out, ScriptApiContext* ctx)
     };
 
     // ---- 部位 (ソケット) クエリ (v9、M48h) ----
-    // 実装は Engine/Engine/Parts.{h,cpp} の 1 本きり — エディタ (Inspector のドロップダウン、
-    // 構造ロック) とスクリプトが同じ関数を見ることで「エディタで見えた部位」と
-    // 「スクリプトが引ける部位」が食い違わないようにしている
+    // 実装は Engine/Engine/Parts.{h,cpp} の 1 本きり (エディタとスクリプトが同じ関数を見る)
     out.FindPart = [](void* engine, MyeEntityId root, const char* utf8Path) -> MyeEntityId {
         const std::string_view path = utf8Path ? std::string_view(utf8Path) : std::string_view();
         return ToShared(Parts::FindPart(Sc(engine)->GetWorld(), ToEngine(root), path));
@@ -1170,8 +1155,7 @@ void BuildEngineApi(MyeEngineApi& out, ScriptApiContext* ctx)
     };
 
     // ---- 部位ボリューム レイキャスト (v10、M49) ----
-    // 実体は Parts::RaycastParts の 1 本きり (エディタのクリック選択・ワイヤ表示と同じ関数 =
-    // 「エディタで選べた範囲」と「スクリプトが当てられる範囲」が食い違わない)
+    // 実体は Parts::RaycastParts の 1 本きり (エディタのクリック選択・ワイヤ表示と同じ関数)
     out.RaycastParts = [](void* engine, MyeEntityId root, uint64_t tag, MyeVec3 origin,
                           MyeVec3 dir, float maxDist, MyeRaycastHit* outHit) -> int32_t {
         Parts::PartRayHit hit;
@@ -1224,14 +1208,10 @@ void BuildEngineApi(MyeEngineApi& out, ScriptApiContext* ctx)
     };
 
     // ---- 汎用フィールドアクセス (v11、M50d) ----
-    // 解決は「compNameHash → TypeId → FieldDesc」の 1 本道 (Inspector / シリアライザと
-    // 同じメタデータを読む = スキーマ型も組込み型も同じ道)。ポインタは越境させない —
-    // 常に値コピー。
-    // ★kComponentNoHash (C# スクリプト状態 / UIElement / Fog … = 非決定論レーン) の扱いは
-    //   **Get と Set で非対称** (M70d)。読みは恒久的に閉じる (そこから 1 bit でも sim へ
-    //   読むとリプレイが壊れる) が、書きは通す — 書き手は決定論レーンで、値はハッシュに
-    //   載らず、NoHash コンポーネントも SimSnapshot のカラムとして巻き戻る。
-    //   根拠の全文は EngineAPI.h の v11 節
+    // 解決は「compNameHash → TypeId → FieldDesc」の 1 本道 (Inspector / シリアライザと同じメタデータ)。
+    // ポインタは越境させない (常に値コピー)。
+    // ★kComponentNoHash の扱いは Get と Set で非対称 (M70d)。読みは恒久的に閉じ、書きは通す。
+    //   正本: EngineAPI.h の v11 節
     out.GetComponentField = [](void* engine, MyeEntityId e, uint64_t compNameHash,
                                uint64_t fieldNameHash, void* buf, int32_t bufSize,
                                int32_t* outType) -> int32_t {
@@ -1262,8 +1242,7 @@ void BuildEngineApi(MyeEngineApi& out, ScriptApiContext* ctx)
         const ComponentTypeId t = ComponentRegistry::Get().FindByNameHash(compNameHash);
         if (t == kInvalidComponentType) { return 0; }
         const ComponentDesc& desc = ComponentRegistry::Get().Desc(t);
-        // ★ここに NoHash ゲートは**置かない** (M70d)。書き込みは決定論レーンの副作用で、
-        //   描画専用コンポーネント (Fog / CameraPostFx / Decal …) を実行時に動かす唯一の口
+        // ★ここに NoHash ゲートは置かない (M70d。描画専用コンポーネントを実行時に動かす唯一の口)
         void* comp = w.GetComponentRaw(ToEngine(e), t);
         if (!comp) { return 0; }
         for (const FieldDesc& f : desc.fields) {
@@ -1292,12 +1271,9 @@ void BuildEngineApi(MyeEngineApi& out, ScriptApiContext* ctx)
         return Ctx(engine)->input.wheelDelta; // InputSnapshot 由来 = verify では記録値
     };
 
-    // UI 書込 (write-only、決定台帳 3)。UIElement / RectTransform は NoHash なので毎 tick
-    // 書いても sim 安全。
-    // ★M75a: 配置の書き先は RectTransform になった (署名は v12 のまま = ABI bump なし)。
-    //   旧 9-grid / x / y / w / h / space の語彙は FromLegacyRect と同じ式で写す。
-    //   RectTransform を持たない UIElement (スクリプトが AddComponent だけした等) は
-    //   既定値 (左上・pivot 0 = 旧 UIElement と同値) で足してから書く
+    // UI 書込 (write-only)。UIElement / RectTransform は NoHash なので毎 tick 書いても sim 安全。
+    // M75a: 配置の書き先は RectTransform (署名は v12 のまま)。旧 9-grid / x / y / w / h / space の語彙は
+    // FromLegacyRect と同じ式で写す。RectTransform を持たない UIElement は既定値で足してから書く
     out.SetUIRect = [](void* engine, MyeEntityId id, float x, float y, float w, float h) -> int {
         World& world = Sc(engine)->GetWorld();
         const EntityID e = ToEngine(id);
@@ -1342,9 +1318,7 @@ void BuildEngineApi(MyeEngineApi& out, ScriptApiContext* ctx)
                                                             : AssetID{};
         return 1;
     };
-    // キャンバス座標でのヒットテスト (M70b)。★M70c で実装は uiinteract::HitTest 1 本に
-    // なった — エンジン内の対話評価 (UIInteraction) とスクリプトからの問い合わせが
-    // 同じ規則を通らないと、「押せた場所」が 2 種類できてしまう
+    // キャンバス座標でのヒットテスト (M70b)。実装は uiinteract::HitTest の 1 本 (エンジン内の対話評価と同じ規則)
     out.UIHitTest = [](void* engine, float x, float y) -> MyeEntityId {
         int canvasW = 0, canvasH = 0;
         UiCanvasOf(engine, canvasW, canvasH);
@@ -1415,10 +1389,8 @@ void BuildEngineApi(MyeEngineApi& out, ScriptApiContext* ctx)
     };
 
     // ---- ネット対戦の状態参照 (M52i、v13) ----
-    // ★ここが返すのは**機種依存の値**。EngineApiTable の他のスロットと違って
-    //   「同じ入力なら同じ答え」ではない (自分がどちら側かで違う / 実時間で変わる)。
-    //   スクリプトが sim 状態へ書き戻すと 2 台のワールドハッシュが割れる —
-    //   その誤用を毎 tick 見張っているのが M52i の desync 検出 (EngineAPI.h の注記)
+    // ★ここが返すのは機種依存の値 (自分がどちら側かで違う / 実時間で変わる)。スクリプトが sim 状態へ
+    //   書き戻すと 2 台のワールドハッシュが割れる。防波堤は desync 検出だけ (正本: EngineAPI.h の注記)
     out.NetIsConnected = [](void* engine) -> int {
         const NetRuntimeInfo* n = Ctx(engine)->net;
         return (n != nullptr && n->connected) ? 1 : 0;
@@ -1429,8 +1401,7 @@ void BuildEngineApi(MyeEngineApi& out, ScriptApiContext* ctx)
     };
     out.NetPlayerCount = [](void* engine) -> uint32_t {
         const NetRuntimeInfo* n = Ctx(engine)->net;
-        // 非ネットは 1 (「セッションが無い」の自然な答え)。--local-players のレーン数を
-        // ここへ混ぜない — 混ぜると「ネット越しの相手が居るか」を判定できなくなる
+        // 非ネットは 1。--local-players のレーン数をここへ混ぜない (ネット越しの相手の有無を判定できなくなる)
         return n != nullptr ? n->playerCount : 1u;
     };
     out.NetPingMs = [](void* engine) -> float {
@@ -1489,8 +1460,7 @@ void BuildEngineApi(MyeEngineApi& out, ScriptApiContext* ctx)
     };
 
     // ---- 入力アクションのレーン指定版 (M52i、v13) ----
-    // v12 の 2 本と**同じ評価結果**の player レーンを引くだけ。範囲外レーンは
-    // InputActions 側が 0 を返す (レーン 0 へ落とさない = 配線ミスを隠さない)
+    // v12 の 2 本と同じ評価結果の player レーンを引くだけ。範囲外レーンは 0 (レーン 0 へ落とさない)
     out.GetActionForPlayer = [](void* engine, uint64_t nameHash, uint32_t player) -> uint32_t {
         const ScriptApiContext* c = Ctx(engine);
         if (c->inputActions == nullptr) {
@@ -1526,8 +1496,8 @@ void BuildEngineApi(MyeEngineApi& out, ScriptApiContext* ctx)
         if (world.IsBaseComponent(t)) {
             return 0; // Name/LocalTransform/WorldMatrix/Hierarchy は構造的に外せない
         }
-        // 「持っていなかった」と「外した」を戻り値で区別する。**遅延適用なので
-        // 1 が返っても実際に消えるのは tick 末**でありうる (直後の Has はまだ 1)
+        // 「持っていなかった」と「外した」を戻り値で区別する。
+        // 遅延適用なので、1 が返っても実際に消えるのは tick 末でありうる
         if (!world.HasComponent(ToEngine(id), t)) { return 0; }
         world.RemoveComponentRaw(ToEngine(id), t);
         return 1;
@@ -1548,9 +1518,8 @@ void BuildEngineApi(MyeEngineApi& out, ScriptApiContext* ctx)
     };
 
     // ---- v14 (M59k): 接触の詳細 ----
-    // ★contacts が繋がっているのは**物理 Update の後**だけ (TickRunner が毎 tick
-    //   繋ぎ直す)。フェーズ 3 の Update から呼ぶと必ずここで 0 に落ちる —
-    //   前 tick の列を読ませると再シムでハッシュが割れるため (EngineAPI.h の注記)
+    // ★contacts が繋がっているのは物理 Update の後だけ。フェーズ 3 の Update から呼ぶと 0 に落ちる
+    //   (理由は EngineApiTable.h の contacts)
     out.GetContactInfo = [](void* engine, MyeEntityId self, MyeEntityId other,
                             MyeContactInfo* out2) -> int {
         const std::vector<SolidContact>* list = Ctx(engine)->contacts;
@@ -1664,8 +1633,7 @@ void BuildEngineApi(MyeEngineApi& out, ScriptApiContext* ctx)
         }
         c->mode = (mode != 0) ? 1 : 0;
         if (c->mode == 0) {
-            // ★「手放した状態」の解除はここでしか起きない。ゲームが 0 を出し直して
-            //   初めて再ロックできる = 毎 tick 1 を書く実装が Escape を握り潰せない
+            // ★「手放した状態」の解除はここでしか起きない (ゲームが 0 を出し直して初めて再ロックできる)
             c->escapeReleased = false;
         }
     };
@@ -1702,8 +1670,7 @@ void BuildEngineApi(MyeEngineApi& out, ScriptApiContext* ctx)
     // ★MousePos (クライアント実 px) との違いはキャンバス正規化だけ。UI 系の引数は
     //   すべてキャンバス座標なので、UI を触るならこちらを使う (M70b)
     out.MouseCanvasPos = [](void* engine, float* outX, float* outY) {
-        // M75b: 記録はゲーム面 px。HitTest (uiinteract::Evaluate) と同じ換算を通す = 同じ点を指す。
-        // 既定キャンバスでは float(px) / scale の 1 回の除算 (UISelfTest が固定)
+        // M75b: 記録はゲーム面 px。HitTest (uiinteract::Evaluate) と同じ換算を通す = 同じ点を指す
         const InputSnapshot& in = Ctx(engine)->input;
         const uilayout::CanvasInfo c = uilayout::CanvasOfInput(in);
         if (outX) { *outX = uilayout::SurfaceToCanvas(in.mouseSurfX, c); }
@@ -1723,7 +1690,7 @@ void BuildEngineApi(MyeEngineApi& out, ScriptApiContext* ctx)
         const uilayout::UIWorldContext* wc =
             uilayout::BuildSimWorldContext(w, canvasW, canvasH, wcData) ? &wcData : nullptr;
         const uilayout::UIRect r = uilayout::ResolveRect(w, e, canvasW, canvasH, wc);
-        // M75c: 返すのは**既定キャンバス座標** (MouseCanvasPos / UIHitTest と同じ単位)。明示 Canvas の
+        // M75c: 返すのは既定キャンバス座標 (MouseCanvasPos / UIHitTest と同じ単位)。明示 Canvas の
         // 下の要素はその Canvas の単位から直す。Canvas の無い要素は 1.0f を掛ける = 恒等
         const float toDefault = uilayout::CanvasOf(w, e, canvasW, canvasH).scale;
         if (out_) {
@@ -1734,8 +1701,7 @@ void BuildEngineApi(MyeEngineApi& out, ScriptApiContext* ctx)
         }
         return 1;
     };
-    // dogfooding #16: LoadGame は保存時のシーンへ必ず飛ぶので「タイトルでハイスコアだけ
-    // 読む」ができなかった。要求を積むだけの書き方は SaveGame / LoadGame と同じ
+    // LoadPersist: シーンを動かさずに永続データだけ読む。要求を積むだけ (SaveGame / LoadGame と同じ)
     out.LoadPersist = [](void* engine, int slot) -> int {
         int* pending = Ctx(engine)->pendingLoadPersistSlot;
         if (pending == nullptr) {
@@ -1751,9 +1717,8 @@ void BuildEngineApi(MyeEngineApi& out, ScriptApiContext* ctx)
     };
 
     // ---- v17 (M71a): 現在のシーンの識別 ----
-    // 遷移先をスクリプトが決めるための唯一の材料。SourcePath() ではなく Name() を返すのは
-    // 前者が絶対パス = チェックアウト先依存で、sim の分岐に使うとワールドハッシュが
-    // 機種ごとに割れるため (EngineAPI.h の v17 の注記が正本)
+    // ★SourcePath() ではなく Name() を返す (絶対パスはチェックアウト先依存 = sim の分岐に使うとハッシュが
+    //   機種ごとに割れる。正本: EngineAPI.h の v17 の注記)
     out.GetSceneName = [](void* engine, char* buf, int32_t cap) -> int32_t {
         const std::string& name = Sc(engine)->Name();
         const int32_t len = static_cast<int32_t>(name.size());

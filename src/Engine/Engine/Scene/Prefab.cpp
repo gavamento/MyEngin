@@ -22,6 +22,7 @@
 #include "Engine/Engine/Scene/Tags.h" // 汎用タグ: 直下キー "tagMask" の上書き追跡 (M76k)
 #include "Engine/Platform/PathUtil.h"
 
+// 背景: docs/history/engine-core.md「Prefab.cpp — 上書き・入れ子・構造キーの背景」(設計は ADR-011 / ADR-012)
 namespace fs = std::filesystem;
 
 namespace mye {
@@ -60,8 +61,7 @@ std::string NameFromPath(const std::wstring& path)
 }
 
 // entities 配列 (SubtreeToJson 形式) から fileId==localId の item を返す (無ければ nullptr)。
-// **localId==0 は「ベースに対応物なし」の予約値** (複数ルートを包むラッパー、M48d) なので
-// 必ず nullptr。これで diff / Revert / 伝播からラッパーが自然に外れる
+// localId==0 は「ベースに対応物なし」の予約値 (複数ルートを包むラッパー) なので必ず nullptr
 const json* FindLocal(const json& entities, uint64_t localId)
 {
     if (!entities.is_array() || localId == 0) {
@@ -79,9 +79,8 @@ const json* FindLocal(const json& entities, uint64_t localId)
 //   ownLevel   = 自レベル (外側のタグを付ける対象。入れ子ルートは含まない)
 //   innerRoots = 入れ子インスタンスのルート (照合キーではあるが外側タグは付けない)
 //   どちらにも入らない = 内側インスタンスの持ち物 (外側は一切触らない)
-// **判定は PrefabInstance の位置だけ**。「PrefabLink の有無」で代用してはいけない —
-// 内側インスタンスの配下にユーザーが手で足したタグ無しの子を取りこぼし、
-// 外側ドメインの localId を付けてしまう (FindInstanceRoot は内側を返すので別物に化ける)
+// ★判定は PrefabInstance の位置だけ。「PrefabLink の有無」で代用しない (内側配下にユーザーが足した
+//   タグ無しの子に外側ドメインの localId を付けてしまい、別物に化ける)
 struct BaseLevels {
     std::unordered_set<uint64_t> ownLevel;
     std::unordered_set<uint64_t> innerRoots;
@@ -159,10 +158,8 @@ uint64_t FidOf(World& w, EntityID e)
     return f ? f->value : 0;
 }
 
-// root サブツリーを「root と同じインスタンス階層 (= 自レベル)」と「入れ子インスタンスのルート」に
-// 切り分け、それぞれの fileId 集合を返す (M48c)。境界は FindInstanceRoot と厳密に一致する:
-// root 以外で PrefabInstanceComponent を持つノードは自レベルではなく、その配下も自レベルではない。
-// **fileId を鍵にする** — 呼び出し側は直前に SubtreeToJson を通しており全 fileId が確定している
+// root サブツリーを「自レベル」と「入れ子インスタンスのルート」に切り分け、fileId 集合を返す (M48c)。
+// 境界は FindInstanceRoot と厳密に一致する。fileId が鍵 (呼び出し側が直前に SubtreeToJson を通している)
 void SplitLevels(World& w, EntityID root, std::unordered_set<uint64_t>& ownLevel,
                  std::unordered_set<uint64_t>& innerRoots)
 {
@@ -182,13 +179,10 @@ void SplitLevels(World& w, EntityID root, std::unordered_set<uint64_t>& ownLevel
 }
 
 // 抽出したエンティティ item のプレハブタグをベース用に整える (M48c)。
-//  - 自レベル: 外側のタグはベースの定義には要らない (インスタンス化時に付く) → 剥がす。
-//    **override リストも剥がす** (M48e) — 「外側インスタンスでの上書き」であって、
-//    その値がそのまま新しいベース定義になる以上、新ベースに対する上書きは 0 件
-//  - 入れ子ルート: 内側の識別 (prefabHash / 内側 localId) は保ったまま、
-//    外側ドメインでの位置 outerLocalId だけを新しいローカル fileId に付け替える。
+//  - 自レベル: 外側のタグと override リストを剥がす (その値が新しいベース定義になるので上書きは 0 件)
+//  - 入れ子ルート: 内側の識別は保ち、outerLocalId だけを新しいローカル fileId に付け替える。
 //    override リストは内側ベースに対するものなので保持する
-//  - 入れ子の配下: 触らない (localId は内側ベースのドメイン。外側は関知しない)
+//  - 入れ子の配下: 触らない (localId は内側ベースのドメイン)
 void RebaseTags(nlohmann::json& item, uint64_t sceneFid, uint64_t newLocalId,
                 const std::unordered_set<uint64_t>& ownLevel,
                 const std::unordered_set<uint64_t>& innerRoots)
@@ -203,10 +197,9 @@ void RebaseTags(nlohmann::json& item, uint64_t sceneFid, uint64_t newLocalId,
     }
 }
 
-// entities 内の localId を引く。ただし **入れ子インスタンスの配下に当たったら nullptr** (M48c)。
-// メンバの localId は必ず「自分のベースの自レベル」を指すはずで、内側配下のエントリに
-// 当たるのは番号の使い回しによる誤対応 (別インスタンスで削除された ID が内側配下へ再割り当て
-// された等)。そのまま使うと Revert / 伝播が **無関係なエンティティのベース値で上書き** する
+// entities 内の localId を引く。ただし入れ子インスタンスの配下に当たったら nullptr (M48c)。
+// ★内側配下に当たるのは番号の使い回しによる誤対応。そのまま使うと Revert / 伝播が
+//   無関係なエンティティのベース値で上書きする
 const json* FindOwnLevelLocal(const json& entities, uint64_t localId)
 {
     const json* item = FindLocal(entities, localId);
@@ -275,18 +268,14 @@ std::string OverrideKey(const std::string& compName, const char* fieldName)
 }
 
 // ---- 構造上書きキー (M50c) ----
-// コンポーネントの追加/削除を "+Component" / "-Component" で記録する。
-// 値キー "Component.field" / 名前 "name" とは先頭 1 文字で機械的に区別できる。
-// 旧エンジンはこのキーを素通しで保存・復元するだけ (照合には掛からない = 不活性)
+// コンポーネントの追加/削除を "+Component" / "-Component" で記録する
+// (値キー "Component.field" / 名前 "name" とは先頭 1 文字で区別できる)
 
 std::string AddedKey(const std::string& compName) { return "+" + compName; }
 std::string RemovedKey(const std::string& compName) { return "-" + compName; }
 
-// 構造上書きの追跡対象か。**ReadEntityComponents の removeMissing 除外集合のミラー**
-// (SceneSerializer.cpp) — NoSerialize (派生値) / Hidden (プレハブタグ) / Name /
-// LocalTransform は対象外。kComponentScriptState (C# スクリプト状態) は含める — ただし
-// ベースに追加された C# comp が伝播/復元で既定値のまま生えるのは既存ギャップ
-// (フィールドは managed 側が持ち、ここからは充填できない。スコープ外)
+// 構造上書きの追跡対象か。★ReadEntityComponents の removeMissing 除外集合のミラー
+// (SceneSerializer.cpp): NoSerialize / Hidden / Name / LocalTransform は対象外。C# スクリプト状態は含める
 bool IsStructureTracked(const ComponentRegistry& reg, ComponentTypeId t)
 {
     if (t == kInvalidComponentType || t == NameComponent::sTypeId
@@ -297,12 +286,8 @@ bool IsStructureTracked(const ComponentRegistry& reg, ComponentTypeId t)
 }
 
 // e の現在値を base (ベースのエンティティ JSON) と突き合わせた上書きキー集合 = ライブ diff。
-// 値キーは**ベースに存在するフィールドだけ**を対象にする — ロード時の更新はベース値の
-// 書き戻しなので、ベースに無いフィールドを値キーとして記録しても使い道がない。
-// 構造の差 (追跡対象コンポーネントの有無) は "+C" / "-C" として一緒に導出する (M50c) —
-// レコードは常にライブ diff の純導出なので、RecordOverrides の全置換と自然に両立する。
-// EntityRef は remap 判定が不確実なので従来どおり対象外、隠しコンポーネント (プレハブタグ)
-// はデータではないので対象外
+// 値キーはベースに存在するフィールドだけが対象。構造の差は "+C" / "-C" として一緒に導出する (M50c)。
+// EntityRef (remap 判定が不確実) と隠しコンポーネント (プレハブタグ) は対象外
 std::set<std::string> OverridesAgainstBase(World& w, EntityID e, const json& base)
 {
     std::set<std::string> keys;
@@ -395,9 +380,7 @@ uint64_t PrefabLibrary::LoadFromFile(const std::wstring& path)
         MYE_LOG_WARN("compose asset parse failed: %s (%s)", WideToUtf8(path).c_str(), ex.what());
         return 0;
     }
-    // 宣言キーで種別を検証する (M48d)。**actor:1 と prefab:1 の両方を受理** し、
-    // どちらも無いものは弾く — キーを見ずに entities だけ拾うと、別種の .json
-    // (シーンやマテリアル) を渡しても「エンティティ 0 件のプレハブ」として静かに登録される
+    // 宣言キーで種別を検証する (M48d)。actor:1 と prefab:1 の両方を受理し、どちらも無いものは弾く
     const bool isActor = root.value("actor", 0) == 1;
     const bool isPrefab = root.value("prefab", 0) == 1;
     if (!isActor && !isPrefab) {
@@ -480,9 +463,8 @@ bool UnpackInstance(Scene& scene, uint64_t rootFileId)
     if (!rootGo || w.GetComponent<PrefabInstanceComponent>(rootGo.Id()) == nullptr) {
         return false;
     }
-    // 祖先にインスタンスルートがある = 外側インスタンスの配下。ここで Unpack すると
-    // 外側の Apply (ExtractLocalByLinks) でこの枝がタグ無し扱いになり新ベースから落ちる
-    // ため拒否する。外側を先に Unpack すれば順に解ける
+    // 祖先にインスタンスルートがある = 外側インスタンスの配下。ここで Unpack すると外側の Apply で
+    // この枝が新ベースから落ちるため拒否する (外側を先に Unpack すれば順に解ける)
     const EntityID parent = w.GetParent(rootGo.Id());
     if (!parent.IsNull() && !FindInstanceRoot(w, parent).IsNull()) {
         return false;
@@ -558,17 +540,13 @@ json ExtractLocal(Scene& scene, EntityID root)
 }
 
 // PrefabLink.localId を保った抽出 (Apply 用 — ベースの localId 対応を崩さない)。
-// **入れ子 (M48c)**: 内側メンバの PrefabLink は内側ベースのドメインなので、外側ベースの
-// fileId にそのまま使うと外側メンバと衝突する (1 と 1、2 と 2 …)。外側での ID は
+// 入れ子 (M48c): 内側メンバの PrefabLink は内側ベースのドメインなので、外側での ID は次で決める:
 //   - 自レベル      : PrefabLink.localId
 //   - 入れ子ルート  : PrefabInstance.outerLocalId
-//   - 入れ子の配下  : 外側 ID を持たないので DFS 順に「最小の空き番号」を割り当てる
-// で決める。最後の規則は ExtractLocal の連番と一致するため、構造が変わっていなければ
-// Apply しても内側配下の ID は据え置きになる (ファイル diff が暴れない)。
-// **oldBase の「照合キーになりうる ID」(自レベル + 入れ子ルート) は空きでも再利用しない** —
-// このインスタンスで削除されたメンバの番号を内側配下に配ると、同じプレハブの別インスタンスが
-// まだその番号を名乗っているため、直後の PropagateBaseChange が localId 照合だけで
-// 別エンティティのベース値を書き込み、名前ごと化けさせてしまう
+//   - 入れ子の配下  : DFS 順に「最小の空き番号」(ExtractLocal の連番と一致 = 構造が同じなら据え置き)
+// ★oldBase の「照合キーになりうる ID」(自レベル + 入れ子ルート) は空きでも再利用しない —
+//   削除されたメンバの番号を配ると、別インスタンスがまだその番号を名乗っているため、直後の
+//   PropagateBaseChange が別エンティティのベース値を書き込む
 static json ExtractLocalByLinks(Scene& scene, EntityID root, const json& oldBase)
 {
     World& w = scene.GetWorld();
@@ -600,9 +578,8 @@ static json ExtractLocalByLinks(Scene& scene, EntityID root, const json& oldBase
             skipped.insert(f);
             continue;
         }
-        // 既に埋まっている番号は名乗らせない。localId の重複は本来起きないが、他インスタンスの
-        // メンバをここへ D&D した等で起きうる。素通しすると **fileId が重複したベース** が
-        // 書き出され、FindLocal が別エンティティを解決して静かに壊れる
+        // ★既に埋まっている番号は名乗らせない (他インスタンスのメンバを D&D した等で重複しうる)。
+        //   素通しすると fileId が重複したベースが書き出され、FindLocal が別エンティティを解決する
         uint64_t claimed = 0;
         if (ownLevel.count(f) != 0) {
             auto* link = w.GetComponent<PrefabLinkComponent>(g.Id());
@@ -622,7 +599,6 @@ static json ExtractLocalByLinks(Scene& scene, EntityID root, const json& oldBase
             if (claimed == 0) {
                 // ベースに対応の無い入れ子 = エディタで後から差し込んだインスタンス。
                 // タグ無しのユーザー追加子と同じ扱いで新ベースに含めない
-                // (v1 は構造変更の上書き非対応。included にすると片方だけ特別扱いになる)
                 skipped.insert(f);
                 continue;
             }
@@ -685,10 +661,8 @@ uint64_t InstantiateEntities(Scene& scene, const json& localEntities, uint64_t p
     if (!localEntities.is_array() || localEntities.empty()) {
         return 0;
     }
-    // 集合内に親を持たないエントリ = ベースのルート。
-    // **複数ある場合 (ミニシーン型の .actor.json) はラッパーで包む** (M48d) —
-    // インスタンスの実体が単一ルートでないと、FindInstanceRoot / 選択 / Undo が
-    // 「どれがルートか」で割れる (最後のルートだけをタグ付けすると残りが野良になる)
+    // 集合内に親を持たないエントリ = ベースのルート。複数ある場合 (ミニシーン型の .actor.json) は
+    // ラッパーで包む (M48d。単一ルートでないと FindInstanceRoot / 選択 / Undo が割れる)
     std::unordered_set<uint64_t> localIds;
     for (const json& item : localEntities) {
         const uint64_t local = item.value("fileId", 0ull);
@@ -714,9 +688,8 @@ uint64_t InstantiateEntities(Scene& scene, const json& localEntities, uint64_t p
     const bool wrapped = roots.size() >= 2;
     const uint64_t rootLocal = wrapped ? 0 : roots.front();
 
-    // ラッパーの fileId はメンバより先に確保する (単一ルート時にルートが最初の ID を取るのと同じ順)。
-    // forcedRootFileId (v7 Instantiate の予約 ID、M37) はインスタンスのルートに割り当てる契約なので、
-    // 包む場合はラッパーが受け取る
+    // ラッパーの fileId はメンバより先に確保する。forcedRootFileId (v7 Instantiate の予約 ID) は
+    // インスタンスのルートに割り当てる契約なので、包む場合はラッパーが受け取る
     const uint64_t wrapperFid =
         wrapped ? ((forcedRootFileId != 0) ? forcedRootFileId : scene.NextFileId()) : 0;
     const uint64_t forcedRootLocal = (!wrapped && forcedRootFileId != 0) ? rootLocal : 0;
@@ -777,12 +750,8 @@ uint64_t InstantiateEntities(Scene& scene, const json& localEntities, uint64_t p
     SceneSerializer::ApplyPartial(scene, out);
     scene.GetWorld().ApplyStructuralChanges();
 
-    // 入れ子インスタンスの持ち物には外側のタグを付けない (M48c)。その localId は内側ベースの
-    // ドメインなので外側の連番で上書きしてはいけない。ApplyPartial が JSON からタグごと
-    // 復元済みなので、ここでは触らないだけでよい (再帰は不要)。
-    // 境界判定は **ベース JSON の PrefabInstance の位置** で行う — 「PrefabLink を持つか」で
-    // 代用すると、内側の配下にユーザーが足したタグ無しの子に外側ドメインの localId が付き、
-    // FindInstanceRoot が返す内側ベースで解決されて別エンティティに化ける
+    // 入れ子インスタンスの持ち物には外側のタグを付けない (M48c)。ApplyPartial が JSON からタグごと
+    // 復元済みなので、ここでは触らないだけでよい。境界判定は ClassifyBase (PrefabInstance の位置)
     const BaseLevels levels = ClassifyBase(localEntities);
 
     // タグ付け (localId 昇順で決定論的に処理。順序はハッシュに影響しないが規約に合わせる)
@@ -808,16 +777,14 @@ uint64_t InstantiateEntities(Scene& scene, const json& localEntities, uint64_t p
         if (!g) {
             continue;
         }
-        // 新規インスタンスは全メンバが「新形式・上書き無し」。ベース JSON が overrides キーを
-        // 持っていた分 (入れ子インスタンスの上書き) は ApplyPartial の復元フックが既に
-        // 積んでいるので、**記録が無いものだけ**空で埋める (M48e)
+        // 新規インスタンスは全メンバが「上書き無し」。入れ子インスタンスの上書きは ApplyPartial の
+        // 復元フックが既に積んでいるので、記録が無いものだけ空で埋める (M48e)
         if (!scene.HasOverrideRecord(fid)) {
             scene.SetOverrides(fid, {});
         }
         if (!wrapped && local == rootLocal) {
             // ルートは分類がどうであれ必ず外側として付け直す (手書きアセットへの保険)。
-            // **PrefabInstance のフィールドを先に書く** — 続く AddComponent が
-            // アーキタイプを動かしてポインタを無効化するため
+            // ★PrefabInstance のフィールドを先に書く (続く AddComponent がポインタを無効化する)
             auto* inst = g.AddComponent<PrefabInstanceComponent>();
             inst->prefabHash = prefabHash;
             inst->outerLocalId = 0; // 単体配置。入れ子は展開済みなので再帰インスタンス化しない
@@ -858,9 +825,8 @@ uint64_t CreateAsset(Scene& scene, PrefabLibrary& lib, const std::wstring& path,
     const uint64_t hash = lib.Register(path, name, entities);
 
     // 既存の root サブツリーをこのプレハブのインスタンスとしてタグ付けする
-    // (localId は ExtractLocal と同じ DFS 順で 1..N = ベースと一致)。
-    // **入れ子 (M48c)**: 内側インスタンスには外側の PrefabLink を付けない — 内側メンバの
-    // localId は内側ベースのドメインだから。内側ルートには外側での位置だけを記録する
+    // (localId は ExtractLocal と同じ DFS 順で 1..N)。入れ子 (M48c): 内側インスタンスには外側の
+    // PrefabLink を付けず、内側ルートに外側での位置だけを記録する
     World& w = scene.GetWorld();
     const json sub = SceneSerializer::SubtreeToJson(scene, root);
     std::unordered_set<uint64_t> ownLevel;
@@ -1057,9 +1023,8 @@ bool RevertComponent(Scene& scene, const PrefabLibrary& lib, EntityID e, const c
         if (comp) {
             return false; // 構造は一致している (値を戻すのは RevertField の仕事)
         }
-        // "-C" の復元: ベース値で再生成する。EntityRef はベースのドメインの localId で
-        // ここでは解決できないため null のまま (RevertInstance と同じ制限)。
-        // C# comp はフィールドが managed 側にあり充填できず既定値で生える (既存ギャップ)
+        // "-C" の復元: ベース値で再生成する。EntityRef はここでは解決できないため null のまま
+        // (RevertInstance と同じ制限)。C# comp は既定値で生える
         comp = w.AddComponentRaw(e, t);
         if (!comp) {
             return false;
@@ -1200,9 +1165,7 @@ void PropagateBaseChange(Scene& scene, const json& oldBase, const json& newBase,
             if (!nb) {
                 continue; // 新ベースに存在しない → 触らない
             }
-            // 構造上書きレコードは**コピーで**参照する (M50c)。この後の SetOverrides が
-            // overrides_ マップを書き換えるため、ポインタ保持は失効リスクを抱える
-            // (RefreshNonOverridden の keys コピーと同じ理由)
+            // ★構造上書きレコードはコピーで参照する (この後の SetOverrides が overrides_ を書き換える)
             const Scene::OverrideSet* recPtr = scene.GetOverrides(FidOf(w, m));
             const bool hasRec = recPtr != nullptr;
             const Scene::OverrideSet rec = recPtr ? *recPtr : Scene::OverrideSet();
@@ -1247,9 +1210,8 @@ void PropagateBaseChange(Scene& scene, const json& oldBase, const json& newBase,
                 if (!comp) {
                     continue;
                 }
-                // インスタンスで追加した comp ("+C") と同名をベースが獲得した場合、値伝播を
-                // 丸ごとスキップする — インスタンスの値をベース値でクロバーしない (M50c)。
-                // 直後の記録撮り直しで "+C" は値キーへ転換され、以後は差分だけが上書き扱い
+                // インスタンスで追加した comp ("+C") と同名をベースが獲得した場合、値伝播を丸ごと
+                // スキップする (インスタンスの値をクロバーしない)。"+C" は直後の撮り直しで値キーへ転換
                 if (!added && hasRec && rec.count(AddedKey(compName)) != 0) {
                     continue;
                 }
@@ -1277,9 +1239,8 @@ void PropagateBaseChange(Scene& scene, const json& oldBase, const json& newBase,
                     }
                 }
             }
-            // 伝播が終わった今この瞬間だけ「ベース == 現行」なので、override リストを
-            // ライブ diff で撮り直す (M48e)。ここを飛ばすと、Apply / ホットリロードで
-            // ベースが動いたあとにリストが古い判定のまま残る
+            // ★伝播が終わった今この瞬間だけ「ベース == 現行」なので、override リストをライブ diff で
+            //   撮り直す (M48e。飛ばすとリストが古い判定のまま残る)
             scene.SetOverrides(FidOf(w, m), OverridesAgainstBase(w, m, *nb));
         }
     }
@@ -1311,13 +1272,8 @@ bool ApplyInstance(Scene& scene, PrefabLibrary& lib, uint64_t rootFileId)
     if (newBase.empty()) {
         return false;
     }
-    // ★インスタンスルートの名前は Apply でベースへ書き戻さない (M48b)。
-    //   兄弟名の一意化で 2 個目の配置が "Enemy (1)" になるため、そのまま焼くと
-    //   (1) .prefab.json のルート名が "Enemy (1)" に汚染され、
-    //   (2) 直後の PropagateBaseChange が「旧名 Enemy のまま」の 1 個目まで "Enemy (1)" に改名し、
-    //       兄弟が両方 "Enemy (1)" になって一意性が壊れる。
-    //   さらに次の配置は "Enemy (1) (1)" と際限なく育つ。Unity も同じ理由でインスタンスの
-    //   ルート名を Apply の対象外にしている。ルート以外のメンバ名は従来どおり Apply する
+    // ★インスタンスルートの名前は Apply でベースへ書き戻さない (M48b)。兄弟名の一意化で付いた
+    //   "Enemy (1)" がベースを汚染し、伝播で兄弟の一意性が壊れる。ルート以外のメンバ名は Apply する
     if (const json* oldRoot = FindLocal(oldBase, 1); oldRoot && oldRoot->contains("name")) {
         for (json& item : newBase) {
             if (item.value("fileId", 0ull) == 1ull) {
@@ -1433,9 +1389,7 @@ void RefreshNonOverridden(Scene& scene, const PrefabLibrary& lib)
             const Scene::OverrideSet* rec = scene.GetOverrides(fid);
             if (!rec) {
                 // レガシー (M48d 以前に保存されたシーン)。ライブ diff から記録だけ起こし、
-                // **値には一切触らない** = 旧エンジンで保存したシーンはビット不変にロードされる。
-                // 拡張導出 (M50c) が構造キー "+C"/"-C" も一緒に拾う。
-                // 次の保存で overrides キーが付き、以後は新形式として refresh の対象になる
+                // ★値には一切触らない = 旧エンジンで保存したシーンはビット不変にロードされる
                 scene.SetOverrides(fid, OverridesAgainstBase(w, m, *base));
                 ++migrated;
                 continue;
@@ -1443,11 +1397,8 @@ void RefreshNonOverridden(Scene& scene, const PrefabLibrary& lib)
             const Scene::OverrideSet stored = *rec; // 以降の Set 呼び出しでポインタが失効しうる
             Scene::OverrideSet keys = stored;
             if (docVersion < 3) {
-                // v2 (M48e 期) の文書は構造キーを持たない。ライブ diff から構造キーだけを
-                // レコードへマージする — **実体は不変**。v2 では「ユーザーの削除」と
-                // 「閉シーン中のベース成長による欠落」が区別できないため、どちらも "-C"
-                // (= sticky な削除) になる。誤ラベルは一度きりで、削除が復活し続けた
-                // 現行よりは改善。v3 で保存し直した以後は正しくベース追随する
+                // v2 の文書は構造キーを持たない。ライブ diff から構造キーだけをレコードへマージする
+                // (実体は不変)。v2 では削除と閉シーン中のベース成長が区別できず、どちらも "-C" になる
                 bool changed = false;
                 for (const std::string& k : OverridesAgainstBase(w, m, *base)) {
                     if (!k.empty() && (k[0] == '+' || k[0] == '-') && keys.insert(k).second) {
@@ -1476,10 +1427,8 @@ void RefreshNonOverridden(Scene& scene, const PrefabLibrary& lib)
                 }
                 void* comp = w.GetComponentRaw(m, t);
                 if (!comp) {
-                    // v3 の新契約 (M50c): 「キー不在 = ベース追随」は構造にも及ぶ。
-                    // "-C" の無い欠落 = 閉シーン中にベースへ加わった comp → ここで追加し、
-                    // 下の通常 refresh がベース値を充填する (処理順は localId 昇順 = 決定論)。
-                    // v2 以前は上のマージで "-C" が付いているので実体には触らない
+                    // v3 の契約 (M50c): 「キー不在 = ベース追随」は構造にも及ぶ。"-C" の無い欠落 =
+                    // 閉シーン中にベースへ加わった comp → ここで追加する (処理順は localId 昇順)
                     if (docVersion >= 3 && IsStructureTracked(reg, t)
                         && keys.count(RemovedKey(compName)) == 0) {
                         comp = w.AddComponentRaw(m, t);
@@ -1488,9 +1437,8 @@ void RefreshNonOverridden(Scene& scene, const PrefabLibrary& lib)
                         continue; // "-C" (ユーザー削除) → 復活させない
                     }
                 }
-                // インスタンス追加 comp ("+C") と同名をベースが獲得した直後の文書では、
-                // フィールド refresh を丸ごとスキップ — インスタンス値をクロバーしない
-                // (M50c。次の編集の記録撮り直しで値キーへ転換される)
+                // "+C" と同名をベースが獲得した直後の文書では、フィールド refresh を丸ごとスキップ
+                // (インスタンス値をクロバーしない)
                 if (keys.count(AddedKey(compName)) != 0) {
                     continue;
                 }
@@ -1520,15 +1468,12 @@ json MakeEditDocument(const PrefabAsset& asset)
 {
     json doc;
     doc["engine"] = "MyEngine";
-    // ★意図的に v2 のまま (M50c)。ミニシーンは RefreshNonOverridden の対象外だが、
-    //   仮に将来呼ばれても v2 の「記録へのマージのみ・実体不変」に落ちるのが安全側 —
-    //   旧エンジンが書いたアセットの入れ子メンバへ v3 の構造追随 (comp 追加) を掛けると、
-    //   開いて保存しただけでアセットの実体が変わってしまう
+    // ★意図的に v2 のまま (M50c)。v3 の構造追随 (comp 追加) を旧アセットの入れ子メンバへ掛けると、
+    //   開いて保存しただけでアセットの実体が変わる
     doc["version"] = 2;
     doc["sceneName"] = asset.name;
-    // ★ここが要点: LoadFromJson は nextFileId 既定を 1 にするので、そのままだと
-    //   編集中に追加したエンティティが既存の localId (1..N) と衝突し、配置済み
-    //   インスタンスの PrefabLink が別メンバを指すようになる
+    // ★LoadFromJson は nextFileId 既定を 1 にするので、そのままだと編集中に追加したエンティティが
+    //   既存の localId (1..N) と衝突し、配置済みインスタンスの PrefabLink が別メンバを指す
     uint64_t maxFid = 0;
     if (asset.entities.is_array()) {
         for (const json& item : asset.entities) {

@@ -31,9 +31,8 @@ void CSMain(uint3 tid : SV_DispatchThreadID)
     // 内部解像度のピクセル中心を G-Buffer の座標へ写す
     const float2 uv = (float2(tid.xy) + 0.5f) / gGiOutSize;
     const int3 gp = int3(int2(uv * gGiGbSize), 0);
-    // ジオメトリ無し (空) と、RT を受けない面 (タグのフィルタ外) はレイを撃たない。
-    // 受けない面はライトパスが IBL へ戻すので値は使われない — 「空」と同じ 0 を書いておくと
-    // 後段の蓄積が履歴ごと無効化し、A-Trous もその画素をタップしない (境界でにじまない)
+    // ジオメトリ無し (空) と RT を受けない面 (タグのフィルタ外) はレイを撃たず 0 を書く
+    // (後段の蓄積が履歴ごと無効化し、A-Trous もその画素をタップしない = 境界でにじまない)
     if (gGiMark.Load(gp).a < 0.5f || gGiMaterial.Load(gp).a < 0.5f) {
         gGiOut[tid.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;

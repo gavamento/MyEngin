@@ -44,13 +44,10 @@ bool HasSuffix(const std::wstring& s, const wchar_t* suffix)
     return s.size() >= n && s.compare(s.size() - n, n, suffix) == 0;
 }
 
-// ホットリロードが扱う資産の種類。**上から順に**末尾一致で引き、最初に当たった行が勝つ。
+// ホットリロードが扱う資産の種類。上から順に末尾一致で引き、最初に当たった行が勝つ。
 // ★.json の細分 (.mat.json など) は、最後の汎用 .json 行より上に置くこと。
-// rank = 一括適用の順位 (小さいほど先)。参照する側が後に来るように並べてある:
+// rank = 一括適用の順位 (小さいほど先)。参照する側が後に来るように並べる:
 //   シェーダ → テクスチャ/音 → マテリアル → モデル → クリップ類 → アクター → シーン
-// ★spec §4.1 の「texture → mat → model → actor → scene」を部分列として含む。
-//   間に挟んだものは「誰も参照していない」か「テクスチャと同格」のどちらかで、
-//   相対順が結果を変えない位置に置いてある
 struct AssetKindRow {
     const wchar_t* suffix;
     ReloadKind kind;
@@ -73,19 +70,19 @@ constexpr AssetKindRow kAssetKinds[] = {
     { L".mat.json", ReloadKind::Material, 3 },
     { L".anim.json", ReloadKind::Anim, 5 },
     { L".sound.json", ReloadKind::Sound, 6 },
-    { L".impact.json", ReloadKind::ImpactSound, 6 }, // ImpactSynth。.sound.json と同格 (誰も参照していない)
+    { L".impact.json", ReloadKind::ImpactSound, 6 }, // .sound.json と同格 (誰も参照していない)
     { L".mixer.json", ReloadKind::Mixer, 6 },
     { L".physmat.json", ReloadKind::PhysMat, 6 },
     { L".navfilter.json", ReloadKind::NavFilter, 6 },
     { L".bt.json", ReloadKind::BehaviorTree, 6 },
     { L".bb.json", ReloadKind::Blackboard, 6 },
-    { L".spriteanim.json", ReloadKind::SpriteAnim, 6 }, // M94。Animator (.controller.json は未登録の .json 扱い) より前
-    { L".shape2d.json", ReloadKind::Shape2D, 6 },        // M94h。未登録の .json (Scene) より前
-    { L".tilepalette.json", ReloadKind::TilePalette, 6 }, // M94j。Tilemap が引く表なので Tilemap と同格
-    { L".tilemap.json", ReloadKind::Tilemap, 6 },         // M94j
-    { L".spriteshape.json", ReloadKind::SpriteShape, 6 }, // M94s。Sprite2D と同じ描画専用の表
-    { L".feel.json", ReloadKind::Feel, 6 }, // M94d。physmat と同格 (sim を変える資産クラス)
-    { L".dmnet", ReloadKind::ModalNet, 6 }, // M76e。.sound.json 等と同格 (誰も参照していない)
+    { L".spriteanim.json", ReloadKind::SpriteAnim, 6 }, // Animator (.controller.json は未登録の .json 扱い) より前
+    { L".shape2d.json", ReloadKind::Shape2D, 6 },        // 未登録の .json (Scene) より前
+    { L".tilepalette.json", ReloadKind::TilePalette, 6 }, // Tilemap が引く表なので Tilemap と同格
+    { L".tilemap.json", ReloadKind::Tilemap, 6 },
+    { L".spriteshape.json", ReloadKind::SpriteShape, 6 }, // Sprite2D と同じ描画専用の表
+    { L".feel.json", ReloadKind::Feel, 6 }, // physmat と同格 (sim を変える資産クラス)
+    { L".dmnet", ReloadKind::ModalNet, 6 }, // .sound.json 等と同格 (誰も参照していない)
     { PrefabLibrary::kActorSuffix, ReloadKind::Compose, 7 },
     { PrefabLibrary::kPrefabSuffix, ReloadKind::Compose, 7 },
     { L".scene.json", ReloadKind::Scene, 8 },
@@ -122,15 +119,13 @@ std::vector<std::wstring> OrderBatch(const std::vector<BatchChange>& changes)
     std::vector<std::wstring> paths;
     paths.reserve(changes.size());
     for (const BatchChange& c : changes) {
-        // ★Deleted は落とす。HandleChange は「登録済みの資産を読み直す」しかできず、
-        //   消えたファイルを渡すと開けずにリトライ列へ積まれるだけになる (spec S4)
+        // Deleted は落とす (渡しても開けずにリトライ列へ積まれるだけ)
         if (c.kind == BatchChange::Kind::Deleted || c.path.empty()) {
             continue;
         }
         paths.push_back(NormalizePathKey(c.path));
     }
-    // 種別順 → 同種は正規化キーの昇順。明示的な決定論キーで並べる
-    // (入力の並びに依存させると、同じ checkout が機体によって違う順で適用される)
+    // 種別順 → 同種は正規化キーの昇順。入力の並びに依存させない
     std::stable_sort(paths.begin(), paths.end(), [](const std::wstring& a, const std::wstring& b) {
         const int ra = ReloadRank(a);
         const int rb = ReloadRank(b);
@@ -158,8 +153,7 @@ bool ReloadHub::Init(ShaderManager* shaders, RenderResources* resources, Scene* 
         MYE_LOG_WARN("[reload] assets root not found, hot reload disabled");
         return false;
     }
-    // エンジン組込みシェーダも監視する (2 ルート化でプロジェクト assets\ の外にあるため)。
-    // レガシー起動では assets\shaders が assetsRoot 配下 = watcher_ が既に拾うので張らない
+    // エンジン組込みシェーダも監視する。assetsRoot 配下なら watcher_ が既に拾うので張らない
     const std::wstring engineShaders = FindEngineShaderDir();
     if (!engineShaders.empty()) {
         const std::wstring engKey = NormalizePathKey(engineShaders);
@@ -261,20 +255,9 @@ void ReloadHub::BeginBatch()
 void ReloadHub::EndBatch(const std::vector<BatchChange>& changes)
 {
     batching_ = false;
-    // ★先に捨ててから適用する。git が書いた分は changes が正本なので、
-    //   watcher の溜まりを一緒に流すと同じファイルを 2 度読む (テクスチャなら
-    //   無駄なだけだが、シーンは ApplyDiff が 2 回走って編集が 1 世代戻る)。
-    // ★ただし「捨てる」は**全部は捨てられない** (review-1 #7)。`DrainChanges` が返すのは
-    //   最後のイベントから `kDebounceMs` (150 ms) 経ったパスだけで (FileWatcher.cpp)、
-    //   git が書き終えてから EndBatch までは数十 ms しかない = 直前に書かれたパスは
-    //   `pending_` に残り、**EndBatch の 150 ms 後に通常経路でもう一度 HandleChange される**。
-    //   起きるのは「同じファイルをもう一度読み直す」だけ — ディスクの中身は EndBatch で
-    //   適用したものと同じままなので、シーンは同内容の ApplyDiff、prefab は同じ base の
-    //   PropagateBaseChange で結果が変わらない (この 150 ms の間に人が編集していれば
-    //   ディスク側へ引き戻されるが、それは外部編集を拾う経路本来の挙動と同じ)。
-    //   塞ごうとして「EndBatch で適用したパスを 1 デバウンス分だけ無視する」を足すと、
-    //   **EndBatch 直後に人が入れた本物の外部編集まで飲み込む** — 取りこぼしの方が
-    //   高くつくので、v1 は二度読みを許す
+    // ★先に捨ててから適用する (changes が正本。両方流すと同じファイルを 2 度読む)。
+    //   デバウンス中 (150 ms) のパスは捨てきれず、EndBatch の後にもう一度読み直される。
+    //   同内容の読み直しなので結果は変わらない — 塞ぐ仕組みは足さない (v1 は二度読みを許す)
     DiscardPendingChanges();
     const std::vector<std::wstring> ordered = OrderBatch(changes);
     // 一括適用は口を通さない。呼び手 (GitTransaction のゲート) が、未保存のシーン・Play 中・ミニシーン編集中を先に止めている
@@ -296,9 +279,7 @@ void ReloadHub::Update()
     }
 
     if (batching_) {
-        // 一括適用の最中。**溜まりは捨てるだけ**で 1 件も適用しない (M66d)。
-        // 捨てないと、EndBatch までの数フレームぶんが後からまとめて流れ込み、
-        // 適用済みのものをもう一度読み直す
+        // 一括適用の最中。溜まりは捨てるだけで 1 件も適用しない (M66d)
         DiscardPendingChanges();
         return;
     }
@@ -318,8 +299,7 @@ void ReloadHub::Update()
         std::vector<Retry> current;
         current.swap(retries_);
         for (Retry& r : current) {
-            // ★上限で諦める。付けないと「外部で消されたファイル」が永久に残り、
-            //   毎フレーム開き直しを試み続ける (spec §2 の S4)
+            // 上限で諦める (外部で消されたファイルが永久に残るのを防ぐ)
             if (r.attempts >= kReloadRetryMax) {
                 MYE_LOG_WARN("[reload] giving up after %d attempts: %s", r.attempts,
                              WideToUtf8(r.path).c_str());
@@ -468,9 +448,8 @@ ReloadHub::ReloadResult ReloadHub::ReloadTexture(const std::wstring& path)
     return ReloadResult::Reloaded;
 }
 
-// ★再生中の XAUDIO2_BUFFER はクリップのバイト列を直接指しているので、
-//   差し替えは必ず「参照している voice を止めてから」行う
-//   (ReloadClipFile → RegisterClip → StopVoicesUsingClip の順で保証される)
+// ★再生中の XAUDIO2_BUFFER はクリップのバイト列を直接指す。差し替えは参照している voice を
+//   止めてから (ReloadClipFile → RegisterClip → StopVoicesUsingClip の順で保証される)
 ReloadHub::ReloadResult ReloadHub::ReloadAudioClip(const std::wstring& path)
 {
     if (audio_ == nullptr || !audio_->HasClip(AudioSystem::IdForFile(path))) {
@@ -533,10 +512,8 @@ ReloadHub::ReloadResult ReloadHub::ReloadSound(const std::wstring& path)
     return ReloadResult::Reloaded;
 }
 
-// ImpactSynth: 生成し直して差し替える。RegisterClip が参照中の voice を止めてから PCM を入れ替えるので、
-// 耳で詰めながら保存 → 即反映が成立する。
-// ★未登録のファイル (起動後に足した) も登録する = .sound.json より緩いが、
-//   参照する側が名前キーなので「登録した瞬間から鳴る」で困らない
+// ImpactSynth: 生成し直して差し替える (RegisterClip が参照中の voice を止めてから入れ替える)。
+// 未登録のファイル (起動後に足した) も登録する (.sound.json より緩い。参照側は名前キー)
 ReloadHub::ReloadResult ReloadHub::ReloadImpactSound(const std::wstring& path)
 {
     if (sounds_ == nullptr || audio_ == nullptr) {
@@ -549,7 +526,7 @@ ReloadHub::ReloadResult ReloadHub::ReloadImpactSound(const std::wstring& path)
     return ReloadResult::Reloaded;
 }
 
-// 登録済みミキサーなら読み直す。**アクティブなら即バスグラフへ再適用する**
+// 登録済みミキサーなら読み直す。アクティブなら即バスグラフへ再適用する
 // (適用自体は AudioSystem::Update = フレーム境界まで遅延される、M45d)
 ReloadHub::ReloadResult ReloadHub::ReloadMixer(const std::wstring& path)
 {
@@ -573,8 +550,7 @@ ReloadHub::ReloadResult ReloadHub::ReloadMixer(const std::wstring& path)
 }
 
 // 登録済みなら読み直す (M59a1)。所有は EngineLoop = physmat:: 経由で引く。
-// ★ソルバが材料を読む (M59a2) ので「ホットリロードが sim を変える既存資産クラス
-//   (メッシュコライダーと同類)」に属する — record/verify 中の挙動もそちらの規約に従う
+// ★ソルバが材料を読むので、ホットリロードが sim を変える資産 (メッシュコライダーと同類)
 ReloadHub::ReloadResult ReloadHub::ReloadPhysMat(const std::wstring& path)
 {
     PhysMatLibrary* pm = physmat::Library();
@@ -620,7 +596,7 @@ ReloadHub::ReloadResult ReloadHub::ReloadShape2D(const std::wstring& path)
 }
 
 // 登録済みなら読み直す (M94j)。パレットは描画 (スプライト) と衝突 (collider / hp) の両方に効く。
-// 描画側のチャンクキャッシュはライブラリの Epoch で無効になるが、sub-11 の衝突キャッシュのため MarkAllDirty も呼ぶ
+// 描画側のチャンクキャッシュはライブラリの Epoch で無効になるが、衝突キャッシュのため MarkAllDirty も呼ぶ
 ReloadHub::ReloadResult ReloadHub::ReloadTilePalette(const std::wstring& path)
 {
     TilePaletteLibrary* lib = tilepalette::Library();
@@ -665,7 +641,7 @@ ReloadHub::ReloadResult ReloadHub::ReloadSpriteShape(const std::wstring& path)
 }
 
 // 登録済みなら読み直す (M94d)。physmat と同じく sim を変える資産クラス (ヒットストップの tick 数)。
-// 再生中の手触りは発火時のコピーで動くので、読み直しは**次に鳴らした分から**効く
+// 再生中の手触りは発火時のコピーで動くので、読み直しは次に鳴らした分から効く
 ReloadHub::ReloadResult ReloadHub::ReloadFeel(const std::wstring& path)
 {
     FeelLibrary* fl = feellib::Library();
@@ -729,9 +705,8 @@ ReloadHub::ReloadResult ReloadHub::ReloadBlackboard(const std::wstring& path)
     return ReloadResult::Reloaded;
 }
 
-// M76e: .dmnet は 1 プロジェクトに 1 本 (assets\deepmodal\deepmodal.dmnet) が前提なので、
-// パスの突き合わせはしない (PhysMat の Contains(path) に相当する判定が要らない) —
-// ライブラリ側 (ReloadModel) が直前に LoadModel した path を覚えていて読み直すだけ
+// M76e: .dmnet は 1 プロジェクトに 1 本が前提なので、パスの突き合わせはしない
+// (ライブラリ側の ReloadModel が直前に LoadModel した path を読み直す)
 ReloadHub::ReloadResult ReloadHub::ReloadModalNet(const std::wstring& path)
 {
     ModalSoundLibrary* lib = modalsound::Library();
@@ -795,8 +770,8 @@ ReloadHub::ReloadResult ReloadHub::ApplySceneFile(const std::wstring& path)
     try {
         f >> root;
     } catch (const nlohmann::json::exception& ex) {
-        // 手編集途中の不正 JSON — エンジンは止めない (spec 8.1 と同じ精神)。
-        // ★リトライ列にも積まない (直して保存し直せば watcher がまた運んでくる)
+        // 手編集途中の不正 JSON — エンジンは止めない。リトライ列にも積まない
+        // (直して保存し直せば watcher がまた運んでくる)
         MYE_LOG_WARN("[reload] scene json parse error (keeping current scene): %s", ex.what());
         return ReloadResult::Skipped;
     }

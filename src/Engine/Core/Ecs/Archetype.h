@@ -49,10 +49,9 @@ public:
     }
 
     // ---- sim スナップショット (M52d) ----
-    // カラムの生バイトをそのまま出し入れする。**World::SnapshotWrite/SnapshotRead 以外から
-    // 呼ばないこと** — 行数とレコード表 (World 側) の整合はワールドでしか保てない。
-    // 要素サイズを一緒に持ち回るのは、スクリプトのレイアウト移行 (ReplaceColumn) の後でも
-    // 「そのとき実際に入っていたサイズ」で往復できるようにするため
+    // カラムの生バイトをそのまま出し入れする。★World::SnapshotWrite/SnapshotRead 以外から呼ばない
+    // (行数とレコード表の整合はワールドでしか保てない)。要素サイズも一緒に持ち回る
+    // (レイアウト移行 ReplaceColumn の後でも、実際に入っていたサイズで往復するため)
     uint32_t ElemSize(int typeIndex) const { return sizes_[typeIndex]; }
     const std::vector<std::byte>& ColumnBytes(int typeIndex) const { return columns_[typeIndex]; }
     std::span<const EntityID> Entities() const { return entities_; }

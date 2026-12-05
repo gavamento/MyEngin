@@ -47,6 +47,8 @@
 #include "Engine/Renderer/Device/GpuResources.h"
 #include "Engine/Renderer/Shader/ShaderManager.h"
 
+// 背景: docs/history/engine-core.md「DemoContent.cpp / DemoContent.h — ショーケースの存在理由と配置」ほか
+// (同ファイルの DemoContent.cpp の各節)
 namespace mye {
 
 namespace {
@@ -209,10 +211,8 @@ void BuildDemoScene(EngineContext& ctx, float perfRate, int perfMax)
     }
 
     // ---- 汎用フィールド ABI (v11、M50d) をリプレイ被覆に入れる ----
-    // Health (assets\schemas 由来のスキーマ型) を Spinner に載せ、probe スクリプトが
-    // 毎 tick GetComponentField → 減衰 → SetComponentField で書き戻す
-    // (詳細は SchemaHealthDemo.cpp)。スキーマ未登録 (ヘッドレス selftest) や DLL 未ロード
-    // では対ごとスキップ — Health 単独でも probe 単独でも被覆にならないため 2 つで 1 対
+    // Health (スキーマ型) を Spinner に載せ、probe スクリプトが毎 tick 読み書きする (SchemaHealthDemo.cpp)。
+    // スキーマ未登録や DLL 未ロードでは対ごとスキップ (2 つで 1 対の被覆)
     const ComponentTypeId health = ComponentRegistry::Get().FindByName("Health");
     const ComponentTypeId healthDemo = ComponentRegistry::Get().FindByName("SchemaHealthDemo");
     if (health != kInvalidComponentType && healthDemo != kInvalidComponentType) {
@@ -322,16 +322,14 @@ void RegisterAssetLibraries(EngineContext& ctx)
             }
         } else if (p.size() >= 13 && p.compare(p.size() - 13, 13, L".physmat.json") == 0) {
             // M59a1: 物理マテリアル。所有は EngineLoop、ここへは physmat:: で注入済み
-            // (EngineContext を汚さない meshcol:: 流儀)
             if (PhysMatLibrary* pm = physmat::Library()) {
                 pm->LoadFromFile(p);
             }
         } else {
             std::wstring ext = e.path().extension().wstring();
             std::transform(ext.begin(), ext.end(), ext.begin(), ::towlower);
-            // 素の音声ファイルは走査中には展開せず、候補として貯めるだけにする。
-            // **.sound.json より先に .wav を見ることがある**ので、「BGM 専用かどうか」は
-            // 全部読み終えてからでないと判定できない (M45f)
+            // 素の音声ファイルは走査中には展開せず貯めるだけ (.sound.json より先に .wav を見ることが
+            // あるので、「BGM 専用かどうか」は全部読み終えてから判定する。M45f)
             if (ext == L".wav" || ext == L".ogg") {
                 audioFiles.push_back(p);
             } else if (AssetDatabase::ClassifyPath(p) == AssetType::Texture) {
@@ -341,9 +339,8 @@ void RegisterAssetLibraries(EngineContext& ctx)
                 }
             } else if (ctx.resources != nullptr && ctx.shaders != nullptr
                        && (ext == L".glb" || ext == L".gltf" || ext == L".fbx")) {
-                // M50a: メッシュ / マテリアル / スキンを丸ごとヘッドレス登録する。
-                // 保存済みシーンをロードする経路 (ModelLoader::Load を通らない) では、ここで
-                // 登録しないと MeshRenderer.mesh / .material の実体が誰にも登録されず、モデルが描画されない。Editor / Runtime 共通
+                // M50a: メッシュ / マテリアル / スキンを丸ごとヘッドレス登録する (Editor / Runtime 共通)。
+                // ★保存済みシーンをロードする経路は ModelLoader::Load を通らないので、ここが唯一の登録口
                 const bool ok = (ext == L".fbx")
                     ? FbxLoader::RegisterAssets(*ctx.resources, *ctx.shaders, p, false)
                     : ModelLoader::RegisterAssets(*ctx.resources, *ctx.shaders, p, false);
@@ -354,14 +351,10 @@ void RegisterAssetLibraries(EngineContext& ctx)
         }
     }
 
-    // M45c: 素の音声ファイルは PCM を AudioSystem へ展開しつつ、**ファイル名 stem を
-    // 名前キーに登録**する (LoadWav = M19 互換シム)。既存スクリプトの
-    // PlaySound("beep") がハードコードロード無しで引き続き解決できる経路がこれ。
-    // --no-audio / デバイス無しでは LoadClipFile が早期 return するので何も起きない。
-    // ★M45f: **stream の .sound.json からしか参照されていないファイルは展開しない** —
-    //   数分の BGM を PCM 化すると数十 MB になり、ストリーミングの意味が無くなる。
-    //   展開しない = 名前キーも張られないので、その素材は PlaySound(名前) では鳴らない
-    //   (BGM を一発ものとして鳴らす経路は元々無いので、失うものは無い)
+    // M45c: 素の音声ファイルは PCM を AudioSystem へ展開し、ファイル名 stem を名前キーに登録する
+    // (PlaySound("beep") が解決する経路)。--no-audio / デバイス無しでは何も起きない。
+    // M45f: stream の .sound.json からしか参照されていないファイルは展開しない
+    //   (= 名前キーも張られず、PlaySound(名前) では鳴らない)
     for (const std::wstring& p : audioFiles) {
         if (ctx.audio == nullptr) {
             break;
@@ -374,9 +367,8 @@ void RegisterAssetLibraries(EngineContext& ctx)
         ctx.audio->LoadWav(WideToUtf8(std::filesystem::path(p).stem().wstring()), p);
     }
 
-    // ImpactSynth (計画 ImpactSoundDesign §18): 手続き生成サウンドは**起動時にここで 1 回だけ**
-    // PCM を作って登録する。衝突のたびに合成しない。RegisterClip はデバイス無しでも通るので
-    // --no-audio / selftest でも名前キーは解決できる (鳴らないだけ)。
+    // ImpactSynth: 手続き生成サウンドは起動時にここで 1 回だけ PCM を作って登録する。
+    // RegisterClip はデバイス無しでも通る (--no-audio / selftest でも名前キーは解決できる)。
     // ★ディレクトリ反復順に依存しないよう名前順で回す (spec 11.2 規則 7)
     if (ctx.audio != nullptr && ctx.sounds != nullptr && !impactFiles.empty()) {
         std::sort(impactFiles.begin(), impactFiles.end());
@@ -424,8 +416,7 @@ void AttachScriptIfRegistered(World& w, EntityID e, const char* name)
 }
 
 // 名前で .physmat を引く (プリセットは起動走査で登録済み)。
-// **絶対パスのハッシュを直接組まない** — チェックアウト先で値が変わるうえ、
-// 同伴 .meta の GUID が優先されるので一致しない (M59a1 の申し送り 1)
+// ★絶対パスのハッシュを直接組まない (チェックアウト先で値が変わり、.meta の GUID とも一致しない)
 AssetID FindPhysMat(const char* name)
 {
     PhysMatLibrary* lib = physmat::Library();

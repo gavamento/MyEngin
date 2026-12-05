@@ -42,8 +42,7 @@ void ParallelSpan(size_t total, int maxThreads, const std::function<void(size_t,
         const size_t end = (std::min)(begin + chunk, total);
         workers.emplace_back([&fn, begin, end] { fn(begin, end); });
     }
-    // 呼出スレッドも先頭チャンクを担当する (JobSystem の DrainChunks と同じ流儀 — 作る
-    // スレッドを 1 本減らせる上に、nThreads==1 に丸まった場合との経路差を小さくできる)
+    // 呼出スレッドも先頭チャンクを担当する (JobSystem の DrainChunks と同じ流儀)
     const size_t end0 = (std::min)(chunk, total);
     fn(0, end0);
     for (std::thread& th : workers) {
@@ -51,9 +50,7 @@ void ParallelSpan(size_t total, int maxThreads, const std::function<void(size_t,
     }
 }
 
-// AVX2 + FMA3 の実行時検出。CPUID の機能ビットだけでなく、OS が XSAVE で YMM 状態を
-// 保存する設定になっているか (XCR0) まで見る — CPU が AVX2 に対応していても OS が
-// 無効化している構成 (まず無いが古い仮想化層等) を弾くため
+// AVX2 + FMA3 の実行時検出。CPUID の機能ビットに加え、OS が YMM 状態を保存するか (XCR0) まで見る
 bool DetectAvx2FmaRaw()
 {
     int info[4] = { 0, 0, 0, 0 };
@@ -76,17 +73,12 @@ bool DetectAvx2FmaRaw()
     return (info[1] & (1 << 5)) != 0; // AVX2
 }
 
-// GemmBiasAddAvx2Range の SIMD 幅 (256bit = float8)。GemmBiasAddDispatch のチャンク量子化
-// (ParallelSpan の align 引数) もこの値を使う — 2 箇所が食い違うと量子化の意味が無くなる
+// GemmBiasAddAvx2Range の SIMD 幅 (256bit = float8)。GemmBiasAddDispatch のチャンク量子化もこの値を使う
 constexpr size_t kGemmAvx2Width = 8;
 
 // C[M,N] = A[M,K] * B[K,N] + bias[M] (行ごとに加算)、列レンジ [nBegin,nEnd) だけを計算する
-// スカラー版。4x4 ブロックで A/B を再利用し、素朴な 3 重ループより実効メモリ帯域を落とす
-// (spec §4.2「im2col + 4x4 レジスタブロック GEMM」)。累算順は (i,j) 出力ごとに k=0..K-1 の
-// 昇順で固定 — ブロック化は「どの順で足すか」ではなく「何度メモリを読み直すか」を変えるだけ
-// なので、/fp:precise でも結果は変わらない。
-// ★[nBegin,nEnd)=[0,n) で呼べば sub-05 時点の GemmBiasAdd と 1 命令も違わない同一計算になる
-//   (ModalSelfTest の素朴参照実装照合 1e-6 はこの経路のまま)
+// スカラー版 (4x4 レジスタブロック)。★累算順は (i,j) 出力ごとに k=0..K-1 の昇順で固定
+// (ブロック化は足す順を変えない)。ModalSelfTest の素朴実装照合 (1e-6) はこの経路を通る
 void GemmBiasAddScalarRange(const float* a, const float* b, const float* bias, float* c, int m,
                             int n, int k, size_t nBegin, size_t nEnd)
 {
@@ -121,12 +113,9 @@ void GemmBiasAddScalarRange(const float* a, const float* b, const float* bias, f
     }
 }
 
-// AVX2/FMA 版: N 方向を 8 幅 (256bit = float8) で処理し、M 方向は 4 行を YMM アキュムレータに
-// 保持する (4 本 + b のロード 1 本 = 5 レジスタ、16 本ある YMM に十分収まる)。
-// 累算順はスカラー版と同じ k=0..K-1 の昇順 — 各 (m,n) は 1 回の FMA (乗算+加算を 1 命令、
-// 1 回丸め) で更新するので、スカラー版 (乗算→加算の 2 回丸め) とは最終ビットが一致しない
-// (fixture の許容 1e-3 で吸収する、spec §5 受け入れ条件 23)。
-// 端数 (8 未満の列) はスカラー版へ委譲する — 同じ [nBegin,nEnd) 契約を保つため
+// AVX2/FMA 版: N 方向を 8 幅で処理し、M 方向は 4 行を YMM アキュムレータに保持する。
+// 累算順はスカラー版と同じ k=0..K-1 の昇順。FMA は 1 回丸めなので、スカラー版 (2 回丸め) とは
+// 最終ビットが一致しない (fixture の許容 1e-3 で吸収)。端数 (8 未満の列) はスカラー版へ委譲する
 void GemmBiasAddAvx2Range(const float* a, const float* b, const float* bias, float* c, int m,
                           int n, int k, size_t nBegin, size_t nEnd)
 {
@@ -156,15 +145,8 @@ void GemmBiasAddAvx2Range(const float* a, const float* b, const float* bias, flo
     _mm256_zeroupper(); // レガシー SSE 経路 (このファイル外) との遷移ペナルティを避ける
 }
 
-// GEMM の出力側 (N 次元) だけをスレッド分割する。K 次元 (リダクション) は分割しないので
-// maxThreads を変えても結果はビット一致する… だけでは不十分だった (round 1 の欠陥、
-// 上の ParallelSpan コメント参照)。AVX2 版は 8 列ブロックを FMA (1 回丸め) で処理し、
-// 端数だけスカラー (2 回丸め) に回すので、チャンク境界がどこに来るかで「どの列が
-// どちらの丸めで計算されるか」が変わってしまう。align=kGemmAvx2Width を渡してチャンク幅を
-// 8 の倍数へ量子化することで、境界を必ず 8 列ブロックの切れ目に揃える (最後のレンジだけに
-// 残る端数は total%8 個で、これは nThreads に依らず常に同じ絶対 index に落ちる)。
-// avx2==false (スカラー強制) のときは端数の概念自体が無い (全域が同じ丸め) ので
-// 量子化は無害な no-op — align を条件分岐せず常に渡してよい
+// GEMM の出力側 (N 次元) だけをスレッド分割する。★align = kGemmAvx2Width でチャンク境界を 8 列ブロックの
+// 切れ目に揃える (理由はファイル冒頭)。avx2 == false のとき量子化は無害な no-op なので常に渡してよい
 void GemmBiasAddDispatch(const float* a, const float* b, const float* bias, float* c, int m, int n,
                          int k, bool useAvx2, int maxThreads)
 {
@@ -179,10 +161,7 @@ void GemmBiasAddDispatch(const float* a, const float* b, const float* bias, floa
     ParallelSpan(static_cast<size_t>(n), maxThreads, worker, kGemmAvx2Width);
 }
 
-// ReLU / Add (要素ごと、リダクション無し) — AVX2 でもスカラーでも同じ最終ビットになる
-// (max/add は 1 回の演算で丸めも 1 回、SIMD と分岐しても IEEE754 上は等価)。
-// スレッド分割・SIMD 幅の違いは「どの要素をどのスレッド/命令が計算するか」だけを変えるので
-// 決定論に影響しない
+// ReLU / Add (要素ごと、リダクション無し)。AVX2 でもスカラーでも同じ最終ビットになる
 void ReluRange(const float* src, float* dst, size_t begin, size_t end, bool useAvx2)
 {
     size_t i = begin;
@@ -256,10 +235,7 @@ void Conv3dRaw(const float* src, int cin, int d, int h, int w, const float* weig
     const size_t bigN = static_cast<size_t>(outD) * outH * outW;
     std::vector<float> cols(bigK * bigN, 0.0f);
 
-    // 行 (= (ci,kd,kh,kw) を 1 本の index に潰したもの) ごとに書き込み先が独立なので、
-    // 行のレンジで分割するだけでリダクション無しに並列化できる (sub-09)。
-    // row=0..bigK-1 を昇順に辿る限り (ci,kd,kh,kw) の出現順は元の 4 重ループと 1 対 1 で
-    // 同じなので、maxThreads<=1 (既定) のときは sub-05 時点と 1 命令も違わない
+    // 行 (= (ci,kd,kh,kw) を 1 本の index に潰したもの) ごとに書き込み先が独立なので、行のレンジで分割する
     auto fillRows = [&](size_t rowBegin, size_t rowEnd) {
         for (size_t row = rowBegin; row < rowEnd; ++row) {
             const int kw = static_cast<int>(row % static_cast<size_t>(kk));
@@ -299,13 +275,12 @@ void ConvTranspose3dRaw(const float* src, int cin, int d, int h, int w, const fl
                         const float* bias, int cout, int k, int stride, int pad, int outPad,
                         float* dst, int outD, int outH, int outW, bool useAvx2, int maxThreads)
 {
-    // 「stride 散布 + 反転カーネルの Conv」(spec §4.1 のヒント通りの実装):
+    // 「stride 散布 + 反転カーネルの Conv」:
     //  1. 入力を stride 個おきに間隔を空けて (dilate) 敷き、前後に (k-1-pad) / (k-1-pad+outPad)
     //     だけゼロ詰めする
     //  2. 重みを [cin,cout,k,k,k] → [cout,cin,反転k,反転k,反転k] へ組み替える
     //  3. stride=1, pad=0 の通常畳み込み (Conv3dRaw) を 1 回呼ぶ
-    // (Do = s*(Din-1) - 2p + k + outPad の式に一致することは CpuModalBackend の
-    //  コメント/ModalSelfTest の素朴実装照合で検証済み)
+    // (Do = s*(Din-1) - 2p + k + outPad に一致することは ModalSelfTest の素朴実装照合が固定)
     const int padLow = k - 1 - pad;
     const int padHigh = k - 1 - pad + outPad;
     const int dilD = (d - 1) * stride + 1;
@@ -316,8 +291,7 @@ void ConvTranspose3dRaw(const float* src, int cin, int d, int h, int w, const fl
     const int pW = dilW + padLow + padHigh;
 
     std::vector<float> padded(static_cast<size_t>(cin) * pD * pH * pW, 0.0f);
-    // ci ごとに読み書き先が完全に独立 (padded は [cin,pD,pH,pW] の C 順) なので、
-    // ci のレンジで分割するだけでリダクション無しに並列化できる
+    // ci ごとに読み書き先が独立 (padded は [cin,pD,pH,pW] の C 順) なので、ci のレンジで分割する
     auto fillPadded = [&](size_t ciBegin, size_t ciEnd) {
         for (size_t ciz = ciBegin; ciz < ciEnd; ++ciz) {
             const int ci = static_cast<int>(ciz);
@@ -337,10 +311,7 @@ void ConvTranspose3dRaw(const float* src, int cin, int d, int h, int w, const fl
     };
     ParallelSpan(static_cast<size_t>(cin), maxThreads, fillPadded);
 
-    // 重みの反転並べ替えは O(cin*cout*k^3) で、対応する畳み込み本体 (この並べ替えられた
-    // 重みを outD*outH*outW 回使い回す GEMM) に比べて無視できるほど小さい
-    // (k^3 要素の並べ替え 1 回 vs 同じ k^3 要素を N=outD*outH*outW 回読む GEMM) ので、
-    // 並列化・キャッシュのしがいが無いと判断しシングルスレッドのまま据え置く
+    // 重みの反転並べ替えは畳み込み本体に比べて無視できるので、シングルスレッドのまま
     std::vector<float> flipped(static_cast<size_t>(cout) * cin * k * k * k);
     for (int ci = 0; ci < cin; ++ci) {
         for (int co = 0; co < cout; ++co) {
@@ -399,9 +370,7 @@ int CpuModalBackend::EffectiveThreadCount() const
     if (threadOverride_ >= 0) {
         return threadOverride_; // 0 = 強制直列 (テストで「スレッド数を変えても一致」を確認する口)
     }
-    // `--modal-bake` を 2 回、スレッド数だけ変えて再入するための計測用の口 (CLI フラグは
-    // 増やさない。ModalSoundLibrary は ForceScalar/ThreadCountOverride を配線していないので、
-    // ここが唯一の外部からの調整点)
+    // 計測用の口 (--modal-bake をスレッド数だけ変えて回す)。外部からの調整点はこの環境変数だけ
     if (const char* env = std::getenv("MYE_MODAL_THREADS")) {
         const int n = std::atoi(env);
         if (n >= 0) {

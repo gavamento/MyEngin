@@ -3,7 +3,7 @@
 //   "ui": { "referenceW": 1920, "referenceH": 1080 }
 // = Canvas の無い UI (暗黙の既定キャンバス) の基準解像度。明示 Canvas の referenceW/H <= 0 もこれに従う。
 // 読むのは EngineLoop の起動時 1 回だけ (uilayout::SetDefaultCanvasReference へ流す)、
-// 書くのは Project Settings 窓だけ。**.rep には載せない** (actions.json と同じ扱い) —
+// 書くのは Project Settings 窓だけ。.rep には載せない (actions.json と同じ扱い) —
 // ネットでは NetIdentity.referenceW/H の照合で食い違いを入口で弾く。
 #include <string>
 
@@ -22,8 +22,7 @@ struct ProjectUiSettings {
     bool operator!=(const ProjectUiSettings& o) const { return !(*this == o); }
 };
 
-// 許容範囲。外れた値は既定 (1920x1080) へ倒す — 0 や負は CanvasSize の除算を壊し、
-// 巨大値は int の丸めで意味を失う
+// 許容範囲。外れた値は既定 (1920x1080) へ倒す (0 や負は CanvasSize の除算を壊す)
 inline constexpr int kReferenceMin = 1;
 inline constexpr int kReferenceMax = 16384;
 

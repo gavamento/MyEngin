@@ -139,7 +139,7 @@ bool RunAudioSelfTest()
               "wav: pcm24 sign-extends and shifts to 16bit");
     }
 
-    // ---- (4) WAV デコード: IEEE float32 (M19 実装が無言で弾いていた形式) ----
+    // ---- (4) WAV デコード: IEEE float32 ----
     {
         const float src[4] = { 0.0f, 1.0f, -1.0f, 0.5f };
         std::vector<uint8_t> data(sizeof(src));
@@ -264,8 +264,7 @@ bool RunAudioSelfTest()
     }
 
     // ---- (11) ディスク往復 (M45b の Save as .wav が通る経路そのもの) ----
-    // WriteWavToMemory はメモリ内で検証済みなので、ここでは **ファイル出口と入口**
-    // (WriteWavToFile → LoadAudioFile) がサンプルを保つことだけを見る
+    // WriteWavToMemory はメモリ内で検証済み。ここはファイル出口と入口 (WriteWavToFile → LoadAudioFile) だけを見る
     {
         std::error_code ec;
         const std::filesystem::path path =
@@ -358,7 +357,7 @@ bool RunAudioSelfTest()
         check(PickVariationIndex(unresolved, 0) < 0, "sound: unresolved clip is not a candidate");
 
         // PlayDesc への写像 (バス名解決 + 揺らぎ 0 で決定論)。
-        // **Init を呼ばない AudioSystem** は既定バス構成をデータとしてだけ持つので、
+        // Init を呼ばない AudioSystem は既定バス構成をデータとしてだけ持つので、
         // デバイス非依存のままバス名解決を検証できる
         const AudioSystem audio;
         SoundAsset p;
@@ -620,7 +619,7 @@ bool RunAudioSelfTest()
         check(oob.start == 0 && oob.end == 1000, "music: loop start past EOF falls back to whole");
         check(ResolveMusicLoop(0, 0, 0).end == 0, "music: empty source yields an empty loop");
 
-        // 供給できるフレーム数。**0 = ここで巻き戻す (または終端)**
+        // 供給できるフレーム数。0 = ここで巻き戻す (または終端)
         check(MusicChunkFrames(0, 512, part, true, 1000) == 512, "music: chunk fits inside loop");
         check(MusicChunkFrames(700, 512, part, true, 1000) == 100,
               "music: chunk is cut at the loop end, not at the file end");
@@ -667,9 +666,8 @@ bool RunAudioSelfTest()
     }
 
     // ---- (17) ストリーミング読み出しが全展開デコーダと一致する (M45f) ----
-    // ★ここが M45f で唯一「耳でしか確かめられない」経路の自動検証。ストリーマは
-    //   ブロック毎に seek + 部分読み + 16bit 変換を行うので、全展開 (DecodeWav) と
-    //   1 サンプルでもズレると継ぎ目にノイズが出る
+    // ★ストリーマはブロック毎に seek + 部分読み + 16bit 変換を行う。全展開 (DecodeWav) と
+    //   1 サンプルでもズレると継ぎ目にノイズが出る (耳でしか確かめられない経路の自動検証)
     {
         std::error_code ec;
         const std::filesystem::path path =
@@ -724,8 +722,7 @@ bool RunAudioSelfTest()
     }
 
     // ---- (18) スクリプト v8 の soundKey / バス名の解決 (M45g) ----
-    // ここが崩れると「スクリプトが黙って無音になる」という一番気付きにくい壊れ方をする。
-    // **特に生クリップへのフォールバック** — M19 からある PlaySound("beep") はここを通る
+    // 崩れると「スクリプトが黙って無音になる」。特に生クリップへのフォールバック (PlaySound("beep") が通る)
     {
         std::error_code ec;
         const std::filesystem::path clipPath =
@@ -741,9 +738,8 @@ bool RunAudioSelfTest()
         check(wrote, "key: fixture clip written");
 
         AudioSystem audio; // Init は呼ばない (デバイス非依存 — 既定バス構成だけを使う)
-        // ★LoadClipFile / LoadWav はデバイス無しだと何もしない (鳴らせない PCM を
-        //   展開しないため) ので、ここは RegisterClip + RegisterClipName で直接組む。
-        //   LoadWav も内部でこの 2 本を呼ぶので、見ている規則は production と同じ
+        // ★LoadClipFile / LoadWav はデバイス無しだと何もしないので RegisterClip + RegisterClipName で直接組む
+        //   (LoadWav も内部でこの 2 本を呼ぶ = 見ている規則は production と同じ)
         const AssetID clipId = AudioSystem::IdForFile(clipPath.wstring());
         AudioClip disk;
         const bool loaded = wrote && LoadAudioFile(clipPath.wstring(), disk)
@@ -780,7 +776,7 @@ bool RunAudioSelfTest()
         check(lib.ResolveKey(HashStr("no_such_sound")) == 0, "key: SoundLibrary rejects unknowns");
 
         // バス名は POD イベントでハッシュ化して運ぶので、FindBus と結果が一致する必要がある。
-        // **小文字化を忘れると "SE" と "se" が別物になる**
+        // 小文字化を忘れると "SE" と "se" が別物になる
         check(audio.FindBusHashed(AudioSystem::HashBusName("SE")) == audio.FindBus("SE"),
               "bus: hashed lookup matches the string lookup");
         check(audio.FindBusHashed(AudioSystem::HashBusName("se"))
@@ -794,10 +790,7 @@ bool RunAudioSelfTest()
         std::filesystem::remove(clipPath, ec);
     }
 
-    // ※OGG デコードは selftest に fixture を持たない (エンコーダを同梱しないため)。
-    //   実 .ogg での確認は M45f (BGM ストリーミング) の実機検証で担保する。
-    //   M45a 時点では実ファイル 1 本を一時ハーネスで通し、1ch/48kHz/0.35s/peak 4474 =
-    //   無音でないことを実測済み。
+    // ※OGG デコードは selftest に fixture を持たない (エンコーダを同梱しないため)。実 .ogg は実機検証で担保する
 
     if (failCount == 0) {
         MYE_LOG_INFO("==== Audio self test: ALL PASS ====");

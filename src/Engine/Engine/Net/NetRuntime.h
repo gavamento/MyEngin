@@ -4,21 +4,12 @@
 namespace mye {
 
 // ネットセッションの「今の状態」を上位レイヤへ見せるための POD (M52i)。
-//
-// ★**この 1 個で Winsock も NetSession の実装も外へ出さない**のが目的。
-//   読み手は 3 者:
-//     ・エディタの NetWindow (Editor 層。Engine の内部型を掴ませたくない)
-//     ・ABI v13 の NetXxx スロット (Script 層。DLL 境界は C ABI + POD のみ)
-//     ・ログ / セルフテスト
-//   EngineLoop が毎フレーム 1 回だけ書き、他は読むだけ。専用サーバ (HeadlessSim) は
-//   起動時に固定値 (active / connected / playerCount) を 1 回だけ書く。
-//
-// ★ここに載る値は**すべて機種依存 (実時間・ネットワーク状況・自分がどちら側か)**。
-//   スクリプトから読めるようにはするが、**読んだ値を sim 状態へ書き戻してはいけない**。
-//   書き戻した瞬間に 2 台のワールドハッシュが割れる — そして M52i の desync 検出は
-//   まさにそれを毎 tick 見張っているので、誤用は「静かに壊れる」ではなく
-//   「desync バンドルが出て止まる」形で必ず表面化する (それが唯一の防波堤)。
-//   用途は表示・カメラ・UI といった描画レーンに限ること。
+// 読み手はエディタの NetWindow / ABI v13 の NetXxx スロット / ログとセルフテスト。
+// EngineLoop が毎フレーム 1 回だけ書き、他は読むだけ (Winsock も NetSession も外へ出さない)。
+// 専用サーバ (HeadlessSim) は起動時に固定値 (active / connected / playerCount) を 1 回だけ書く。
+// ★載る値はすべて機種依存 (実時間・ネットワーク状況・自分がどちら側か)。
+//   読んだ値を sim 状態へ書き戻さない (2 台のワールドハッシュが割れる。防波堤は desync 検出だけ)。
+//   用途は表示・カメラ・UI といった描画レーンに限る
 struct NetRuntimeInfo {
     bool active = false;        // --net-host / --net-join でセッションを張っている
     bool connected = false;     // ハンドシェイクが済んで入力交換中

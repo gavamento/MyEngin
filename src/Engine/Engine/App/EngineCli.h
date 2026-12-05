@@ -6,7 +6,7 @@ namespace mye {
 
 struct EngineConfig;
 
-// 両 Main (Editor / Runtime) が**同じ意味で**受け取る CLI フラグのうち、EngineConfig の外に置く値。
+// 両 Main (Editor / Runtime) が同じ意味で受け取る CLI フラグのうち、EngineConfig の外に置く値。
 // Main が起動の前に使う (クラッシュ試験の種類の検査 / 差分ツールとして動いて終了する)
 struct EngineCliExtras {
     std::wstring crashTestArg; // --crash-test <kind> (綴りの検査は Main が ParseCrashTestKind で行う)

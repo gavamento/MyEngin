@@ -39,7 +39,7 @@ bool ParseProjectUiSettings(const std::string& jsonText, ProjectUiSettings& out)
         return false;
     }
     const nlohmann::json& ui = root["ui"];
-    // ★幅と高さは**組で**採否を決める。片方だけ採ると「1280 x 1080」のような
+    // ★幅と高さは組で採否を決める。片方だけ採ると「1280 x 1080」のような
     //   誰も書いていないアスペクトの基準ができてしまう
     const bool haveW = ui.contains("referenceW") && ui["referenceW"].is_number_integer();
     const bool haveH = ui.contains("referenceH") && ui["referenceH"].is_number_integer();

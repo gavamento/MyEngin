@@ -33,16 +33,13 @@ void SkinningSystem::Update(World& world, const RenderResources& resources)
             sm->poseRootYaw = 0;
 
             // ---- clip の書き換え = 切り替え (M18 追補) ----
-            // ★playing より先に見る。止めたまま clip を変えて再開したとき、再開の tick に
-            //   「前のクリップの時刻のまま新しいクリップを途中から」再生しないため
-            // ★初めて見る clip (ロード / 生成直後) は切り替えとして扱わない — シーンに保存
-            //   された timeTicks を 0 に潰すと、既存シーンの見た目が変わる
+            // ★playing より先に見る (止めたまま clip を変えて再開したとき、新しいクリップを途中から再生しない)。
+            // ★初めて見る clip (ロード / 生成直後) は切り替えとして扱わない (保存された timeTicks を潰さない)
             if (sm->observedClip != sm->clip) {
                 if (sm->observedClip != SkinnedMeshComponent::kClipUnobserved) {
                     if (sm->fadeTicks > 0) {
-                        // フェード中にさらに切り替えたら、元は「直前の目標クリップ」になる。
-                        // 混ざりかけの姿勢そのものは持たない = 状態が int 数本で閉じる
-                        // (snapshot に載せられる / 描画側が純関数のまま評価できる)
+                        // フェード中にさらに切り替えたら、元は「直前の目標クリップ」になる
+                        // (混ざりかけの姿勢は持たない = 状態が int 数本で閉じる)
                         sm->fromClip = sm->observedClip;
                         sm->fromTimeTicks = sm->timeTicks;
                         sm->fadeTotal = sm->fadeTicks;
@@ -70,8 +67,7 @@ void SkinningSystem::Update(World& world, const RenderResources& resources)
             const int durTicks = SkeletalClipTicks(model->clips[static_cast<size_t>(sm->clip)]);
             sm->timeTicks += 1;
             if (durTicks > 0 && sm->timeTicks >= durTicks) {
-                // 一度きりは durTicks ちょうどで止める。サンプラは末尾キー以降をクランプするので
-                // これが最後のコマ = 「警戒で身構えたまま」「死んだまま」の姿勢になる
+                // 一度きりは durTicks ちょうどで止める (サンプラが末尾キー以降をクランプ = 最後のコマの姿勢)
                 sm->timeTicks = (sm->loop != 0) ? 0 : durTicks;
             }
         }

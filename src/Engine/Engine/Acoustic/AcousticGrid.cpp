@@ -15,7 +15,7 @@ namespace acoustic {
 
 // (dz, dy, dx) の辞書順で中心 (0,0,0) だけを抜いた 26 本。
 // 重みは非ゼロ成分の数で決まる (1 = 面 / 2 = 辺 / 3 = 角)。
-// ★この並びは**ハッシュにも blob にも直接は入らない**が、伝播の訪問順を決めるので
+// ★この並びはハッシュにも blob にも直接は入らないが、伝播の訪問順を決めるので
 //   実質的に決定論の一部。並べ替えると同コストのセルの親が変わり、AI が聞く方向が動く
 const Neighbor kNeighbors[kNeighborCount] = {
     { -1, -1, -1, kCornerCost }, { 0, -1, -1, kEdgeCost },   { 1, -1, -1, kCornerCost },

@@ -30,22 +30,15 @@ using namespace DirectX;
 namespace mye {
 namespace {
 
-// 決定論のため全て scalar float 演算 (XMVECTOR SIMD を使わない = Debug/Release で同一ビット)。
-// 形状判定は Physics/Shapes.cpp に統合 (M28a)。
-
-// 速度ソルバの固定反復回数 (収束判定による早期終了はしない = 決定論)。
-// 速度反復は CollideManifold も有効質量の再計算もしない安い計算
-// (CollideManifold を呼ぶのは制約生成の 1 回 + 位置補正の毎パス)
-constexpr int kSolverIterations = 8;
-// 位置補正のパス数 (M59g1)。**ここだけは真の貫通量が要るので毎回 CollideManifold を呼ぶ**
-// (速度ソルバと違い、接触点を反復間で持ち越す必要が無い)。
-// **4 に減らすと 10 段スタックが床を突き抜けた** (実測)
+// 背景と実測: docs/history/physics-replay.md の「Physics/Rigid/PhysicsSystem.cpp — …」の各節
+//
+// ★決定論のため全て scalar float 演算 (XMVECTOR SIMD を使わない = Debug/Release で同一ビット)。
+//   反復は全て固定回数 (収束判定による早期終了をしない)
+constexpr int kSolverIterations = 8;    // 速度ソルバの反復数 (CollideManifold は呼ばない安い計算)
+// 位置補正のパス数 (M59g1)。真の貫通量が要るので毎回 CollideManifold を呼ぶ。★4 では 10 段スタックが床を抜ける
 constexpr int kPositionIterations = 8;
-// サブステップ数の上限 (M59g2)。PhysicsEnvironment のフィールドをここでクランプする
-constexpr int kMaxSubsteps = 16;
-// ジャイロ項の Newton 反復数 (M59f1)。収束判定による早期終了はしない = 決定論。
-// ★**2 以上でないと陰的中点にならない** — 1 反復目は ω̄ = ω₀ なので後退 Euler と同じ式に
-//   なり、保存性が出てこない (実測: 1 反復だと無トルクの箱の |L| が 4 秒で 7.3% 落ちる)
+constexpr int kMaxSubsteps = 16;        // PhysicsEnvironment.substeps のクランプ上限 (M59g2)
+// ジャイロ項の Newton 反復数 (M59f1)。★2 以上でないと陰的中点にならない (1 反復は後退 Euler と同じ式)
 constexpr int kGyroIterations = 3;
 constexpr float kPenetrationSlop = 0.0005f; // 微小めり込みは許容 (ジッタ抑制)
 // これより速く降下している物は、天面より深くめり込んで始まった tick でも「上から着地中」とみなす。
@@ -58,60 +51,42 @@ float SolverCoefficient(float value, float upper)
 {
     return std::isfinite(value) ? std::clamp(value, 0.0f, upper) : 0.0f;
 }
-// ブロードフェーズ AABB の膨張量 (M28d)。ソルバ内の位置補正移動を保守的にカバーする。
-// 仮に候補から漏れても「次 tick で解決」に留まり、候補列は決定論なのでハッシュ一致性は不変
+// ブロードフェーズ AABB の膨張量 (M28d)。位置補正の移動を保守的に覆う (漏れても次 tick で解決)
 constexpr float kBroadphaseMargin = 0.1f;
-// **陽的な**項 (マグヌス M59b / 浮力 M59b2) の 1 **ステップ**あたり Delta-v 上限
-// (M59g2 以降サブステップごとに効くので、実効上限は 100*substeps m/s)。SpringJoint の
-// 100 m/s 前例と同じ「発散防止の決定論的クランプ」— 物理的に届くことはまず無く、
-// 係数を極端にしたオーサリングミスでシーンが吹き飛ぶのを止めるための防波堤。
-// 抗力系は閉形式 implicit なのでクランプを要らない (除算しかしないため発散し得ない)
+// 陽的な項 (マグヌス / 浮力) の 1 サブステップあたり Delta-v 上限 [m/s] = 発散防止の決定論的クランプ。
+// 抗力系は閉形式 implicit なので要らない
 constexpr float kExplicitMaxDeltaV = 100.0f;
 // M94t: Surface の起床判定で面の AABB を広げる量 [m] (接触候補の余裕。kOneWaySlop と同じ値)
 constexpr float kEffectorWakeMargin = 0.05f;
-// 面サンプリング (M59c) のトルク側の同じ防波堤 [rad/s]
-constexpr float kExplicitMaxDeltaOmega = 100.0f;
+constexpr float kExplicitMaxDeltaOmega = 100.0f; // 面サンプリング (M59c) のトルク側の同じ防波堤 [rad/s]
 // ---- CCD (M59j) ----
-// 掃引を起動するしきい値: 1 サブステップの移動量が「外接球半径 × これ」を超えたら掃引する。
-// ★このゲートは速度のためだけでなく**正しさのため**にある — 低速でも掃引してしまうと、
-//   壁際で静止した CCD ボディが毎サブステップ「触れる手前」で止められ、貫通が生まれず
-//   接触が作られず、通常ソルバに引き継げないまま壁の前で浮き続ける。速いあいだだけ
-//   CCD が持ち、止まったら離散ソルバへ返す、という受け渡しがこの値で決まっている
+// 掃引の起動しきい値: 1 サブステップの移動量が「外接球半径 × これ」を超えたら掃引する。
+// ★低速でも掃引すると、壁際の CCD ボディが毎回「触れる手前」で止められて接触が作られず、
+//   離散ソルバへ引き継げないまま浮き続ける
 constexpr float kCcdMotionRatio = 0.5f;
-// 保守的前進の固定反復数 (SphereCastWorld と同じ流儀。ヒット後も回数は消化する = 決定論)
-constexpr int kCcdAdvanceSteps = 32;
-// 保守的前進の停止距離 [m] (SphereCastWorld と同値)
-constexpr float kCcdTouchEps = 1e-4f;
-// TOI で止めるときに残す隙間 [m]。0 にすると次サブステップの掃引が距離 0 から始まり、
-// 「既に触れている」判定に落ちて掃引が無効化される
+constexpr int kCcdAdvanceSteps = 32;    // 保守的前進の固定反復数 (ヒット後も回数は消化する = 決定論)
+constexpr float kCcdTouchEps = 1e-4f;   // 保守的前進の停止距離 [m] (SphereCastWorld と同値)
+// TOI で止めるときに残す隙間 [m]。★0 にすると次の掃引が「既に触れている」判定に落ちて無効化される
 constexpr float kCcdSkin = 0.001f;
 // ---- 関節 (M60a) ----
-// 等式行のクランプ幅 = 実質無限大。∞ を持ち回らないのは、inf 同士の引き算で NaN が
-// 生まれる経路をソルバの中に一切作らないため (これを超える λ は物理的に到達しない)
+// 等式行のクランプ幅 = 実質無限大。★∞ を使わない (inf 同士の引き算で NaN が生まれる)
 constexpr float kJointRowUnbounded = 1e30f;
 // ---- XPBD 終端アタッチ (M60'd) ----
-// 眠った剛体を「ロープに引かれた」とみなして起こすしきい値 [m]。判定はアタッチ行が
-// このサブステップで粒子側へ実際に適用した補正の総和 Σ(w_p·|dλ|)
-// (AttachContext::outAbsCorr のコメントが「なぜ違反量では駄目か」の本文)。
-// 下限の根拠: substeps=1 (env 無し) の吊り下げ静止でも末尾粒子は毎サブステップ
-// g·h² ≈ 2.7mm だけ自由落下予測でずれ、その分の補正が毎回入る。これより小さくすると
-// 「吊るしただけで毎 tick 起きる」= 眠りと起床の往復が止まらなくなる
+// 眠った剛体を「ロープに引かれた」とみなして起こすしきい値 [m] (AttachContext::outAbsCorr と比べる)。
+// ★吊り下げ静止でも毎サブステップ g·h² ≈ 2.7mm の補正が入るので、それより小さくしない (毎 tick 起きる)
 constexpr float kXpbdAttachWakeSlop = 0.005f;
 // 静的形状の供給元へ渡す「動かす物体が届く範囲」の余裕: 速度の 2 tick ぶんに足す固定の長さ (m)。
 // ソルバが tick 内で速度を足しても、サスペンションや段差の探りが届く範囲
 constexpr float kStaticRegionMargin = 2.0f;
 constexpr float kStaticRegionHuge = 1.0e30f; // 非有限の位置 (NaN) の物体は全部を含む範囲にする
 // ---- タイヤ (M60h2) ----
-// スリップ角を出すときに前進速度へ噛ませる下限 [m/s]。**0 割りを避けるためだけの値では
-// ない** — 停止寸前でスリップ角が 90 度に張り付くと、横力が μN に飽和したまま向きだけ
-// 暴れて車がその場で震える。「この速度までは角ではなく横滑り速度に比例する」という
-// 素直な意味を持たせてあり、実車の低速域 (据え切り) の感触にも近い
+// スリップ角の計算で前進速度へ噛ませる下限 [m/s]。この速度までは横力が角ではなく横滑り速度に比例する
+// (停止寸前でスリップ角が 90 度に張り付いて車が震えるのを防ぐ)
 constexpr float kTireSlipRefSpeed = 2.0f;
 
 // e の親チェーンを LocalTransform から scalar 合成する (M28d)。
-// WorldMatrix は使わない — 物理はフェーズ 3.6 = TransformSystem 前で、現 tick の
-// スクリプト/アニメ結果を反映した LocalTransform チェーンが正となる。
-// 「動的剛体の子」は親を運動学的フレームとして扱う (同 tick の親の積分結果は伝播しない)
+// ★WorldMatrix は使わない (物理は TransformSystem 前 = WorldMatrix は 1 tick 古い)。
+// 親は運動学的フレーム扱い (同 tick の親の積分結果は伝播しない)
 WorldFrame ComposeParentFrame(World& world, EntityID e)
 {
     WorldFrame f;
@@ -267,7 +242,7 @@ Body* FindBody(std::vector<Body>& bodies, EntityID e)
 // q += (ω_quat ⊗ q)·h/2 を 1 回積んで正規化する。hx/hy/hz は「軸 × 半角」で、呼び出し側が
 // 自分の式 (角速度 × 0.5 × h / 補正回転 × 0.5) で作って渡す。
 // ★姿勢補正 (ApplyPoseRotation)・位置積分・XPBD アタッチの先読みの 3 か所がこの 1 本を通る。
-//   先読みは位置積分と**ビット一致**である前提で書かれているので、式を変えるときはここだけを変える
+//   先読みは位置積分とビット一致である前提で書かれているので、式を変えるときはここだけを変える
 inline void IntegrateQuatNormalized(float hx, float hy, float hz, float& qx, float& qy, float& qz, float& qw)
 {
     const float dqw = -(hx * qx + hy * qy + hz * qz);
@@ -293,8 +268,8 @@ inline void IntegrateQuatNormalized(float hx, float hy, float hz, float& qx, flo
     }
 }
 
-// 姿勢クォータニオンの正規直交基底 (回した X/Y/Z 軸) (M60e)。**複合コライダーは自分の
-// 形状を持たないことがある**ので、pose の基底に頼らず姿勢から直接作る
+// 姿勢クォータニオンの正規直交基底 (M60e)。複合コライダーは自分の形状を持たないことがあるので
+// pose の基底に頼らず姿勢から直接作る
 void QuatBasis(float qx, float qy, float qz, float qw, float bx[3], float by[3], float bz[3])
 {
     QuatRotate(qx, qy, qz, qw, 1.0f, 0.0f, 0.0f, bx[0], bx[1], bx[2]);
@@ -303,8 +278,7 @@ void QuatBasis(float qx, float qy, float qz, float qw, float bx[3], float by[3],
 }
 
 // 主軸 b_k と主慣性 i_k から慣性テンソル Σ i_k (b_k ⊗ b_k) を組む (M60e)。
-// InvInertiaWorld と同じ形だが**逆にしない** — 複合では平行軸で足し合わせてから
-// 最後に 1 回だけ逆行列を作る (足す前に逆にすると意味を成さない)
+// ★逆にしない — 複合では平行軸で足し合わせてから最後に 1 回だけ逆行列を作る
 void TensorFromDiag(const float bx[3], const float by[3], const float bz[3], float ix, float iy,
                     float iz, float out[3][3])
 {
@@ -404,9 +378,8 @@ bool Solve3x3(const float a[3][3], const float b[3], float out[3])
     return true;
 }
 
-// 3x3 の逆行列 (M60a)。Solve3x3 と同じ余因子を使うが、拘束ブロックは**同じ K で
-// 何度も解く**ので逆を 1 回だけ作って持つほうが安い。行列式がほぼ 0 (= 誰も動かせない
-// 拘束) なら false を返して呼び側が「ブロックごと捨てる」を選べるようにする
+// 3x3 の逆行列 (M60a)。拘束ブロックは同じ K で何度も解くので逆を 1 回だけ作って持つ。
+// 行列式がほぼ 0 (= 誰も動かせない拘束) なら false (呼び側はブロックごと捨てる)
 bool Invert3x3(const float a[3][3], float out[3][3])
 {
     const float c00 = a[1][1] * a[2][2] - a[1][2] * a[2][1];
@@ -457,46 +430,31 @@ void ApplyImpulse(Body& b, float rx, float ry, float rz, float jx, float jy, flo
 }
 
 // ---- 拘束ブロック (M60a) ----
-// 関節を表す**1〜3 自由度の速度拘束**。線形ブロック (共通のアンカー点まわり、方向 d[i]) と
-// 角ブロック (軸 d[i]) があり、`angular` で分岐する。
-//
-// ★接触制約 (ContactConstraint) とは**別物**。共通化しないのは、接触が「マニフォールド
-//   4 点 + 中央法線 + 摩擦 + 転がり」という固有の 3 段構成で、M59g1 が測った安定性が
-//   その形に依っているため。
-// ★**自由度ごとの行を独立に (Gauss-Seidel で) 解いてはいけない**。アンカーが質量中心から
-//   離れていると有効質量行列 K が極端に悪条件になる — 半径 0.1 の球を 2m 離れた点で吊ると
-//   K の 2x2 小行列の GS 縮小率が 0.967 で、**8 反復しても誤差の 76% が残る**
-//   (実測: アンカーが 1 ステップで 37mm ずれた)。ブロックごと K⁻¹ を掛ければ 1 反復で厳密。
-//   接触が「1/count 緩和を外したら収束した」(M59g1-1) のと同じ話の、もう一段深いところ。
-// ★K⁻¹ は生成時に 1 回だけ作る (M59g1 の「有効質量は生成時に 1 回」と同じ)。
-//   count < 3 の余りは単位行列で埋めるので、解く側は常に 3x3 の積で書ける。
-// ★clamp (lo/hi) が意味を持つのは **count==1 のときだけ** — 不等式 (リミット) と駆動
-//   (モータ) はどちらも 1 自由度なので M60c もこの形に収まる。等式ブロックは
-//   ±kJointRowUnbounded のままで、クランプが結果に触れない。
-// ★`bias` に**位置誤差を入れない** — 位置補正は速度ソルバから分離した別パスの担当
-//   (M59g1-2 の教訓)。bias が入るのはモータの目標速度 (M60c) だけ。
-// 関節 1 本ぶんの作業データ。PhysicsSystem::Update が tick 頭に jointLinks へ集め、
-// サブステップごとの行ブロック組み (AppendTwistLimitRow ほか) と位置補正が読む
+// 関節を表す 1〜3 自由度の速度拘束。線形ブロック (共通のアンカー点まわり、方向 d[i]) と
+// 角ブロック (軸 d[i]) があり、`angular` で分岐する。接触制約 (ContactConstraint) とは別物。
+// ★自由度ごとの行を独立に (Gauss-Seidel で) 解かない — アンカーが質量中心から離れると K が悪条件で
+//   8 反復でも収束しない。ブロックごと K⁻¹ を掛ける (1 反復で厳密)
+// ★K⁻¹ は生成時に 1 回だけ作る。count < 3 の余りは単位行列で埋める (解く側は常に 3x3 の積)
+// ★clamp (lo/hi) が意味を持つのは count==1 (リミット / モータ) だけ。等式は ±kJointRowUnbounded
+// ★bias に位置誤差を入れない (位置補正は別パス)。bias が入るのはモータの目標速度だけ
+
+// 関節 1 本ぶんの作業データ。Update が tick 頭に jointLinks へ集め、サブステップごとの
+// 行ブロック組みと位置補正が読む
 struct JointLink {
     EntityID owner;
-    // M60d: **書き込み可**。破断は `broken` フラグを立てるだけで、コンポーネントは
-    // 外さない (構造変更をソルバ内から起こさないのが家風。決定台帳 5)
+    // M60d: 書き込み可。破断は `broken` フラグを立てるだけ (ソルバ内から構造変更を起こさない)
     JointComponent* jc = nullptr;
     int32_t ai = -1; // owner の bodies index (-1 = 不動アンカー)
     int32_t bi = -1; // 相手の bodies index (-1 = 不動アンカー)
     // bodies に居ない側の固定ワールドアンカー (相手 null / 変換だけのエンティティ)
     float wax = 0, way = 0, waz = 0;
     float wbx = 0, wby = 0, wbz = 0;
-    // 同じく固定側のワールド回転 (M60b の軸と相対姿勢の基準に要る)。
-    // body 側は Body の作業用姿勢が正なのでこちらは使わない
+    // 同じく固定側のワールド回転 (body 側は Body の作業用姿勢が正なので使わない)
     float waq[4] = { 0, 0, 0, 1 };
     float wbq[4] = { 0, 0, 0, 1 };
     // ---- リミットのしきい値 (M60c) ----
-    // ★**tick 頭に 1 回だけ**作る (決定台帳 11)。角度は半角の sin/cos、swing は
-    //   cos/sin をそのまま持つので、サブステップの中では三角関数を 1 回も呼ばない。
-    // ★limitOn は「useLimit **かつ** 範囲が正順」。逆転した範囲 (min > max) は
-    //   満たしようが無いので**行を立てない** = 自由にする — 縮退軸のヒンジを Ball へ
-    //   落とすのと同じ「オーサリングミスで物体が飛ばない」側の選択
+    // ★tick 頭に 1 回だけ作る (半角の sin/cos で持ち、サブステップの中では三角関数を呼ばない)。
+    // limitOn = useLimit かつ範囲が正順。逆転した範囲 (min > max) は行を立てない = 自由
     bool limitOn = false;
     float sinHalfLo = 0.0f, cosHalfLo = 1.0f; // limitMin/2 (Hinge / Cone twist)
     float sinHalfHi = 0.0f, cosHalfHi = 1.0f; // limitMax/2
@@ -516,10 +474,8 @@ struct ConstraintBlock {
     float lo[3] = { -kJointRowUnbounded, -kJointRowUnbounded, -kJointRowUnbounded };
     float hi[3] = { kJointRowUnbounded, kJointRowUnbounded, kJointRowUnbounded };
     float lambda[3] = {}; // 蓄積 (サブステップ内で閉じる)
-    // M60d: 破断の集計先 = jointLinks の添字。**-1 は集計しない**。
-    // ★モータ行だけが -1 — モータは**駆動であって反力ではない**ので、数えると
-    //   「モータを強くしただけで自分の関節が折れる」ことになる。等式行とリミット行
-    //   (= 関節が実際に受け止めている反力) だけを数える
+    // M60d: 破断の集計先 = jointLinks の添字。-1 = 集計しない。
+    // ★モータ行だけが -1 (駆動は反力ではない。数えるとモータを強くしただけで関節が折れる)
     int32_t breakJoint = -1;
 };
 
@@ -678,11 +634,9 @@ bool JointAxisWorld(const float q[4], const JointComponent& jc, float out[3])
 }
 
 // 相対姿勢の「誤差回転」 qE = qB ⊗ conj(qA ⊗ restRotation) (ワールド左作用) を返す (M60b)。
-// 意味は「**B があるべき姿勢からどれだけ余分に回っているか**」。
-// ★w の符号を正へ揃えるのは、-q と q が同じ姿勢を表すため — 揃えないと 180 度側へ
-//   回そうとして関節が裏返る。**4 成分すべて**を反転する: M60c のツイスト角は
-//   (ベクトル部·軸, w) を**半角 sin/cos の 1 組**として読むので、ベクトル部だけ反転すると
-//   組が食い違って角度の符号が壊れる (回転ベクトルだけが要る M60b では見えなかった罠)
+// 意味は「B があるべき姿勢からどれだけ余分に回っているか」。
+// ★w を正へ揃える (揃えないと 180 度側へ回そうとして関節が裏返る)。反転は 4 成分すべて —
+//   ツイスト角は (ベクトル部·軸, w) を半角 sin/cos の 1 組として読むので、片方だけだと符号が壊れる
 void JointRelativeQuat(const float qa[4], const float qb[4], const JointComponent& jc,
                        float out[4])
 {
@@ -699,8 +653,7 @@ void JointRelativeQuat(const float qa[4], const float qb[4], const JointComponen
 }
 
 // 相対姿勢の誤差をワールドの回転ベクトルで返す (M60b)。
-// ★取り出しは **2·(x,y,z)** = 2·sin(θ/2)·軸 の近似で、acos を一度も通さない
-//   (決定論の観点でも速度の観点でも有利。位置補正は反復なので過小評価は収束が遅くなるだけ)。
+// 取り出しは 2·(x,y,z) = 2·sin(θ/2)·軸 の近似 (★acos を通さない)
 void JointOrientationError(const float qa[4], const float qb[4], const JointComponent& jc,
                            float out[3])
 {
@@ -711,22 +664,14 @@ void JointOrientationError(const float qa[4], const float qb[4], const JointComp
     out[2] = 2.0f * e[2];
 }
 
-// 関節角 θ (= **owner が connected に対して軸まわりにどれだけ回っているか**) の
-// **半角** sin/cos を返す (M60c)。false = ツイストが縮退 (θ ≈ ±180°) して向きが決まらない。
-// ★`acos` も `atan2` も一度も通さない (決定台帳 11)。qE の w を正へ揃えてあるので
-//   θ/2 ∈ [-90°, 90°] に収まり、θ の大小比較は **θ/2 の大小比較と同値** (単調)。
-//   だからしきい値も半角の sin/cos で持てば、比較は足し算と掛け算だけで書ける。
-// ★qE は「B が余分に回っている量」なので、**owner から見た角はその逆** = ベクトル部だけ
-//   符号を反転する。ドアを +30° 開いたら関節角も +30°、というオーサリング側の直感に
-//   合わせるための符号 — 相手が null のワールド接続では qE がまるごと conj(qOwner) に
-//   なるので、ここを間違えるとリミットもモータも軒並み裏返る。
-// ★軸成分だけを取り出して単位化するのが swing-twist 分解の twist 側。ヒンジは swing が
-//   拘束で消えているので分母はほぼ 1 だが、**コーンでは大きく効く** (swing 込みの
-//   半角を twist と読むと、傾けただけでツイストリミットが誤爆する)。
-// ★既知の限界: 四元数から取る以上 θ は必ず [-180°, 180°] に折り返る = **回転数を数えない**。
-//   リミット行が 1 サブステップで漏らす角は速度×h なので、60Hz で 135° を跨ぐには
-//   140 rad/s 級が要る (ドアやラグドールでは届かない)。無限に回すモータへリミットを
-//   併用する用途は想定していない
+// 関節角 θ (= owner が connected に対して軸まわりにどれだけ回っているか) の半角 sin/cos を
+// 返す (M60c)。false = ツイストが縮退 (θ ≈ ±180°) して向きが決まらない。
+// ★acos も atan2 も通さない。qE の w が正なので θ/2 ∈ [-90°, 90°] = 大小比較は半角のままで単調
+// ★qE は「B が余分に回っている量」なので、owner から見た角はベクトル部の符号を反転する
+//   (間違えるとリミットもモータも裏返る)
+// ★軸成分だけを取り出して単位化する (swing-twist の twist 側)。コーンでは swing 込みの半角を
+//   twist と読むとツイストリミットが誤爆する
+// 既知の限界: θ は [-180°, 180°] に折り返る = 回転数を数えない (無限に回すモータとリミットの併用は想定外)
 bool JointTwistHalf(const float qe[4], const float ax[3], float& sinHalf, float& cosHalf)
 {
     const float s = -(qe[0] * ax[0] + qe[1] * ax[1] + qe[2] * ax[2]);
@@ -742,8 +687,7 @@ bool JointTwistHalf(const float qe[4], const float ax[3], float& sinHalf, float&
 }
 
 // コーンの「相手側が担いでいる軸」をワールドで返す (M60c)。rest では owner の軸と一致する。
-// ★相手ローカルでの表現は conj(restRotation)·axis — 軸フィールドを 2 本持たずに済む理由
-//   (M60b の申し送り 1)。swing 角はこの軸と owner 側の軸のなす角そのもの
+// 相手ローカルでの表現は conj(restRotation)·axis。swing 角はこの軸と owner 側の軸のなす角
 bool JointConeAxisB(const float qb[4], const JointComponent& jc, float out[3])
 {
     float lx, ly, lz;
@@ -803,7 +747,7 @@ void InitJointBlock(ConstraintBlock& blk, const JointLink& l, int32_t breakJoint
     blk.breakJoint = breakJoint;
 }
 
-// 線形の行の腕 = **質量中心から**アンカーへ (M59f1)。com* は hasCom が false なら +0.0f 固定なので
+// 線形の行の腕 = 質量中心からアンカーへ (M59f1)。com* は hasCom が false なら +0.0f 固定なので
 // 「x - (+0.0f) == x」でビットを崩さない
 void SetJointArms(ConstraintBlock& blk, const Body& A, const Body& B, float pax, float pay, float paz, float pbx,
                   float pby, float pbz)
@@ -824,7 +768,7 @@ void PushJointBlock(std::vector<ConstraintBlock>& out, ConstraintBlock& blk, con
     }
 }
 
-// リミット行はどれも**片側不等式**の 1 行: 違反している向きの速度が cdot < 0 になる d を取り、
+// リミット行はどれも片側不等式の 1 行: 違反している向きの速度が cdot < 0 になる d を取り、
 // λ を [0, ∞) にクランプする (呼び出し側「リミット行 (M60c)」の注記)。範囲内なら何も積まない
 
 // 角度リミット (Hinge の回転角 / Cone のツイスト角)
@@ -913,7 +857,7 @@ void AppendSliderLimitRow(std::vector<ConstraintBlock>& out, const JointLink& l,
     PushJointBlock(out, blk, A, B);
 }
 
-// 位置補正パスから姿勢を回す (M60b)。**質量中心まわり**に回すのは位置積分と同じ規約。
+// 位置補正パスから姿勢を回す (M60b)。質量中心まわりに回すのは位置積分と同じ規約。
 // 形状の基底は組み直す — 同じパスの接触判定がこの pose を読むため
 void ApplyPoseRotation(Body& b, float ex, float ey, float ez)
 {
@@ -951,7 +895,7 @@ float AngularCorrectionWeight(const Body& b, float nx, float ny, float nz)
 }
 
 // サブステップ 1 回ぶんの接触列 (key 昇順) を tick 全体の列へ合流させる (M59g2)。
-// 同じペアが複数のサブステップで出たら**インパルスを足し、幾何は後のもので上書き**する。
+// 同じペアが複数のサブステップで出たらインパルスを足し、幾何は後のもので上書きする。
 // どちらも key 昇順なので線形マージで済む (順序が結果のビットを決めるので手順は固定)
 void MergeSubstepContacts(const std::vector<SolidContact>& sub, std::vector<SolidContact>& acc)
 {
@@ -1047,10 +991,8 @@ void MergeSubstepShapeImpulses(const std::vector<ShapeImpulse>& sub, std::vector
 
 // ---- CCD (M59j) ----
 
-// 移動体を掃引するときの**外接球半径**。box / capsule では真の掃引形状より大きいので
-// TOI は手前に出る = 「貫通しない」側へ倒れている (保守的で安全な向きの誤差)。
-// 手前で止まったぶんは、速度が落ちて起動しきい値を外れた次サブステップ以降に
-// 通常の離散ソルバが詰める
+// 移動体を掃引するときの外接球半径。box / capsule では真の形状より大きい = TOI は手前に出る
+// (貫通しない側の誤差。手前で止まったぶんは離散ソルバが詰める)
 float CcdBoundingRadius(const ShapePose& p)
 {
     if (p.shape == collidershape::kSphere) {
@@ -1070,20 +1012,15 @@ float CcdBoundingRadius(const ShapePose& p)
     return 0.0f; // mesh / terrain は動的ボディになれない (収集時に col が外れている)
 }
 
-// 外接球を (ox,oy,oz) から方向 (dx,dy,dz) へ maxDist まで掃引し、target に最初に触れる
-// 距離を返す。相手が sphere/capsule なら「半径を radius だけ膨らませた形状へのレイ」の
-// 解析解、box/mesh/terrain なら DistanceToShape の保守的前進 —
-// SphereCastWorld (PhysicsQueries.cpp) と同じ 2 本立て。
-// ★SphereCastWorld をそのまま呼べない: あちらは WorldMatrixComponent 基準で、
-//   TransformSystem がまだ走っていないこの時点では **1 tick 古い**。おまけにトリガーも
-//   拾うしスリープ/kinematic の区別も持たない。掃引の材料はソルバが握っている
-//   bodies[] の pose でなければならない
+// 外接球を (ox,oy,oz) から方向 (dx,dy,dz) へ maxDist まで掃引し、target に最初に触れる距離を返す。
+// sphere/capsule は「半径を膨らませた形状へのレイ」の解析解、box/mesh/terrain は DistanceToShape の
+// 保守的前進 (SphereCastWorld と同じ 2 本立て)。
+// ★SphereCastWorld は呼ばない (WorldMatrix 基準 = この時点では 1 tick 古い)。bodies[] の pose で掃引する
 bool CcdSweepTarget(const ShapePose& target, float ox, float oy, float oz, float dx, float dy,
                     float dz, float radius, float maxDist, float& outT, float& onx, float& ony,
                     float& onz, float& opx, float& opy, float& opz)
 {
-    // ★既に触れている相手は掃引しない。離散ソルバが解いている最中のペアで TOI=0 を
-    //   拾うと、壁沿いに高速で滑っているボディがその場に凍りつく
+    // ★既に触れている相手は掃引しない (TOI=0 を拾うと壁沿いに滑るボディがその場に凍りつく)
     if (shapes::DistanceToShape(target, ox, oy, oz) - radius <= kCcdTouchEps) {
         return false;
     }
@@ -1222,9 +1159,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
     if (xpbd) {
         xpbd->Sync(world);
     }
-    // M60'c: 池ごとの導出パラメータ (compliance / damping) の引き先。Sync 直後なので
-    // owner は必ず生きている。**池に値をキャッシュしない** — 正本はコンポーネント 1 つで、
-    // 毎 tick 読むから snapshot 復元後も何もしなくて済む
+    // M60'c: 池ごとの導出パラメータ (compliance / damping) の引き先。Sync 直後なので owner は
+    // 必ず生きている。池に値をキャッシュしない (正本はコンポーネント。snapshot 復元後も何もしなくて済む)
     std::vector<const RopeComponent*> xpbdParams;
     if (xpbd && !xpbd->Pools().empty()) {
         xpbdParams.reserve(xpbd->Pools().size());
@@ -1238,8 +1174,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
     // M94a: plane2D の剛体 / oneWay のコライダーが 1 つでも居るか。居なければ該当の帯ごと通らない
     bool anyPlane2D = false;
     bool anyOneWay = false;
-    // M60g1: **存在ゲート**。RagdollComponent が 1 つも無ければ部位の探索ごと通らない
-    // (既存シーンは以降の分岐を 1 つも踏まない = ビット同一)
+    // M60g1: 存在ゲート。RagdollComponent が 1 つも無ければ部位の探索ごと通らない (ビット同一)
     const bool anyRagdoll = ragdoll::AnyRagdoll(world);
     const ComponentTypeId dynReq[] = { RigidbodyComponent::sTypeId, LocalTransform::sTypeId };
     world.ForEachArchetype(dynReq, [&](Archetype& arch) {
@@ -1252,10 +1187,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             }
             auto* rb = static_cast<RigidbodyComponent*>(arch.GetPtr(ri, row));
             auto* lt = static_cast<LocalTransform*>(arch.GetPtr(li, row));
-            // M60g1: 休止中のラグドールの骨は kinematic 扱い (アニメが LocalTransform を
-            // 握っている)。**分岐ゲート**で書く — 「係数 0 を掛ける」形にすると -0.0f 化けで
-            // ワールドハッシュが動く (M59f1-5)。ラグドール非所持シーンは
-            // anyRagdoll が false でルックアップごと飛ぶので fp 演算はゼロ
+            // M60g1: 休止中のラグドールの骨は kinematic 扱い (アニメが LocalTransform を握っている)。
+            // ★分岐ゲートで書く —「係数 0 を掛ける」形にすると -0.0f 化けでワールドハッシュが動く
             const bool held = anyRagdoll && ragdoll::IsPartHeld(world, e);
             const bool kinematic = rb->isKinematic || held;
             Body b;
@@ -1291,13 +1224,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             b.wy = rb->angularVelocity.y;
             b.wz = rb->angularVelocity.z;
             if (held) {
-                // ★速度を 0 へ落とす。落とさないと「前回作動していたときの速度」が残った
-                //   まま kinematic として振る舞い、**アニメで固定されているはずの骨が
-                //   ぶつかった相手を突き飛ばす**。さらに active を true へ戻した瞬間に
-                //   その古い速度で弾け飛ぶ。
-                // ★rb 側にも書く — 休止中は書き戻しが走らない (invMass==0) ので、
-                //   作業コピーだけ 0 にしても古い値がコンポーネントに残り続ける。
-                //   代入であって演算ではないので -0.0f 化け (M59f1-5) は起きない
+                // ★速度を 0 へ落とす (残すと固定中の骨が相手を突き飛ばし、active 復帰の瞬間に弾け飛ぶ)。
+                //   rb 側にも書く — 休止中は書き戻しが走らない (invMass==0)。代入なので -0.0f 化けは無い
                 b.vx = 0.0f; b.vy = 0.0f; b.vz = 0.0f;
                 b.wx = 0.0f; b.wy = 0.0f; b.wz = 0.0f;
                 rb->velocity = { 0.0f, 0.0f, 0.0f };
@@ -1326,10 +1254,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                     }
                 }
             }
-            // コライダーがあり isTrigger==0 ならソリッド (衝突解決に参加)。
-            // M41: メッシュ (shape=3) は静的/kinematic 専用 — 動的剛体では無視する
-            // (慣性テンソルを定義しないため。kinematic は invMass=0 なので許可)
-            // コライダー取得は質量計算より前 (M59a2: 質量導出が形状体積を要る)
+            // コライダーがあり isTrigger==0 ならソリッド。メッシュ (shape=3) は静的/kinematic 専用で
+            // 動的剛体では無視する (慣性を定義しない)。取得は質量計算より前 (質量導出が体積を要る)
             auto* col = world.GetComponent<ColliderComponent>(e);
             if (col && col->shape == collidershape::kMesh && !kinematic) {
                 col = nullptr;
@@ -1349,15 +1275,13 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             b.invMass = kinematic ? 0.0f : (1.0f / mass);
             b.restitution = SelectRestitution(col, rb, mat);
             b.freezeRot = rb->freezeRotation || kinematic;
-            // M59f1: ジャイロ項と質量中心オフセット。**どちらも既定は無効**で、
-            // 無効のあいだは以降の分岐が全て従来側へ落ちる (ビット同一)
+            // M59f1: ジャイロ項と質量中心オフセット。どちらも既定は無効 (無効なら従来側 = ビット同一)
             b.gyro = rb->gyroscopic;
             if (rb->compoundColliders) {
                 anyCompound = true; // M60e: 1 個も無ければ子形状の探索ごと通らない
             }
-            // M59h: 眠っているボディは**不動として収集する**。ブロードフェーズには残る
-            // (残さないと起きているボディがすり抜ける) が、重力・積分・書き戻しは
-            // invMass==0 の既存分岐でそのまま外れる
+            // M59h: 眠っているボディは不動として収集する。ブロードフェーズには残す
+            // (残さないと起きているボディがすり抜ける)
             b.awakeInvMass = b.invMass;
             b.awakeFreezeRot = b.freezeRot;
             if (rb->isSleeping && !kinematic) {
@@ -1393,8 +1317,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
     });
 
     // ---- 複合コライダー (M60e) の材料 ----
-    // ★**存在ゲート**: `compoundColliders` を立てた剛体が 1 個も無ければ anyCompound が
-    //   false のままで、静的コライダーの祖先探索も合成もまるごと通らない
+    // 存在ゲート: compoundColliders を立てた剛体が 1 個も無ければ祖先探索も合成も通らない
     struct CompoundShape {
         const ColliderComponent* col = nullptr;
         EntityID owner;                           // 集約先の剛体 (並べ替えのキー)
@@ -1450,10 +1373,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             }
             auto* lt = static_cast<const LocalTransform*>(arch.GetPtr(li, row));
             // ---- 複合コライダーへの吸収 (M60e) ----
-            // ★**ここで拾った子は静的ボディにしない** — 両方で収集すると同じ形状が
-            //   「剛体の一部」と「独立した静止壁」の二重人格になり、自分自身と衝突する。
-            //   集約先は AeroSurface (M59d) と同じ「最も近い Rigidbody 祖先」。
-            //   その祖先が compoundColliders を立てていなければ従来どおり静的のまま
+            // ★ここで拾った子は静的ボディにしない (両方で収集すると自分自身と衝突する)。
+            //   集約先は「最も近い Rigidbody 祖先」。それが compoundColliders を立てていなければ静的のまま
             if (anyCompound) {
                 EntityID cowner = kNullEntity;
                 for (EntityID cur = world.GetParent(e); !cur.IsNull(); cur = world.GetParent(cur)) {
@@ -1657,9 +1578,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
         }
     });
 
-    // chars が空なら従来の分岐と同一 = 既存シーンはビット同一パス。
-    // M60'c: 変形体の池が生きていれば剛体ゼロでも substep を回す (ロープだけのシーン) —
-    // ここで帰ると Sync だけ走って粒子が永遠に落ちない。池が空なら条件は従来と同値
+    // M60'c: 変形体の池が生きていれば剛体ゼロでも substep を回す (ロープだけのシーン)
     if (bodies.empty() && chars.empty() && (xpbd == nullptr || xpbd->Pools().empty())) {
         return;
     }
@@ -1786,9 +1705,9 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
     }
 
     // ---- 複合コライダーの合成 (M60e) ----
-    // ★**bodies の並べ替えのあと**にやる — subFirst/subCount は並べ替え後の添字で持つ。
-    // ★子形状の順序は (親 index, 子 index) 昇順で明示的に固定する。慣性の足し算は fp なので
-    //   順序が結果のビットを決める (アーキタイプの走査順に依存させてはいけない)。
+    // ★bodies の並べ替えのあとにやる (subFirst/subCount は並べ替え後の添字)。
+    // ★子形状の順序は (親 index, 子 index) 昇順で固定する。慣性の足し算は fp なので順序が
+    //   結果のビットを決める (アーキタイプの走査順に依存させない)
     if (!compoundShapes.empty()) {
         std::sort(compoundShapes.begin(), compoundShapes.end(),
                   [](const CompoundShape& a, const CompoundShape& b) {
@@ -1816,7 +1735,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             body->subFirst = static_cast<int32_t>(ci0);
             body->subCount = static_cast<int32_t>(ci1 - ci0);
             body->solid = true; // 自分にコライダーが無くても複合は衝突面を持つ (ownShape は別)
-            // 子の配置を**剛体ローカル**へ畳む。以降はサブステップごとにここから組み直す
+            // 子の配置を剛体ローカルへ畳む。以降はサブステップごとにここから組み直す
             const float iqx = -body->qx, iqy = -body->qy, iqz = -body->qz, iqw = body->qw;
             for (size_t k = ci0; k < ci1; ++k) {
                 CompoundShape& cs = compoundShapes[k];
@@ -1827,7 +1746,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                 QuatMul(iqx, iqy, iqz, iqw, cs.wqx, cs.wqy, cs.wqz, cs.wqw, cs.lqx, cs.lqy, cs.lqz,
                         cs.lqw);
             }
-            // 材料 / レイヤーは **body 単位のまま** (v1)。親にコライダーが無ければ最初の子から採る
+            // 材料 / レイヤーは body 単位のまま (v1)。親にコライダーが無ければ最初の子から採る
             if (!body->ownShape) {
                 const ColliderComponent* fc = compoundShapes[ci0].col;
                 const PhysMat* fmat = physmat::Resolve(fc->physMaterial);
@@ -1840,15 +1759,11 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                 body->mask = fc->mask;
             }
             // ---- 質量中心と慣性 ----
-            // ★M59f1 の「形状から導いた対角慣性を平行軸で移し替えない」は**単一形状の話**。
-            //   複合では質量分布が実際に分かっているので移し替えが正当 — 意図的な非対称。
-            // ★合成すると必ず非対角が出る (L 字がその典型) ので、対角しか持てない
-            //   InvInertiaWorld ではなく **3x3 フルテンソル**を局所で持ち、毎サブステップ
-            //   B·I⁻¹·Bᵀ でワールドへ回す。
-            // 形状の中心は pose の原点 (box / 球 / カプセルはいずれも原点対称)。
-            // ★凸包 (shape=5) だけは原点非対称: FillConvexShapeMass が実体積・実重心・
-            //   フルテンソルに差し替える (M60f の単体ボディ経路と同じ ConvexMassProperties)。
-            //   子形状の数に上限は無い (旧 kMaxCompoundShapes=16 の固定配列を撤廃、sub-05)
+            // 複合は質量分布が分かっているので平行軸で移し替える (単一形状の M59f1 とは意図的に非対称)。
+            // 合成すると非対角が出るので 3x3 フルテンソルを局所で持ち、毎サブステップ B·I⁻¹·Bᵀ で
+            // ワールドへ回す。形状の中心は pose の原点 (box / 球 / カプセルは原点対称)。
+            // ★凸包 (shape=5) だけは原点非対称: FillConvexShapeMass が実体積・実重心・フルテンソルに
+            //   差し替える (単体ボディ経路と同じ ConvexMassProperties)。子形状の数に上限は無い
             shapeMassBuf.clear();
             if (body->ownShape) {
                 ShapeMassEntry e;
@@ -1880,7 +1795,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                 vtot += shapeMassBuf[k].vol;
             }
             if (vtot > 1e-12f && body->invMass > 0.0f && !body->freezeRot) {
-                // 体積加重の重心。**明示指定の centerOfMass があればそちらが勝つ** (既存規約)
+                // 体積加重の重心。明示指定の centerOfMass があればそちらが勝つ
                 if (!body->hasCom) {
                     float mx = 0.0f, my = 0.0f, mz = 0.0f;
                     for (int k = 0; k < nshape; ++k) {
@@ -1944,11 +1859,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
     }
 
     // ---- 凸包 (M60f) の質量中心と慣性 ----
-    // 単一形状だが**慣性は一般に非対角**なので、複合 (M60e) と同じフル 3x3 経路へ載せる。
-    // M59f1-5 の「形状から導いた対角慣性を移し替えない」は原点対称な box/球/カプセルの話で、
-    // 凸包は質量分布が実際に分かっているので複合と同じ扱いが正当 (意図的な非対称)。
-    // ★複合の子として集約された凸包はここへ来ない (subCount > 0 は上のブロックが済ませて
-    //   いる) — 二重に慣性を組むと後勝ちで静かに壊れる
+    // 単一形状だが慣性は一般に非対角なので、複合 (M60e) と同じフル 3x3 経路へ載せる。
+    // ★複合の子として集約された凸包はここへ来ない (subCount > 0)。二重に組むと後勝ちで静かに壊れる
     for (Body& b : bodies) {
         if (!b.rb || b.subCount > 0 || !b.ownShape || !b.col
             || (b.col->shape != collidershape::kConvex && b.col->shape != collidershape::kPolygon2D)) {
@@ -1968,8 +1880,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
         if (!(vol > 1e-12f)) {
             continue;
         }
-        // 重心は凸包の実体積重心。**明示指定の centerOfMass があればそちらが勝つ**
-        // (M60e と同じ既存規約)。0 の判定は分岐ゲートで書く (M59f1-4)
+        // 重心は凸包の実体積重心 (明示指定の centerOfMass が勝つ)。★0 の判定は分岐ゲートで書く
         if (!b.hasCom && (com.x != 0.0f || com.y != 0.0f || com.z != 0.0f)) {
             b.comLx = com.x;
             b.comLy = com.y;
@@ -1978,8 +1889,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
         }
         const float mass = 1.0f / b.invMass;
         const float s = mass / vol; // 密度 1 の積分値を実質量へ
-        // ConvexMassProperties が返すのは**凸包重心まわり**。ボディの重心が明示指定で
-        // ずれている場合だけ平行軸で移す (一致していれば dv = 0 で恒等)
+        // ConvexMassProperties が返すのは凸包重心まわり。明示指定でずれている場合だけ平行軸で移す
         const float dv[3] = { com.x - b.comLx, com.y - b.comLy, com.z - b.comLz };
         const float d2 = dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2];
         float Isum[3][3];
@@ -2020,8 +1930,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
     }
 
     // ---- CCD の有無 (M59j) ----
-    // 1 個も居なければ掃引パスごと通らない = 既存シーンは fp 演算が 1 回も増えない。
-    // Rigidbody.ccd は tick 中に変わらないので、サブステップの外で 1 回だけ見ればよい
+    // 1 個も居なければ掃引パスごと通らない (存在ゲート)。tick 中に変わらないので 1 回だけ見る
     bool anyCcd = false;
     for (const Body& b : bodies) {
         if (b.rb && b.rb->ccd && b.solid) {
@@ -2031,16 +1940,13 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
     }
 
     // ---- 関節の収集 (M60a) ----
-    // **1 tick に 1 回だけ**。「誰と誰を繋ぐか」はサブステップで変わらないし、島と起床の
-    // 配線にも同じ表を使い回す。行そのものは姿勢が動くのでサブステップごとに作り直す。
-    // 1 個も無ければ以降の関節帯は全て空ループ = 既存シーンは fp 演算が 1 回も増えない
+    // 1 tick に 1 回だけ (島と起床の配線にも同じ表を使う)。行そのものは姿勢が動くので
+    // サブステップごとに作り直す。1 個も無ければ以降の関節帯は全て空ループ
     std::vector<JointLink> jointLinks;
     // M60j: 接触を作らないボディ対の表 ((小 index << 32) | 大 index、昇順・重複なし)。
-    // ブロードフェーズの候補キーと**同じ組み方**なので、そのまま二分探索で引ける。
-    // 空のあいだはフィルタ帯ごと素通り = disableCollision を使わないシーンは無コスト
+    // ブロードフェーズの候補キーと同じ組み方なので二分探索で引ける
     std::vector<uint64_t> jointNoCollide;
-    // 不動アンカー用の番人ボディ。invMass 0 / invI 零行列なので、行の適用も有効質量も
-    // 「何も起きない」へ自然に落ちる (-1 の分岐をソルバの各段に撒かないための作り)
+    // 不動アンカー用の番人ボディ (invMass 0 / invI 零行列 = 行の適用が「何も起きない」へ落ちる)
     Body worldAnchorBody;
     {
         const ComponentTypeId jReq[] = { JointComponent::sTypeId, LocalTransform::sTypeId };
@@ -2099,7 +2005,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             }
             const EntityID other = l.jc->connectedEntity;
             if (other.IsNull()) {
-                // ★相手が null のときだけ connectedAnchor は**ワールド座標**
+                // ★相手が null のときだけ connectedAnchor はワールド座標
                 l.wbx = l.jc->connectedAnchor.x;
                 l.wby = l.jc->connectedAnchor.y;
                 l.wbz = l.jc->connectedAnchor.z;
@@ -2117,8 +2023,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             if (l.ai < 0 && l.bi < 0) {
                 continue; // 両側とも不動アンカー = 拘束する相手が居ない
             }
-            // リミットのしきい値を先に落としておく (M60c)。**存在ゲート**なので
-            // useLimit が false のシーンでは 1 回も三角関数を通らない
+            // リミットのしきい値を先に落としておく (M60c。useLimit が false なら三角関数を通らない)
             if (l.jc->useLimit && l.jc->limitMin <= l.jc->limitMax) {
                 l.limitOn = true;
                 constexpr float kDeg2Rad = 3.14159265f / 180.0f;
@@ -2136,17 +2041,14 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                     l.sinSwing = std::sin(sw);
                     l.cosSwing = std::cos(sw);
                 }
-                // Slider (ty == 3) の limitMin/Max は**メートル**なので変換しない
+                // Slider (ty == 3) の limitMin/Max はメートルなので変換しない
             }
             jointLinks[w++] = l;
         }
         jointLinks.resize(w);
         // ---- 接触を外すペアの表を作る (M60j) ----
-        // ★**ここで作る** (サブステップの中ではない) — 「誰と誰が繋がっているか」は
-        //   1 tick のあいだ変わらないし、body index も tick 頭に確定しているため。
-        // ★不動アンカー側 (ai < 0 / bi < 0) は相手のボディが居ないので何も外せない。
-        //   逆に**静的コライダーは bodies に居る**ので、塔にヒンジで留めた桟橋のように
-        //   「動かない相手との食い込み」もここで外れる (M60i の桟橋がまさにこの形)
+        // tick 頭に 1 回だけ作る (繋がりも body index も tick 中は変わらない)。
+        // 不動アンカー側 (ai < 0 / bi < 0) は外せない。静的コライダーは bodies に居るので外れる
         for (const JointLink& l : jointLinks) {
             if (!l.jc->disableCollision || l.ai < 0 || l.bi < 0) {
                 continue;
@@ -2156,8 +2058,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             jointNoCollide.push_back((ja < jb) ? ((ja << 32) | jb) : ((jb << 32) | ja));
         }
         if (!jointNoCollide.empty()) {
-            // 二分探索の前提を作る。同じ 2 体を複数の関節が繋ぐことは (1 エンティティ 1
-            // 関節でも中間体を挟めば) 起こりうるので unique も掛ける
+            // 二分探索の前提を作る (同じ 2 体を複数の関節が繋ぎうるので unique も掛ける)
             std::sort(jointNoCollide.begin(), jointNoCollide.end());
             jointNoCollide.erase(std::unique(jointNoCollide.begin(), jointNoCollide.end()),
                                  jointNoCollide.end());
@@ -2222,7 +2123,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
         }
     };
     // 位置補正パスで姿勢のずれを戻す (M60b。M60c のリミットも同じ口を使う)。
-    // 引数 e は「**B が e だけ余分に回っている**」というワールドの回転ベクトルで、
+    // 引数 e は「B が e だけ余分に回っている」というワールドの回転ベクトルで、
     // A を +e 側 / B を -e 側へ寄せると 0 になる。分配の重みは n·I⁻¹·n (方向ごとの回しやすさ)
     auto applyJointAngular = [&bodies](const JointLink& l, float ex, float ey, float ez) {
         const float l2 = ex * ex + ey * ey + ez * ez;
@@ -2251,11 +2152,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
         }
     };
     // ---- ボディの形状を列挙する (M60e) ----
-    // ★**非複合は「自分の pose 1 個」= 従来の経路そのまま**。下のループは 1 回だけ回り、
-    //   渡す pose も従来と同じ b.pose なので、既存シーンの CollideManifold の呼び出し列は
-    //   1 つも変わらない (fp 演算も 1 つ増えない)。
-    // ★複合で自分のコライダーが無い剛体は b.pose が「形状としては空」なので、
-    //   **ownShape で判定する** — pose.shape を見ると球 (既定) として当たってしまう
+    // 非複合は「自分の pose 1 個」= 従来の経路そのまま (CollideManifold の呼び出し列は不変)。
+    // ★自分の形状の有無は ownShape で判定する (pose.shape を見ると既定の球として当たってしまう)
     auto forEachShape = [&compoundShapes](const Body& b, auto&& fn) {
         if (b.ownShape) {
             fn(BodyCollisionPose(b));
@@ -2264,12 +2162,10 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             fn(compoundShapes[static_cast<size_t>(b.subFirst + k)].pose);
         }
     };
-    // ボディを並進だけ動かす (位置補正用)。**複合の子形状の pose も同じだけ動かす** —
-    // 子形状はサブステップ先頭で親から組んだあと固定なので、親の pose だけ動かすと
-    // 子形状は古い位置で貫通を測り続け、同じ貫通を「接地した子形状の数 × 反復回数」ぶん
-    // 押し出して剛体を持ち上げる (破壊物が床で異常に跳ねた原因)。並進は形状の向き・寸法に
-    // 触らないので、組み直さず原点をずらすだけで厳密。子形状を持たないボディは従来の
-    // 3 行と同じ演算になる
+    // ボディを並進だけ動かす (位置補正用)。★複合の子形状の pose も同じだけ動かす
+    // (子形状はサブステップ先頭で組んだあと固定。親だけ動かすと子形状が古い位置で同じ貫通を測り続け、
+    // 接地した子形状の数 × 反復回数ぶん押し出して剛体が跳ねる)。並進は向き・寸法に触らないので原点を
+    // ずらすだけで厳密。子形状を持たないボディは従来の 3 行と同じ演算
     auto translateBody = [&compoundShapes](Body& b, float dx, float dy, float dz) {
         b.pose.px += dx;
         b.pose.py += dy;
@@ -2281,7 +2177,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             sp.pz += dz;
         }
     };
-    // 形状ペアの総当たり。複合 × 複合でも「同じボディペア」として扱うのが要点 (決定台帳)
+    // 形状ペアの総当たり。複合 × 複合でも「同じボディペア」として扱う
     auto forEachShapePair = [&forEachShape](const Body& A, const Body& B, auto&& fn) {
         forEachShape(A, [&](const ShapePose& pa) {
             forEachShape(B, [&](const ShapePose& pb) { fn(pa, pb); });
@@ -2305,15 +2201,13 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
         });
     };
     std::vector<ConstraintBlock> jointBlocks; // サブステップごとに作り直す (capacity は使い回す)
-    // ---- 破断の集計 (M60d): 関節 1 個につき 線形 3 + 角 3 の**力積ベクトル** ----
-    // ★**tick 全体**で溜める (サブステップをまたぐ) — こうすると「その tick に関節が
-    //   受け止めた力積 ÷ dt = 平均反力」になり、**substeps を変えても閾値が動かない**。
-    // ★ベクトルで足すのが正 — ブロックごとに |λ| を足すと、押しと引きが打ち消し合う
-    //   場面で反力を過大評価する。ブロックの d は正規直交なので Σλ·d がそのまま力積
+    // ---- 破断の集計 (M60d): 関節 1 個につき 線形 3 + 角 3 の力積ベクトル ----
+    // ★tick 全体で溜める (力積 ÷ dt = 平均反力 = substeps を変えても閾値が動かない)。
+    // ★ベクトルで足す (|λ| を足すと押しと引きが打ち消し合う場面で過大評価する)
     std::vector<float> breakImpulse;
     bool anyBreakable = false;
     for (const JointLink& l : jointLinks) {
-        // **分岐ゲート**: 破断を設定していない関節しか無いシーンでは集計を 1 回も回さない
+        // 分岐ゲート: 破断を設定していない関節しか無いシーンでは集計を回さない
         if (l.jc->breakForce > 0.0f || l.jc->breakTorque > 0.0f) {
             anyBreakable = true;
             break;
@@ -2324,14 +2218,11 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
     }
 
     // ---- 車輪の配線 (M60h1): レイキャストサスペンション ----
-    // **1 tick に 1 回**。取り付け点とサスの向きは「車体から見れば動かない」ので、ここで
-    // **剛体ローカルへ畳んで**おき、サブステップごとに今の姿勢から組み直す
-    // (M60e の複合子形状とまったく同じ流儀)。
-    // ★畳む材料に LocalTransform を使えるのはこの位置だけ — サブステップが 1 回でも
-    //   回れば bodies[].pose が動いてしまい、LocalTransform (tick 頭のまま) と食い違う。
-    // ★力の入れ先は「最も近い Rigidbody 祖先」だが、**構造だけで決める** (rb の有無)。
-    //   AeroSurface (M59d) は invMass > 0 まで条件に入れて上へ探し続けるが、それを真似ると
-    //   車体が眠っているあいだだけ**祖父の剛体へ力が飛ぶ**。動的かどうかはサブステップ側で見る
+    // 1 tick に 1 回。取り付け点とサスの向きを剛体ローカルへ畳んでおき、サブステップごとに
+    // 今の姿勢から組み直す (M60e の複合子形状と同じ流儀)。
+    // ★畳む材料に LocalTransform を使えるのはこの位置だけ (サブステップが回ると pose と食い違う)。
+    // ★力の入れ先 = 最も近い Rigidbody 祖先。rb の有無だけで決める (invMass > 0 を条件に入れると
+    //   車体が眠っているあいだだけ祖父の剛体へ力が飛ぶ)
     struct WheelLink {
         EntityID owner;
         WheelComponent* wc = nullptr;
@@ -2344,12 +2235,12 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
         float impulse = 0.0f;
         float rx = 0, ry = 0, rz = 0;
         float ux = 0, uy = 0, uz = 0;
-        // ---- タイヤ (M60h2)。**veh == nullptr なら以下は 1 つも触らない** ----
+        // ---- タイヤ (M60h2)。veh == nullptr なら以下は 1 つも触らない ----
         VehicleComponent* veh = nullptr;   // 車体に付いた運転入力 (無ければタイヤ力なし)
         float lfx = 0, lfy = 0, lfz = 1;   // 車輪の前方向 (剛体ローカル、単位)
         float steerAngle = 0.0f;           // 今 tick の切れ角 [rad] (tick 中は不変)
         float steerSin = 0.0f, steerCos = 1.0f; // その sin/cos (サブステップで三角関数を呼ばない)
-        bool hasTangent = false;           // 接線方向の力積を出したか (**分岐ゲート**)
+        bool hasTangent = false;           // 接線方向の力積を出したか (分岐ゲート)
         float tjx = 0, tjy = 0, tjz = 0;   // 接線方向の力積 (駆動 / 制動 / 横力の合成)
         float spin = 0.0f;                 // この tick に転がった角度 [rad] (サブステップで累積)
     };
@@ -2386,8 +2277,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             }
             const auto* wlt = (l.bi >= 0) ? world.GetComponent<LocalTransform>(l.owner) : nullptr;
             if (!wlt) {
-                // 行き先が無い車輪 = 何もしないが、**出力は倒しておく**。前 tick の
-                // 「接地していた」が残ると、車体を消しただけで isGrounded が凍る
+                // 行き先が無い車輪 = 何もしないが、出力は倒しておく (残すと isGrounded が凍る)
                 l.wc->isGrounded = false;
                 l.wc->compression = 0.0f;
                 continue;
@@ -2405,8 +2295,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             QuatRotate(iqx, iqy, iqz, iqw, wpos.x - A.pose.px, wpos.y - A.pose.py,
                        wpos.z - A.pose.pz, l.lpx, l.lpy, l.lpz);
             QuatRotate(iqx, iqy, iqz, iqw, dwx, dwy, dwz, l.ldx, l.ldy, l.ldz);
-            // 正規化。レイの t を**距離として**読む以上、合成の丸めで 1 からずれた長さは
-            // そのまま沈み込みの誤差になる
+            // 正規化 (レイの t を距離として読むので、長さのずれがそのまま沈み込みの誤差になる)
             const float dl2 = l.ldx * l.ldx + l.ldy * l.ldy + l.ldz * l.ldz;
             if (dl2 < 1e-12f) {
                 l.wc->isGrounded = false;
@@ -2417,14 +2306,11 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             l.ldx *= dinv;
             l.ldy *= dinv;
             l.ldz *= dinv;
-            // 出力の初期値は**前 tick の値**。車体が眠っているあいだサスは何も測らないので、
-            // そのまま書き戻すことで「眠った瞬間の接地状態」が凍る (下の invMass 分岐)
+            // 出力の初期値は前 tick の値 (車体が眠っているあいだは眠った瞬間の接地状態を保つ)
             l.grounded = l.wc->isGrounded;
             l.compression = l.wc->compression;
-            // ---- タイヤ (M60h2): **車体に Vehicle が付いているときだけ** ----
-            // ★探すのは「力を入れる剛体と同じエンティティ」1 箇所だけ。祖先を辿らないのは、
-            //   車体が決まった時点で車両も決まるべきだから (辿ると中間に置いた Vehicle が
-            //   別の剛体の車輪を動かすという読めない配線が作れてしまう)
+            // ---- タイヤ (M60h2): 車体に Vehicle が付いているときだけ ----
+            // 探すのは「力を入れる剛体と同じエンティティ」1 箇所だけ (祖先を辿らない)
             l.veh = world.GetComponent<VehicleComponent>(A.entity);
             if (l.veh) {
                 // 前方向 = 車輪エンティティのローカル +Z (ワールド → 剛体ローカルへ畳む)
@@ -2439,8 +2325,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                     l.lfx *= finv;
                     l.lfy *= finv;
                     l.lfz *= finv;
-                    // 切れ角は **tick 中に変わらない**ので sin/cos をここで 1 回だけ作る
-                    // (M60c のリミット角と同じ流儀 — サブステップの中で三角関数を呼ばない)
+                    // 切れ角は tick 中に変わらないので sin/cos をここで 1 回だけ作る
                     constexpr float kDeg2Rad = 3.14159265f / 180.0f;
                     float st = l.veh->steer;
                     if (st > 1.0f) { st = 1.0f; } else if (st < -1.0f) { st = -1.0f; }
@@ -2457,8 +2342,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
 
     // ---- サブステップ (M59g2) ----
     // 1 tick を substeps 回に割って「積分 → 制約生成 → 解決 → 位置補正 → 前進」を繰り返す。
-    // 反復回数を増やすより効く — 接触が生まれてから解かれるまでの時間が短くなるので、
-    // 反発の頂点保存も貫通も改善する。**env が無ければ 1** (存在ゲート)。
+    // env が無ければ 1 (存在ゲート)
     int substeps = 1;
     if (env) {
         substeps = env->substeps;
@@ -2469,9 +2353,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
         }
     }
     const float h = dt / static_cast<float>(substeps);
-    // 反発の速度閾値は「重力が 1 ステップで与える速度の ~2 倍」という設計 (kGravity の
-    // すぐ上のコメント参照)。刻みが細かくなれば閾値も比例して下げないと、
-    // サブステップを増やすほど跳ねなくなるという逆転が起きる
+    // 反発の速度閾値は「重力が 1 ステップで与える速度の ~2 倍」。★刻みに比例して下げる
+    // (下げないとサブステップを増やすほど跳ねなくなる)
     const float restitutionVelThreshold = kRestitutionVelThreshold * (h / dt);
     std::vector<SolidContact> subContacts; // サブステップ 1 回ぶんの接触 (合算前)
     std::vector<ShapeImpulse> subShapeImpulses; // sub-05: 同上の形状単位版 (outShapeImpulses 用)
@@ -2480,11 +2363,9 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
     std::vector<xpbd::WorldShape> xpbdShapes;
     std::vector<xpbd::ParticleContact> xpbdContacts;
     // ---- XPBD 終端アタッチの解決と焼き込み (M60'd) ----
-    // connectedEntity → bodies の添字を tick 頭に 1 回引く (bodies は index 昇順ソート済 =
-    // 関節/車輪の findBodyIndex と同じ二分探索)。**初回解決の tick** に末尾粒子の現在位置を
-    // 剛体の質量中心系ローカルへ焼く — 焼き込みは sim 状態 (Pool 側、XpbdBackend.h 参照)。
-    // 相手が消えた/死んだ/剛体でなくなったら attachValid=0 へ戻す = 「外すと自由落下」で、
-    // 後で繋ぎ直せばその時点の位置関係で焼き直される
+    // connectedEntity → bodies の添字を tick 頭に 1 回引く。初回解決の tick に末尾粒子の現在位置を
+    // 剛体の質量中心系ローカルへ焼く (焼き込みは sim 状態。XpbdBackend.h)。
+    // 相手が消えた/剛体でなくなったら attachValid=0 へ戻す (繋ぎ直せばその時点で焼き直す)
     std::vector<int32_t> xpbdAttachBody; // pools と同じ並び。-1 = アタッチ無し (tick 内のみ)
     if (xpbd && !xpbd->Pools().empty()) {
         std::vector<XpbdBackend::Pool>& pools = xpbd->PoolsForSnapshot();
@@ -2521,22 +2402,18 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             xpbdAttachBody[k] = attachIndex;
         }
     }
-    // M59h: 島 (union-find) の材料。最後のサブステップの候補ペアを使う — サブステップ
-    // ごとに作り直されるが、入眠判定は tick 末の速度で行うので最後のものが正しい
+    // M59h: 島 (union-find) の材料。最後のサブステップの候補ペアを使う (入眠判定は tick 末の速度)
     std::vector<uint64_t> islandPairs;
     for (int sub = 0; sub < substeps; ++sub) {
         profScope.emplace("phys.broad"); // 積分・外力もここに含める (5 区分の割り当て、上のコメント参照)
         // ---- 速度積分 (動的・非 kinematic のみ)。位置はまだ動かさない ----
-        // 「速度積分 → ソルバ → 位置積分」の順 (Box2D 流、M28b)。摩擦や法線インパルスで
-        // 静止した速度がそのまま位置積分に使われるため、静止接触の毎 tick クリープが出ない
+        // 「速度積分 → ソルバ → 位置積分」の順 (静止接触の毎 tick クリープが出ない)
         for (Body& b : bodies) {
             if (b.invMass == 0.0f || !b.rb) {
                 continue;
             }
-            // M59b: env は**存在ゲート**。不在なら従来式を 1 文字も変えずに通す。
-            // gravity=(0,-9.81,0) でも無条件のベクトル加算にすると vx += -0.0f * s * h が走り、
-            // vx が -0.0f のときに +0.0f へ化けてワールドハッシュが動く
-            // (= 「係数 0 なら中立」という値ゲートが float では成立しない理由。決定台帳 1)
+            // M59b: env は存在ゲート。★無条件のベクトル加算にしない — vx += -0.0f * s * h が
+            //   -0.0f を +0.0f へ化けさせてワールドハッシュが動く (値ゲートは float では成立しない)
             if (env) {
                 const float gs = b.rb->gravityScale;
                 b.vx += env->gravity.x * gs * h;
@@ -2547,8 +2424,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             } else if (!b.skipGravityY) {
                 b.vy += kGravity * b.rb->gravityScale * h;
             }
-            // ★減衰は**毎 tick の率**なのでサブステップごとに掛けてはいけない (N 乗になる)。
-            //   最初のサブステップで 1 回だけ適用する
+            // ★減衰は毎 tick の率なので最初のサブステップで 1 回だけ掛ける (毎回だと N 乗になる)
             if (sub == 0) {
                 float damp = 1.0f - b.rb->linearDamping;
                 if (damp < 0.0f) { damp = 0.0f; }
@@ -2562,7 +2438,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
         }
 
         // ---- XPBD 変形体: 重力 → 減衰 → 位置予測 (M60'c)。剛体の速度積分と同じ段 ----
-        // 池が無ければ 1 分岐で抜ける = 既存シーンはビット同一 (存在ゲート)
+        // 池が無ければ 1 分岐で抜ける (存在ゲート)
         if (xpbd && !xpbd->Pools().empty()) {
             const float gx = env ? env->gravity.x : 0.0f;
             const float gy = env ? env->gravity.y : kGravity;
@@ -2600,8 +2476,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             if (!b.freezeRot && b.invMass > 0.0f) {
                 if (b.fullInertia) {
                     // 複合 (M60e) / 凸包 (M60f) は局所の I⁻¹ (3x3 フル) を姿勢で回すだけ。
-                    // ★ジャイロ項 (M59f1) は**複合では効かない** — フルテンソルの ω×Iω が
-                    //   要るので、対角だけで近似すると黙って間違う。効かないほうがデバッグできる
+                    // ★ジャイロ項 (M59f1) はフルテンソルでは効かせない (対角近似は黙って間違う)
                     float bx[3], by[3], bz[3];
                     QuatBasis(b.qx, b.qy, b.qz, b.qw, bx, by, bz);
                     RotateTensor(bx, by, bz, b.invILocal, b.invI);
@@ -2641,8 +2516,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             }
         }
 
-        // ---- ConstantForce (M29a): 定常な力/トルク (M59g2 以降は h 刻みで積む)。opt-in — 非所持ボディは
-        //      ルックアップのみで fp 演算ゼロ = 既存シーンとビット同一 ----
+        // ---- ConstantForce (M29a): 定常な力/トルク (h 刻みで積む)。opt-in = 非所持は fp 演算ゼロ ----
         for (Body& b : bodies) {
             if (!b.rb || b.invMass == 0.0f) {
                 continue;
@@ -2672,8 +2546,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
         }
 
         // ---- 空力 (M59b): 等方抗力 / マグヌス / 角抗力。ConstantForce の直後 = 「その tick の
-        //      力を足し終えた速度」に効かせる。**AeroComponent 非所持ボディはルックアップのみで
-        //      fp 演算ゼロ** = 既存シーンとビット同一 (ConstantForce 帯と同じ opt-in の作り) ----
+        //      力を足し終えた速度」に効かせる。opt-in = AeroComponent 非所持は fp 演算ゼロ ----
         for (Body& b : bodies) {
             if (!b.rb || b.invMass == 0.0f) {
                 continue;
@@ -2682,16 +2555,14 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             if (!aero) {
                 continue;
             }
-            // 基準面積 = Cauchy の平均投影面積 x 演出用倍率。0 以下 (半径 0 / 面積倍率 0) は
-            // 空力が定義できないので項ごと落とす (入力だけに依存する決定論的分岐)
+            // 基準面積 = Cauchy の平均投影面積 x 演出用倍率。0 以下は項ごと落とす
             const float area = MeanProjectedAreaWorld(b.shapeCol, b.scale.x, b.scale.y, b.scale.z)
                              * aero->areaScale;
             if (area <= 0.0f) {
                 continue;
             }
             const float rho = env ? env->airDensity : kDefaultAirDensity;
-            // Cd: Aero の上書き (>0) → 材料の既定 → 球の 0.47。Cd は形状特性なので
-            // Aero 側が正で、材料値はあくまで既定 (PhysMatLibrary.h の換算表コメント参照)
+            // Cd: Aero の上書き (>0) → 材料の既定 → 球の 0.47
             float cd = aero->dragCoefficient;
             if (cd <= 0.0f) {
                 const PhysMat* mat = b.shapeCol ? physmat::Resolve(b.shapeCol->physMaterial) : nullptr;
@@ -2700,10 +2571,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             // 面積から作る等価半径 (球なら実半径に一致)。マグヌスと角抗力の「腕の長さ」
             const float rEq = std::sqrt(area / XM_PI);
             // ---- 並進: 風に対する相対速度に効かせ、最後に風を足し戻す ----
-            // ★両方 OFF のときは相対速度への往復自体を走らせない — v - w + w は float では
-            //   元の v に戻るとは限らず、「全部 OFF の Aero を付けただけで挙動が動く」を避ける。
-            // M59c: 面モデルを使うときは抗力を等方経路から外す (「抗力を出すか」= enableDrag と
-            //       「どう出すか」= surfaceModel の 2 段。マグヌスは常に等方経路のまま)
+            // ★両方 OFF のときは相対速度への往復自体を走らせない (v - w + w は float では v に戻らない)。
+            // M59c: 面モデルを使うときは抗力を等方経路から外す (マグヌスは常に等方経路)
             const bool isoDrag = aero->enableDrag && !aero->surfaceModel;
             if (isoDrag || aero->enableMagnus) {
                 const float wndX = env ? env->windVelocity.x : 0.0f;
@@ -2711,10 +2580,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                 const float wndZ = env ? env->windVelocity.z : 0.0f;
                 float rvx = b.vx - wndX, rvy = b.vy - wndY, rvz = b.vz - wndZ;
                 if (isoDrag) {
-                    // F = k |v| v (k = 0.5 rho Cd A) を**閉形式 implicit** で解く:
-                    //   v' = v / (1 + (k |v| / m) h)。除算のみなので k をいくら大きくしても
-                    //   符号が反転せず無条件安定 (陽的 v -= k|v|v/m h は簡単に発散する)。
-                    // 終端速度は mg = k v_t^2 → v_t = sqrt(mg/k) に収束する (selftest が断言)
+                    // F = k |v| v (k = 0.5 rho Cd A) を閉形式 implicit で解く (無条件安定):
+                    //   v' = v / (1 + (k |v| / m) h)。終端速度は v_t = sqrt(mg/k)
                     const float speed = std::sqrt(rvx * rvx + rvy * rvy + rvz * rvz);
                     if (speed > 0.0f) {
                         const float k = 0.5f * rho * cd * area;
@@ -2725,10 +2592,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                     }
                 }
                 if (aero->enableMagnus) {
-                    // F = S (omega x v_rel)、S = magnus * 0.5 rho A r。符号の確認:
-                    // +X へ進み +Y 軸まわりに回る球は omega x v = -Z を向く — +Z 側の表面が
-                    // 流れに逆らって動き圧力が上がる側なので、力は -Z で物理的に正しい
-                    // (PhysicsSelfTest がこの配置そのままで符号を断言する)
+                    // F = S (omega x v_rel)、S = magnus * 0.5 rho A r。符号: +X へ進み +Y 軸まわりに
+                    // 回る球の力は -Z (PhysicsSelfTest が断言)
                     float mx, my, mz;
                     Cross(b.wx, b.wy, b.wz, rvx, rvy, rvz, mx, my, mz);
                     const float sMag = aero->magnusCoefficient * 0.5f * rho * area * rEq;
@@ -2771,10 +2636,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                 ac.normalCoeff = cd * 0.5f;
                 ac.tangentCoeff = aero->skinFriction;
                 AeroAccum acm;
-                // ★M59f1: カーネルは「ap の原点まわり」で速度もトルクも組む。質量中心が
-                //   ずれているときは (a) 原点における速度 v - ω×com を渡し、
-                //   (b) 返ってきたトルクを τ - com×F で質量中心まわりへ移す。
-                //   これで面の速度 v + ω×(p - com) とモーメント腕の両方が正しくなる
+                // ★M59f1: カーネルは「ap の原点まわり」で組む。質量中心がずれているときは
+                //   原点における速度 v - ω×com を渡し、返ってきたトルクを τ - com×F で移す
                 float avx = b.vx, avy = b.vy, avz = b.vz;
                 if (b.hasCom) {
                     float wcx, wcy, wcz;
@@ -2822,10 +2685,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             }
 
             // ---- 角速度の二次抗力 (同じ閉形式 implicit) ----
-            // これが無いとマグヌスで回り始めた球が永遠に回り続ける (angularDamping は
-            // 非物理の定率なので、空力を使うシーンでは 0 にしてこちらへ寄せるのが推奨)。
-            // 慣性は invI の対角平均 = 逆テンソルの等方読み。freezeRot / kinematic は
-            // 零行列なので invIbar が 0 になり自然に無効化される
+            // これが無いとマグヌスで回り始めた球が永遠に回り続ける。慣性は invI の対角平均
+            // (freezeRot / kinematic は零行列なので自然に無効)
             if (aero->enableAngularDrag) {
                 const float invIbar = (b.invI[0][0] + b.invI[1][1] + b.invI[2][2]) / 3.0f;
                 const float wlen = std::sqrt(b.wx * b.wx + b.wy * b.wy + b.wz * b.wz);
@@ -2840,10 +2701,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             }
         }
 
-        // ---- 翼面 (M59d): 子エンティティに置いた翼パネルが「最も近い Rigidbody 祖先」へ
-        //      力とトルクを入れる。**子に置くことでレバー腕が生まれる**のが設計の核心 —
-        //      M59c で確かめたとおり、対称形状の幾何中心まわりのトルクは原理的に 0 で、
-        //      風見安定は圧力中心と質量中心のずれからしか出てこない ----
+        // ---- 翼面 (M59d): 子エンティティに置いた翼パネルが「最も近い動的 Rigidbody 祖先」へ
+        //      力とトルクを入れる (子に置くことでレバー腕が生まれる) ----
         {
             struct Panel {
                 EntityID owner;
@@ -2907,8 +2766,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                     ny *= ninv;
                     nz *= ninv;
                     // パネル点の速度 (親剛体の剛体運動) から見た相対風
-                    // M59f1: 腕は**質量中心から**測る。com は hasCom が false なら +0.0f
-                    // 固定なので、この 3 行は従来とビット同一のまま
+                    // M59f1: 腕は質量中心から測る (com は hasCom が false なら +0.0f 固定)
                     const float rx = wpos.x - body->pose.px - body->comx;
                     const float ry = wpos.y - body->pose.py - body->comy;
                     const float rz = wpos.z - body->pose.pz - body->comz;
@@ -2937,12 +2795,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                         ly *= linv;
                         lz *= linv;
                         // CL: 失速角までは薄翼理論の線形、超えたら平板 (2 sin cos) へ落ちる。
-                        // ★平板側を「失速点で連続」になるよう正規化しては**いけない** —
-                        //   2 sin cos は 45 度で最大なので、正規化すると失速後に CL が
-                        //   CLmax の 2 倍まで**増えて**しまい失速の意味が逆転する。
-                        //   素の平板値は失速点で CLmax より低いので、そこへ向かって落とすのが正しい
-                        //   (= 揚力の崩壊そのもの)。段差でびびらないよう失速角の 0.5 倍の幅で
-                        //   線形に混ぜる (三角関数を増やさず滑らかにするための最小の細工)
+                        // ★平板側を「失速点で連続」になるよう正規化しない (失速後に CL が増えて意味が逆転する)。
+                        //   段差は失速角の 0.5 倍の幅で線形に混ぜて均す
                         const float sStall = std::sin(p.surf->stallAngleDeg * kDeg2Rad);
                         const float aAbs = std::fabs(sinA);
                         if (aAbs <= sStall) {
@@ -3003,17 +2857,15 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             }
         }
 
-        // ---- 浮力 (M59b2): 水面より下の排除体積ぶんの上向き力 + 水中抗力。空力の直後に
-        //      置くのは、浮力 (陽的な復元力) で付いた速度をその tick のうちに水中抗力が
-        //      減衰させるため。**非所持ボディはルックアップのみで fp 演算ゼロ** ----
+        // ---- 浮力 (M59b2): 水面より下の排除体積ぶんの上向き力 + 水中抗力。空力の直後
+        //      (浮力で付いた速度を同じ tick の水中抗力が減衰させる)。opt-in ----
         EntityID activeWaveEntity = kNullEntity;
         const WaterWaveComponent* activeWave = ResolveActiveWaterWave(world, &activeWaveEntity);
         GerstnerWave activeWaveParams[WaterWaveComponent::kMaxWaves];
         const int32_t activeWaveCount = activeWave ? activeWave->ClampedWaveCount() : 0;
-        // 水面の平面の高さ = 水面エンティティのワールド y。描画は world 行列で平面を置いてから
-        // baseHeight と波を足すので、浮力も同じ基準で測る (y=2 に置いた水面で 2m 下に浮かない)。
-        // WorldMatrix は物理の時点で 1 tick 古いので、剛体収集と同じ親合成 (ComposeEntityWorldPose) で取る。
-        // 波はワールド xz で評価するので x/z はずらさない (描画と同じ)。傾けた水面は非対応
+        // 水面の平面の高さ = 水面エンティティのワールド y (描画と同じ基準。baseHeight と波はその上に足す)。
+        // WorldMatrix は 1 tick 古いので剛体収集と同じ親合成 (ComposeEntityWorldPose) で取る。
+        // 波はワールド xz で評価するので x/z はずらさない。傾けた水面は非対応
         float activeWavePlaneY = 0.0f;
         if (activeWave) {
             activeWave->ExtractWaves(activeWaveParams, activeWaveCount);
@@ -3032,8 +2884,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             if (rhoW <= 0.0f) {
                 continue;
             }
-            // 形状は shapeCol から組み直す — b.pose はソリッドなコライダーのときしか
-            // 形状が入っていない (トリガー併用のボディでも浮きたいので自前で作る)
+            // 形状は shapeCol から組み直す (b.pose はソリッドなコライダーのときしか形状が入っていない)
             ShapePose bp = b.pose;
             if (b.shapeCol) {
                 bp = shapes::MakePose(*b.shapeCol, { b.pose.px, b.pose.py, b.pose.pz },
@@ -3062,8 +2913,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                 total = (4.0f / 3.0f) * XM_PI * 0.125f; // 半径 0.5 の球 (mesh / コライダー無し)
             }
             const float vSub = total * buoy->volumeScale * frac;
-            // 浮力 = rho_w * V_sub * |g|、向きは **+Y 固定**。水面が軸平行 (ワールド Y) である
-            // 以上、重力ベクトルを傾けたときに浮力だけ傾けても意味を成さない (M59 の割り切り)
+            // 浮力 = rho_w * V_sub * |g|、向きは +Y 固定 (水面が軸平行なので)
             float gMag = -kGravity; // env 不在は従来定数の大きさ
             if (env) {
                 gMag = std::sqrt(env->gravity.x * env->gravity.x + env->gravity.y * env->gravity.y
@@ -3074,10 +2924,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             if (jy > maxJ) {
                 jy = maxJ;
             }
-            // 作用点は浮力中心 (没水部分の体積重心)。腕は **質量中心から** 測る。
-            // ★centerOfMass を下げた浮体 (M59f1) は r が水平成分を持ち、
-            //   r × (0, jy, 0) が**復原モーメント**になる。
-            //   質量中心が形状原点のままなら r は +Y のみ = 外積が恒等 0 で従来どおり
+            // 作用点は浮力中心 (没水部分の体積重心)。腕は質量中心から測る
+            // (centerOfMass を下げた浮体では r × (0, jy, 0) が復原モーメントになる)
             ApplyImpulse(b, -b.comx, centroidY - bp.py - b.comy, -b.comz, 0.0f, jy, 0.0f, 1.0f);
             // 水中抗力: 没水割合で按分した閉形式 implicit (静水前提 = 流れの場は持たない)
             if (buoy->linearDrag > 0.0f) {
@@ -3173,25 +3021,18 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             }
         }
 
-        // ---- ジャイロ項 ω×Iω (M59f1): **陰的**に解く。opt-in (Rigidbody.gyroscopic) ----
-        // 剛体の回転方程式は I ω̇ + ω×Iω = τ。gyroscopic を立てないボディはこの第 2 項を落とす
-        // (= 対称でない物体が回っても軸が動かない)。陽的に足すとエネルギーが単調に増えて
-        // 必ず発散するので、陰的中点を Newton で解く:
+        // ---- ジャイロ項 ω×Iω (M59f1): 陰的に解く。opt-in (Rigidbody.gyroscopic) ----
+        // I ω̇ + ω×Iω = τ の第 2 項。陽的に足すと発散するので、陰的中点を Newton で解く:
         //   f(ω) = I ω - I ω₀ + h (ω̄ × I ω̄) = 0    (ω̄ = (ω + ω₀)/2)
         //   J     = I + (h/2) ( skew(ω̄)·I - skew(I ω̄) )
-        // ★中点を使う (**後退 Euler ではない**)。後退 Euler は無条件安定だが保存則を
-        //   1 つも持たず、実測で無トルクの箱の |L| が 4 秒に 7.3% 落ちた。陰的中点は
-        //   この系の二次不変量 (|L|²・回転エネルギー) を保つので、同じコストで
-        //   「無トルクなら L は保存する」を試験に書けるようになる。
-        //   ※1 反復目は ω̄ = ω₀ で後退 Euler と同一 — 中点が効くのは 2 反復目から
+        // ★後退 Euler にしない (|L| を保存しない)。1 反復目は後退 Euler と同一なので 2 反復以上が要る。
         // 主軸ローカル (I が対角) で解いてワールドへ戻す。反復数は固定 (収束判定なし)
         for (Body& b : bodies) {
             if (!b.rb || !b.gyro || b.freezeRot || b.invMass == 0.0f) {
                 continue;
             }
             if (b.subCount > 0) {
-                // M60e: 複合はフルテンソルなので、主軸ローカルで解くこの実装が使えない。
-                // 対角だけで近似すると黙って間違うので**効かせない** (Ilx/Ily/Ilz も 0)
+                // M60e: 複合はフルテンソルなので主軸ローカルで解くこの実装が使えない = 効かせない
                 continue;
             }
             const float* B[3] = { b.pose.bx, b.pose.by, b.pose.bz };
@@ -3213,9 +3054,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                 const float f[3] = { I[0] * w[0] - Iw0[0] + h * cx,
                                      I[1] * w[1] - Iw0[1] + h * cy,
                                      I[2] * w[2] - Iw0[2] + h * cz };
-                // J = diag(I) + (h/2) ( skew(ω̄)diag(I) - skew(Iω̄) )。行 i の非対角は
-                // 共通因子 (I_{i+2} - I_{i+1}) を持つ — 主軸慣性が全て等しい球では
-                // J が対角 = f も恒等 0 になり、**球には何も起こらない**のが構造から言える
+                // J = diag(I) + (h/2) ( skew(ω̄)diag(I) - skew(Iω̄) )。行 i の非対角は共通因子
+                // (I_{i+2} - I_{i+1}) を持つ (主軸慣性が全て等しい球では何も起こらない)
                 const float d0 = I[2] - I[1];
                 const float d1 = I[0] - I[2];
                 const float d2 = I[1] - I[0];
@@ -3317,9 +3157,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                     const float vrel = (vax - vbx) * ux + (vay - vby) * uy + (vaz - vbz) * uz;
                     // λ = −(k·stretch + c·vrel)·h / (1 + c·h·Σinvm)。分母が implicit damping
                     float lambda = -(k * stretch + c * vrel) * h / (1.0f + c * h * invSum);
-                    // 極端な剛性でも 1 ステップの Δv を 100 m/s に制限 (発散防止の決定論的
-                    // クランプ)。★M59g2 からこれは**サブステップごと**なので実効上限は
-                    // 100*substeps m/s へ緩む — 防波堤としての役割は変わらない
+                    // 極端な剛性でも 1 サブステップの Δv を 100 m/s に制限 (発散防止の決定論的クランプ)
                     const float maxInv = (invA > invB) ? invA : invB; // invSum>0 → maxInv>0
                     const float maxJ = 100.0f / maxInv;
                     if (lambda > maxJ) { lambda = maxJ; }
@@ -3339,33 +3177,25 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
         }
 
         // ---- 車輪 + レイキャストサスペンション (M60h1) ----
-        // 取り付け点から車輪の下向きへレイを撃ち、沈み込みぶんのばね力を**接地点へ**入れる。
-        // ★置き場が SpringJoint の直後・ブロードフェーズの直前なのは同じ理由 — ばねで
-        //   変わった速度が候補 AABB の margin に反映される。加えてこの時点でポーズは
-        //   確定済み = レイを撃つ相手の pose が「今のサブステップの正」で、重力も
-        //   ConstantForce も空力も既に速度へ入っている。
-        // ★レイは**自前ループ**。RaycastWorld は WorldMatrix 基準 = ソルバ実行中は 1 tick
-        //   古く、トリガーも拾い、スリープ / kinematic の区別も持たない (M59j と同じ罠)。
-        // ★★**2 パスに割ってある (Jacobi)**。1 パス目で全車輪の力を「このサブステップの
-        //   同じ速度」から測り、2 パス目でまとめて入れる。逐次に入れる (Gauss-Seidel) と
-        //   先の車輪が速度を動かしてしまい、後の車輪が「もう縮んでいない」と読む —
-        //   **4 輪対称の車体が傾く**。実測で荷重が 13% ばらつき、10 秒で 0.2m 横へ流れた。
-        //   接触は拘束なので逐次が正しいが、サスは**力**なので同時に測るのが正しい。
+        // 取り付け点から車輪の下向きへレイを撃ち、沈み込みぶんのばね力を接地点へ入れる。
+        // 置き場は SpringJoint の直後・ブロードフェーズの直前 (変わった速度が候補 AABB に反映される)。
+        // ★レイは自前ループ (RaycastWorld は WorldMatrix 基準 = ソルバ実行中は 1 tick 古い)。
+        // ★2 パスに割る (Jacobi): 1 パス目で全車輪の力を同じ速度から測り、2 パス目でまとめて入れる。
+        //   逐次に入れると後の車輪が「もう縮んでいない」と読み、4 輪対称の車体が傾く
         for (WheelLink& l : wheelLinks) {
             Body& A = bodies[static_cast<size_t>(l.bi)];
             l.impulse = 0.0f;      // ★必ず先に落とす — 2 パス目が前サブステップの力積を撃たないため
             l.hasTangent = false;  // 同上 (タイヤ力の分岐ゲート)
             if (A.invMass <= 0.0f) {
-                // 眠っている / kinematic な車体は押しても動かない。★出力は**前の値のまま**
-                //   凍らせる (潰さない) — 眠った瞬間の接地状態が残るほうが読み手に自然で、
-                //   「眠っているあいだワールドハッシュが 1 ビットも動かない」(M59h) も保たれる
+                // 眠っている / kinematic な車体は押しても動かない。★出力は前の値のまま凍らせる
+                //   (潰すと眠っているあいだにワールドハッシュが動く)
                 continue;
             }
             l.grounded = false;
             l.compression = 0.0f;
             const float maxDist = l.wc->restLength + l.wc->radius;
             if (maxDist <= 0.0f) {
-                continue; // 長さゼロのサスは接地を定義できない (**分岐ゲート**)
+                continue; // 長さゼロのサスは接地を定義できない (分岐ゲート)
             }
             // 取り付け点と向きを今の姿勢から組み直す (収集時に畳んだ剛体ローカルから)
             float ox, oy, oz;
@@ -3385,13 +3215,11 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             const size_t wn = bodies.size();
             for (size_t j = 0; j < wn; ++j) {
                 if (j == static_cast<size_t>(l.bi)) {
-                    // ★自分の車体を外す。**複合の子形状も同じ Body に属する**ので、
-                    //   ボディ添字ひとつで「車体の形状すべて」が落ちる (M60e の設計の配当)
+                    // 自分の車体を外す (複合の子形状も同じ Body なので添字ひとつで全部落ちる)
                     continue;
                 }
                 const Body& B = bodies[j];
-                // レイヤーは**車体のもの**で判定する — 車輪はコライダーを持たないことが
-                // 普通なので自分のレイヤーを持っていない。車輪は車体の一部という扱い
+                // レイヤーは車体のもので判定する (車輪はふつうコライダーを持たない)
                 if (!B.solid || !shapes::CanCollide(A.layer, A.mask, B.layer, B.mask)) {
                     continue; // トリガーは接地面にならない (RaycastWorld と違う点)
                 }
@@ -3426,10 +3254,10 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                 continue; // レイは届いたが車輪はまだ触れていない (丸めの境目)
             }
             if (l.wc->maxCompression > 0.0f && comp > l.wc->maxCompression) {
-                comp = l.wc->maxCompression; // 底付き (**値ゲートではなく分岐ゲート**)
+                comp = l.wc->maxCompression; // 底付き (値ゲートではなく分岐ゲート)
             }
             l.compression = comp;
-            // 接地点と、そこまでの腕 (M59f1: 腕は**質量中心から**測る)
+            // 接地点と、そこまでの腕 (M59f1: 腕は質量中心から測る)
             const float cx = px + dx * bestT, cy = py + dy * bestT, cz = pz + dz * bestT;
             const float rx = cx - A.pose.px - A.comx;
             const float ry = cy - A.pose.py - A.comy;
@@ -3439,24 +3267,17 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             // 力の向き = サスが伸びる向き = レイの逆
             const float ux = -dx, uy = -dy, uz = -dz;
             const float vUp = (A.vx + wr0) * ux + (A.vy + wr1) * uy + (A.vz + wr2) * uz;
-            // ★ばね/ダンパは「力」なので刻み h を掛ける。率 (damping) ではないので
-            //   sub==0 ゲートには乗せない (M59g2-3 の減衰率とはここが違う)。
-            // ★★ダンパは**陰的に**入れる (分母の 1 + c·h·kEff。SpringJoint と同じ形)。
-            //   陽に入れると、重力がこのサブステップで既に与えた下向き速度 g·h を
-            //   ダンパが「縮んでいる」と読み、静止しているのに c·|g|·h ぶん余計に
-            //   押し返す = **沈み込みが mg/k より浅くなる** (実測 substeps 8 で 18% 浅く、
-            //   substeps 1 では 97% 浅い = ほとんど沈まない)。分母を入れると釣り合い点が
-            //   「速度が 0 になる点」へ移り、刻みに依らず mg/k へ寄る。
-            //   有効質量は**接地点を up 方向に押したときの応答** = EffectiveMassInv。
-            //   4 輪車ならこれがちょうど m/4 付近になるので残差は O(h) で消える
+            // ばね/ダンパは「力」なので刻み h を掛ける (率ではないので sub==0 ゲートには乗せない)。
+            // ★ダンパは陰的に入れる (分母の 1 + c·h·kEff。SpringJoint と同じ形)。陽に入れると重力の g·h を
+            //   「縮んでいる」と読んで押し返し、沈み込みが mg/k より浅くなる (刻みに依存する)。
+            //   有効質量は接地点を up 方向に押したときの応答 = EffectiveMassInv
             const float kEff = EffectiveMassInv(A, rx, ry, rz, ux, uy, uz);
             float impulse = (l.wc->stiffness * comp - l.wc->damping * vUp) * h
                           / (1.0f + l.wc->damping * h * kEff);
             if (impulse <= 0.0f) {
                 continue; // ★サスは押すだけ = 引かない。負の力を出すと車体を地面へ吸い付ける
             }
-            // 極端な設定でも 1 サブステップの Δv を 100 m/s に制限する防波堤
-            // (SpringJoint と同じ理屈・同じ値。invMass > 0 はこのすぐ上で確かめてある)
+            // 極端な設定でも 1 サブステップの Δv を 100 m/s に制限する防波堤 (SpringJoint と同じ値)
             const float maxJ = 100.0f / A.invMass;
             if (impulse > maxJ) {
                 impulse = maxJ;
@@ -3469,27 +3290,23 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             l.uy = uy;
             l.uz = uz;
             // ---- タイヤ力 (M60h2): 駆動 / 制動 / 転がり抵抗 / 横力 ----
-            // ★**Vehicle が無ければ 1 行も通らない**。分岐ゲートをコンポーネントの有無に
-            //   置いたので、M60h1 のシーン (Wheel だけ) はサスの式が 1 命令も変わらない。
+            // Vehicle が無ければ 1 行も通らない (分岐ゲート = Wheel だけのシーンはビット同一)
             if (!l.veh) {
                 continue;
             }
             const float loadN = impulse / h; // このサブステップの接地荷重 [N]
-            // 接地面の法線。**サスの up ではなく実際に当たった面**を使う (坂で効く)。
-            // 裏向き / 真横は面として使えないので up へ倒す (決定論的分岐)
+            // 接地面の法線。サスの up ではなく実際に当たった面を使う (裏向き / 真横は up へ倒す)
             float nx = hnx, ny = hny, nz = hnz;
             if (nx * ux + ny * uy + nz * uz <= 0.0f) {
                 nx = ux;
                 ny = uy;
                 nz = uz;
             }
-            // 前方向 = 剛体ローカルの車輪 +Z → ワールド → 切れ角ぶん**サス軸まわり**に回す
+            // 前方向 = 剛体ローカルの車輪 +Z → ワールド → 切れ角ぶんサス軸まわりに回す
             float fx, fy, fz;
             QuatRotate(A.qx, A.qy, A.qz, A.qw, l.lfx, l.lfy, l.lfz, fx, fy, fz);
             if (l.steerSin != 0.0f) {
-                // ロドリゲス回転 (軸 = サス軸 u)。u と f はふつう直交なので第 3 項はほぼ 0 だが、
-                // キャンバー/キャスターを付けた車輪では効くので落とさない。
-                // ★sin/cos は tick 頭で 1 回作ってある (サブステップで三角関数を呼ばない)
+                // ロドリゲス回転 (軸 = サス軸 u)。第 3 項はキャンバー/キャスター付きの車輪で効く
                 float cux, cuy, cuz;
                 Cross(ux, uy, uz, fx, fy, fz, cux, cuy, cuz);
                 const float dotUF = ux * fx + uy * fy + uz * fz;
@@ -3519,13 +3336,10 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             const float vLong = vpx * fx + vpy * fy + vpz * fz;
             const float vLat = vpx * rgx + vpy * rgy + vpz * rgz;
             if (l.wc->radius > 0.0f) {
-                // 見た目の回転角。**滑りは見ていない** (v1 は転がり前提) ので、ロックした
-                // 車輪も路面速度で回って見える。トルク側から積むなら Vehicle の駆動系を
-                // モデル化する話になるので v1 では踏み込まない
+                // 見た目の回転角。滑りは見ていない (v1 は転がり前提 = ロックした車輪も回って見える)
                 l.spin += (vLong / l.wc->radius) * h;
             }
-            // 材料の結合則は**接触と同じ** — μ は sqrt(積)、転がり抵抗は max
-            // (相手が 0 の瞬間に消えないため。接触で c.muRoll を決める所のコメントが正本)
+            // 材料の結合則は接触と同じ — μ は sqrt(積)、転がり抵抗は max (正本: c.muRoll を決める所)
             const Body& G = bodies[hitBody];
             const float mu = std::sqrt(SolverCoefficient(l.wc->friction, 100.0f)
                                        * SolverCoefficient(G.friction, 100.0f));
@@ -3549,8 +3363,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             float jLong = l.veh->motorForce * thr * l.wc->driveFactor * h;
             const float resist = (l.veh->brakeForce * br * l.wc->brakeFactor + roll * loadN) * h;
             if (resist > 0.0f && vLong != 0.0f && kEffF > 0.0f) {
-                // ★**速度を反転させない**。止める力は「ちょうど止める」までが上限で、
-                //   これが無いと停車中の車がブレーキで後ろへ走り出す
+                // ★速度を反転させない (上限は「ちょうど止める」まで。無いとブレーキで後ろへ走り出す)
                 float jr = resist;
                 const float cancel = ((vLong > 0.0f) ? vLong : -vLong) / kEffF;
                 if (jr > cancel) {
@@ -3573,10 +3386,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                     jLat = -cancel;
                 }
             }
-            // ---- 摩擦円: 縦横**あわせて** μN を超えない ----
-            // ★軸ごとに独立にクランプする (摩擦の「箱」) と、限界でブレーキと旋回が
-            //   同時に満額出て √2 倍のグリップが生まれる。円にしておくと
-            //   「曲がりながらは止まれない」が自然に出る
+            // ---- 摩擦円: 縦横あわせて μN を超えない (軸ごとのクランプだと √2 倍のグリップが出る) ----
             const float mag2 = jLong * jLong + jLat * jLat;
             const float maxTan = mu * loadN * h;
             if (mag2 > maxTan * maxTan) {
@@ -3591,17 +3401,14 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                 l.tjz = fz * jLong + rgz * jLat;
             }
         }
-        // 2 パス目: 測った力積をまとめて入れる。**対称な 4 輪なら左右のトルクが
-        // ビット単位で打ち消し合う** (同じ大きさ・逆符号の加算は fp でも厳密に 0)
+        // 2 パス目: 測った力積をまとめて入れる (対称な 4 輪なら左右のトルクがビット単位で打ち消し合う)
         for (const WheelLink& l : wheelLinks) {
             if (l.impulse <= 0.0f) {
                 continue;
             }
             ApplyImpulse(bodies[static_cast<size_t>(l.bi)], l.rx, l.ry, l.rz, l.ux * l.impulse,
                          l.uy * l.impulse, l.uz * l.impulse, 1.0f);
-            // ★タイヤ力は**別の呼び出しで足す** (合成したベクトルを 1 回で入れない) —
-            //   こうしておくと Vehicle 無しのシーンでサスの式が 1 命令も変わらず、
-            //   M60h1 とのビット同一が構造の上で立つ
+            // ★タイヤ力は別の呼び出しで足す (合成して 1 回で入れると Vehicle 無しのシーンのビットが動く)
             if (l.hasTangent) {
                 ApplyImpulse(bodies[static_cast<size_t>(l.bi)], l.rx, l.ry, l.rz, l.tjx, l.tjy,
                              l.tjz, 1.0f);
@@ -3609,8 +3416,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
         }
 
         // ---- ブロードフェーズ (M28d): 候補ペア列挙 (1 軸 sort & sweep、margin 込み) ----
-        // 候補列は真の接触ペアの純粋なスーパーセット + 走査順は (小,大) 昇順 = 総当たりと
-        // ビット同一の解決結果 (等価性は selftest が総当たりとのハッシュ比較で常時検証)
+        // 候補列は真の接触ペアのスーパーセット + 走査順は (小,大) 昇順 = 総当たりとビット同一
+        // (selftest が総当たりとのハッシュ比較で検証)
         const size_t n = bodies.size();
         std::vector<uint64_t> candidates;
         {
@@ -3623,9 +3430,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                 BroadphaseEntry e;
                 e.id = static_cast<uint32_t>(i);
                 e.staticOnly = bodies[i].rb == nullptr; // タイルの箱のように数が多い静的同士を、候補の段階で落とす
-                // M60e: 複合は**全子形状の和の AABB** を 1 エントリで出す。ペアキーが body ベースの
-                // ままなので、SolidContact の意味も統合処理も子形状を意識せずに済む。候補列は真の接触集合のスーパーセットで
-                // あればよい (Broadphase.h の契約) ので、和の AABB でも正しい。
+                // M60e: 複合は全子形状の和の AABB を 1 エントリで出す (ペアキーは body ベースのまま)。
                 // 非複合ではこのループが 1 回 = 従来と同じ ComputeAabb 呼び出し 1 回
                 {
                     bool first = true;
@@ -3667,8 +3472,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             }
         }
 
-        // ---- レイヤーフィルタ (M36a): 非マッチペアを候補から除外 (順序保存 = 決定論)。
-        //      既定 (layer=0, mask=all) は全ペア通過 = 従来挙動 ----
+        // ---- レイヤーフィルタ (M36a): 非マッチペアを候補から除外 (順序保存 = 決定論) ----
         {
             size_t w = 0;
             for (const uint64_t key : candidates) {
@@ -3682,12 +3486,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
         }
 
         // ---- 関節ペアの除外 (M60j): disableCollision な関節が繋ぐ 2 体を候補から落とす ----
-        // ★**島 (islandPairs) と起床には効かない**のがこの置き場の要点。どちらも
-        //   関節ペアを別途明示的に足してある (M60a) ので、接触候補から消えても
-        //   「繋がった 2 体が揃って眠り、揃って起きる」は保たれる。逆にレイヤーで
-        //   切ると島も起床も一緒に切れてしまう — そこが `mask` との決定的な違い。
-        // ★CCD の掃引でも同じ表を引く (下の M59j 帯)。片方だけ外すと、速い骨が
-        //   隣の骨を CCD 経由でだけ蹴るという説明のつかない挙動になる
+        // 島 (islandPairs) と起床には効かない (どちらも関節ペアを別途足してある)。
+        // ★CCD の掃引でも同じ表を引く (片方だけ外すと速い骨が隣の骨を CCD 経由でだけ蹴る)
         if (!jointNoCollide.empty()) {
             size_t w = 0;
             for (const uint64_t key : candidates) {
@@ -3699,10 +3499,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
         }
 
         // ---- 起床 (M59h): 覚醒中のボディに触られたら起きる ----
-        // 候補ペア (小,大) 昇順の **1 パス**。A→B→C と伝播する連鎖は 1 パスでは届かない
-        // ことがあるが、届かなかったぶんは次 tick へ持ち越される (決定論的で、
-        // 1/60 秒の遅れは許容する)。収束まで多パス回すと、走査コストがシーンの形に
-        // 依存して読めなくなる
+        // 候補ペア (小,大) 昇順の 1 パス。連鎖が届かなかったぶんは次 tick へ持ち越す (決定論的)
         auto wakeBody = [&](Body& b) {
             if (!b.sleeping) {
                 return;
@@ -3734,8 +3531,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
         for (const uint64_t pairKey : candidates) {
             Body& A = bodies[static_cast<size_t>(pairKey >> 32)];
             Body& B = bodies[static_cast<size_t>(pairKey & 0xFFFFFFFFu)];
-            // 相手が「動いている剛体」のときだけ起こす — 静的な床の隣で寝ているだけの
-            // ボディが永久に起き続けるのを防ぐ (invMass>0 は覚醒中の動的剛体だけが満たす)
+            // 相手が覚醒中の動的剛体 (invMass>0) のときだけ起こす (床の隣で起き続けるのを防ぐ)
             if (A.sleeping && B.invMass > 0.0f) {
                 wakeBody(A);
             } else if (B.sleeping && A.invMass > 0.0f) {
@@ -3744,10 +3540,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
         }
 
         // ---- 起床 (M60a): 関節で繋がった相手も起こす ----
-        // ★M59h の起床は**接触候補ペアの走査**でしか伝播しない。関節は触れていなくても
-        //   運動を伝えるので、ここへ明示的に足さないと「繋がった片方だけが眠る」。
-        //   眠った側は invMass 0 の不動として扱われるので、振り子なら支点が消えて落ち、
-        //   ロープなら途中の 1 節だけが空中に固定される
+        // ★接触候補の走査だけでは関節越しに伝播しない。足さないと繋がった片方だけが眠り、
+        //   眠った側が不動になってロープの 1 節が空中に固定される
         for (const JointLink& l : jointLinks) {
             if (l.ai < 0 || l.bi < 0) {
                 continue; // 不動アンカー側には起こす相手が居ない
@@ -3763,11 +3557,10 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
 
         profScope.emplace("phys.narrow");
         // ---- 関節の拘束ブロックを組む (M60a) ----
-        // **サブステップごとに作り直す** — 姿勢が変わればアンカーの腕も有効質量も変わる。
-        // λ の蓄積はサブステップ内で閉じる (接触の蓄積と同じ寿命。warm starting は M59h と
-        // 同じ理由で入れない)。順序 = jointLinks の順 (owner の entity.index 昇順) →
-        // 同一関節内はブロック番号昇順、で決定論的に固定する
-        // ★type は**どのブロックを立てるかのプリセット**であって別実装ではない (決定台帳 1):
+        // サブステップごとに作り直す (姿勢が変わればアンカーの腕も有効質量も変わる)。λ の蓄積は
+        // サブステップ内で閉じる (warm starting なし)。★順序 = jointLinks の順 (owner の entity.index
+        // 昇順) → 同一関節内はブロック番号昇順 (決定論)。
+        // type は「どのブロックを立てるか」のプリセットで、別実装ではない:
         //     0 Ball   線形 3 (アンカー一致)            / 角 0
         //     1 Hinge  線形 3                           / 角 2 (軸に直交する 2 方向)
         //     2 Fixed  線形 3                           / 角 3 (相対姿勢を丸ごと固定)
@@ -3783,8 +3576,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             const Body& B = (l.bi >= 0) ? bodies[static_cast<size_t>(l.bi)] : worldAnchorBody;
             float qa[4], qb[4];
             jointQuats(l, qa, qb);
-            // 軸を使う型 (Hinge / Slider) は縮退軸なら**その型の拘束を諦めて Ball へ落とす**
-            // — 何も立てないと関節が黙って消えるので、線形だけは必ず残すほうが親切
+            // 軸を使う型 (Hinge / Slider) は縮退軸なら Ball へ落とす (線形だけは必ず残す)
             float ax[3] = { 0.0f, 1.0f, 0.0f };
             const bool hasAxis = JointAxisWorld(qa, *l.jc, ax);
             float t1[3], t2[3];
@@ -3808,9 +3600,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                         blk.d[1][k] = t2[k];
                     }
                 } else {
-                    // アンカー 2 点を一致させる線形 3 自由度。方向はワールド軸に取る —
-                    // **ブロックごと K⁻¹ で解くので基底の取り方は結果に効かない**
-                    // (行を独立に解いていた頃はここが悪条件の元凶だった)
+                    // アンカー 2 点を一致させる線形 3 自由度。方向はワールド軸 (ブロックごと K⁻¹ で
+                    // 解くので基底の取り方は結果に効かない)
                     blk.count = 3;
                     blk.d[0][0] = 1.0f;
                     blk.d[1][1] = 1.0f;
@@ -3820,8 +3611,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             }
 
             // ---- 角ブロック (M60b) ----
-            // ★相対**角速度**だけを拘束する。姿勢のずれ (積分誤差で必ず溜まる) は
-            //   位置補正パスの担当 — 線形と同じ役割分担にしてある
+            // 相対角速度だけを拘束する (姿勢のずれは位置補正パスの担当)
             if (type == jointtype::kHinge || type == jointtype::kFixed || type == jointtype::kSlider) {
                 ConstraintBlock blk;
                 InitJointBlock(blk, l, breakJoint); // M60d
@@ -3829,8 +3619,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                 if (type == jointtype::kHinge) {
                     if (!hasAxis) {
                         // 軸が縮退したヒンジ = 線形だけ (= Ball) で通す。
-                        // ★この continue は**関節 1 個ぶんを飛ばす** — 下のモータ / リミットも
-                        //   落ちるが、どちらも hasAxis を要求するので結果は同じ。
+                        // ★この continue は関節 1 個ぶんを飛ばす (下のモータ / リミットも落ちる)。
                         //   軸を要らない行をこの後ろに足すときはここを分岐へ直すこと
                         continue;
                     }
@@ -3848,14 +3637,9 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                 PushJointBlock(jointBlocks, blk, A, B);
             }
 
-            // ---- モータ行 (M60c): 目標速度を bias に持つ**両側**行 ----
-            // ★**bias が入る唯一の行がモータ**。等式行もリミット行も bias 0 のまま
-            //   (位置誤差を速度行へ入れないという M59g1-2 の分離は崩さない)。
-            // ★クランプは |λ| ≤ maxForce·h。λ は力ではなく**力積**なので、刻みを掛けて
-            //   はじめて「最大 N (角なら N·m)」の意味になる。h はサブステップの刻みで、
-            //   substeps を増やすと 1 ステップあたりの上限も比例して下がる = 正しい。
-            // ★`motorMaxForce <= 0` は**分岐ゲート** (値ゲートで 0 を掛けると -0.0f が
-            //   +0.0f へ化けてハッシュが動く。M59f1-4)
+            // ---- モータ行 (M60c): 目標速度を bias に持つ両側行 (bias が入る唯一の行) ----
+            // クランプは |λ| ≤ maxForce·h (λ は力積なので刻みを掛ける)。
+            // ★motorMaxForce <= 0 は分岐ゲート (0 を掛ける値ゲートは -0.0f 化けでハッシュが動く)
             if ((type == jointtype::kHinge || type == jointtype::kSlider) && hasAxis
                 && l.jc->motorMaxForce > 0.0f) {
                 ConstraintBlock blk;
@@ -3868,9 +3652,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                 if (!blk.angular) {
                     SetJointArms(blk, A, B, pax, pay, paz, pbx, pby, pbz);
                 }
-                // d = +軸 なので cdot = (ωA-ωB)·軸 = **関節角の角速度そのもの** (線形なら
-                // アンカーの軸方向相対速度)。ソルバは cdot を bias へ寄せるので、
-                // 目標速度をそのまま入れれば「+ なら owner が +軸まわりに回る」になる
+                // d = +軸 なので cdot = 関節角の角速度 (線形なら軸方向相対速度)。
+                // 目標速度をそのまま入れれば「+ なら owner が +軸まわりに回る」
                 blk.bias[0] = l.jc->motorTargetVelocity;
                 const float cap = l.jc->motorMaxForce * h;
                 blk.lo[0] = -cap;
@@ -3878,16 +3661,10 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                 PushJointBlock(jointBlocks, blk, A, B);
             }
 
-            // ---- リミット行 (M60c): **片側不等式** (λ を [0, ∞) にクランプ) ----
-            // ★**範囲外に出たときだけ行を立てる** = 分岐ゲート。常に立てて lo/hi を動かす
-            //   値ゲートにしないのは、範囲内でも K⁻¹ の計算と λ の往復が走って
-            //   「リミットを使っていない関節」のビットに触れてしまうから。
-            // ★向きの規約: **違反している向きの速度が cdot < 0 になるように d を取る**。
-            //   すると λ∈[0,∞) のクランプがそのまま「押し戻す方向にだけ効く」になり、
-            //   等式ブロックと同じ SolveConstraintBlock で解ける (不等式用のソルバを書かない)。
-            // ★モータ**より後**に積む: Gauss-Seidel は後の行が最後の一声を持つので、
-            //   モータがリミットへ突っ込んでも各反復の最後にリミットが勝つ。
-            //   逆順だとモータの目標速度がそのまま残って可動域を突き抜ける。
+            // ---- リミット行 (M60c): 片側不等式 (λ を [0, ∞) にクランプ) ----
+            // ★範囲外に出たときだけ行を立てる (分岐ゲート。常に立てるとリミット未使用の関節のビットに触れる)。
+            // ★向きの規約: 違反している向きの速度が cdot < 0 になるように d を取る (等式と同じソルバで解ける)。
+            // ★モータより後に積む (Gauss-Seidel は後の行が勝つ。逆順だとモータが可動域を突き抜ける)
             if (l.limitOn && hasAxis) {
                 if (type == jointtype::kHinge || type == jointtype::kCone) {
                     AppendTwistLimitRow(jointBlocks, l, breakJoint, A, B, qa, qb, ax);
@@ -3904,17 +3681,11 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
         // 眠っているペアの接触 (M59h)。key 昇順で溜め、出力時に本線へマージする
         std::vector<SolidContact> sleepContacts;
 
-        // ---- 接触制約の生成 (M59g1): マニフォールドは **1 ステップに 1 回だけ**作る ----
-        // 反復のたびに作り直さないのは、**蓄積インパルスの前提が「接触点が反復をまたいで
-        // 同じであること」**だから — 毎回作り直すと「この接触点にこれまで何 N*s 入れたか」を
-        // 持ち越す先が消える。
-        //
-        // ★**解き方の形は「中央法線 1 発 → 点毎 Jacobi → 重心摩擦」**。
-        //   点ごとの逐次 (Gauss-Seidel) へ作り替える方が教科書的だが、**warm starting 無しでは
-        //   スタックが目に見えて歩く** (実測: 3 段タワーの 600 tick ドリフトが 0.7mm → 75mm)。
-        //   中央法線インパルスが「並進を全質量で 1 発で解く」役をしていて、それが 8 反復しか
-        //   回さないソルバの安定性を支えている。
-        // 結合則: mu = sqrt(mu_a * mu_b) / e = min(e_a, e_b)。
+        // ---- 接触制約の生成 (M59g1): マニフォールドは 1 ステップに 1 回だけ作る ----
+        // (蓄積インパルスの前提 = 接触点が反復をまたいで同じ)。
+        // ★解き方の形は「中央法線 1 発 → 点毎 Jacobi → 重心摩擦」。点ごとの Gauss-Seidel へ
+        //   作り替えない (warm starting 無しではスタックが歩く)。
+        // 結合則: mu = sqrt(mu_a * mu_b) / e = min(e_a, e_b)
         struct ContactPoint {
             float ra[3] = { 0, 0, 0 }; // 接触点 - A 重心 (生成時に固定)
             float rb[3] = { 0, 0, 0 };
@@ -3946,8 +3717,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             float massNc = 0.0f;             // 重心での法線有効質量
             float massT1 = 0.0f, massT2 = 0.0f;
             float biasC = 0.0f;              // 反発の目標法線速度 (閾値適用済み)
-            // M60d: 中央法線インパルスの**下限**。既定 0 = 「接触は押すだけ」で従来どおり。
-            // 粘着材料があるときだけ -adhesion·h まで開いて引っ張れるようにする
+            // M60d: 中央法線インパルスの下限。既定 0 = 押すだけ。粘着材料のときだけ -adhesion·h
             float lambdaNcMin = 0.0f;
             float lambdaNc = 0.0f;           // 蓄積: 中央法線
             float lambdaT1 = 0.0f, lambdaT2 = 0.0f; // 蓄積: 重心摩擦
@@ -3965,13 +3735,10 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             Body& A = bodies[ai];
             Body& B = bodies[bi];
             if (A.invMass + B.invMass == 0.0f) {
-                // ★眠っているペアは「解かないが**報告はする**」(M59h)。ここで落とすと
-                //   接触ペア列から消えて CollisionSystem が OnCollisionExit を誤発火し、
-                //   起きた瞬間に Enter が再発火する。CollisionSystem 側で「両者睡眠なら
-                //   前 tick から Stay を繰り越す」より、こちらのほうが (a) 生存確認が要らない (b) 毎 tick 実際に重なりを
-                //   確かめるので嘘をつかない。コストは最後のサブステップの 1 回だけ
+                // ★眠っているペアは「解かないが報告はする」(M59h)。ここで落とすと CollisionSystem が
+                //   OnCollisionExit を誤発火する。コストは最後のサブステップの 1 回だけ
                 if ((A.sleeping || B.sleeping) && outContacts && sub == substeps - 1) {
-                    // M60e: 複合は**最初に当たった子形状**を代表にする (報告は 1 ペア 1 件)
+                    // M60e: 複合は最初に当たった子形状を代表にする (報告は 1 ペア 1 件)
                     shapes::Manifold sm;
                     bool hit = false;
                     forEachShapePair(A, B, [&](const ShapePose& pa,
@@ -4008,11 +3775,9 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                 }
                 continue; // 両方不動 (静的 / kinematic 同士 / 睡眠)
             }
-            // M60e: **形状ペアごとに 1 本ずつ**制約を作る。法線が形状ごとに違うので
-            // 1 つのマニフォールドには畳めない (出力側で 1 ボディペア 1 件へ統合する)。
-            // 非複合ではこのラムダが 1 回だけ回り、従来と完全に同じ制約が 1 本できる。
-            // sub-05: forEachShapePairEntity 版を使い、当たった子形状のエンティティも拾う
-            // (幾何・反復順序は forEachShapePair と完全に同一 — 追加の引数を渡すだけ)
+            // M60e: 形状ペアごとに 1 本ずつ制約を作る (法線が形状ごとに違う。出力側で 1 ボディペア
+            // 1 件へ統合する)。非複合ではこのラムダが 1 回だけ回る。
+            // 当たった子形状のエンティティも拾う (幾何・反復順序は forEachShapePair と同一)
             forEachShapePairEntity(A, B,
                                    [&](const ShapePose& pa, EntityID ea, const ShapePose& pb,
                                        EntityID eb) {
@@ -4033,21 +3798,16 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             c.nz = m.nz;
             c.mu = std::sqrt(SolverCoefficient(A.friction, 100.0f)
                              * SolverCoefficient(B.friction, 100.0f));
-            // M59f2: μs も同じ結合則。材料未割当なら A.frictionS==A.friction なので
-            // muS と mu がビットまで一致し、下の静止/動の分岐が消える
+            // M59f2: μs も同じ結合則 (材料未割当なら muS == mu で静止/動の分岐が消える)
             c.muS = std::sqrt(SolverCoefficient(A.frictionS, 100.0f)
                               * SolverCoefficient(B.frictionS, 100.0f));
-            // ★転がり抵抗だけ **max** で結合する (摩擦の sqrt(積) ではない)。
-            //   転がり抵抗はどちらか一方の材料のヒステリシスで生まれるので、
-            //   「素の床に置いたゴム球が転がり続ける」ほうが物理として間違い。
-            //   sqrt(積) だと相手が 0 の瞬間に消えてしまう
+            // ★転がり抵抗だけ max で結合する (片方の材料のヒステリシスで生まれる。
+            //   sqrt(積) だと相手が 0 の瞬間に消える)
             c.muRoll = (std::max)(SolverCoefficient(A.roll, 10.0f),
                                   SolverCoefficient(B.roll, 10.0f));
             c.count = m.count;
-            // 法線から接線基底を決定論的に作る (分岐は入力だけに依存)。
-            // 0.57735 = 1/sqrt(3) — 最も長い成分を避けて正規化の桁落ちを防ぐ古典手法。
-            // ★接線は生成時に**固定**する: 蓄積するには方向が反復をまたいで動いてはいけない
-            //   (毎反復その場の滑り方向を測ると蓄積できない)
+            // 法線から接線基底を決定論的に作る (0.57735 = 1/sqrt(3): 最も長い成分を避けて桁落ちを防ぐ)。
+            // ★接線は生成時に固定する (蓄積するには方向が反復をまたいで動いてはいけない)
             {
                 float ax, ay, az;
                 if (std::fabs(c.nx) >= 0.57735f) {
@@ -4080,24 +3840,18 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             const float e = (std::min)(SolverCoefficient(A.restitution, 1.0f),
                                        SolverCoefficient(B.restitution, 1.0f));
             // ---- 粘着 (M60d): 法線インパルスの下限を負まで開ける ----
-            // ★結合則は **min** (弱いほうが勝つ = 反発と揃える)。両方 0 = 未割当なら
-            //   下限は 0 のままで、下のクランプは従来と同じ定数比較に畳まれる。
-            // ★**分岐ゲート**で書く — 常に -adh*h を代入すると adh==0 でも -0.0f が
-            //   生まれ、クランプ結果の符号ゼロが従来と変わりうる (M59f1-4)
+            // 結合則は min (弱いほうが勝つ)。★分岐ゲートで書く (常に -adh*h を代入すると
+            //   adh==0 でも -0.0f が生まれ、クランプ結果の符号ゼロが変わりうる)
             const float adh = (A.adhesion < B.adhesion) ? A.adhesion : B.adhesion;
             if (adh > 0.0f) {
-                // λ は力ではなく**力積**なので刻みを掛ける = 「adh N で引っ張り続けられる」。
-                // モータの maxForce·h と同じ換算 (M60c)。
-                // ★下限を開けるのは**中央法線インパルスだけ**。点ごとの行は回転の不均衡を
-                //   配るだけなので 0 のまま — 点ごとに負を許すと、粘着で吊った物体が
-                //   マニフォールドの点の取り方しだいで勝手に回り出す
+                // λ は力積なので刻みを掛ける。★下限を開けるのは中央法線インパルスだけ
+                //   (点ごとに負を許すと、粘着で吊った物体が点の取り方しだいで回り出す)
                 c.lambdaNcMin = -adh * h;
             }
             const float invCount = 1.0f / static_cast<float>(m.count);
             for (int k = 0; k < m.count; ++k) {
                 ContactPoint& p = c.pts[k];
-                // M59f1: 腕は質量中心から。com* は hasCom が false なら +0.0f 固定なので
-                // 「x - (+0.0f) == x」でビット同一 (-0.0f も保つ = 従来経路そのまま)
+                // M59f1: 腕は質量中心から (com* は hasCom が false なら +0.0f 固定 = ビット同一)
                 p.ra[0] = m.pts[k].px - A.pose.px - A.comx;
                 p.ra[1] = m.pts[k].py - A.pose.py - A.comy;
                 p.ra[2] = m.pts[k].pz - A.pose.pz - A.comz;
@@ -4134,9 +3888,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                 c.massT2 = (kt2 > 0.0f) ? 1.0f / kt2 : 0.0f;
             }
             // ---- 転がり抵抗の軸と有効慣性 (M59f2) ----
-            // ★軸は**生成時の相対角速度の向きで固定**する。摩擦の接線を法線から作るのと
-            //   同じ理由 — 蓄積インパルスは回る軸を追いかけられない。
-            //   転がっていない (ω_rel ≈ 0) 接触は軸が定義できないので無効化する
+            // ★軸は生成時の相対角速度の向きで固定する (蓄積インパルスは回る軸を追いかけられない)。
+            //   転がっていない (ω_rel ≈ 0) 接触は無効化する
             if (c.muRoll > 0.0f) {
                 const float wrx = A.wx - B.wx;
                 const float wry = A.wy - B.wy;
@@ -4153,8 +3906,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                     const float kr = c.rollAxis[0] * (iax + ibx) + c.rollAxis[1] * (iay + iby)
                                    + c.rollAxis[2] * (iaz + ibz);
                     c.massRoll = (kr > 0.0f) ? 1.0f / kr : 0.0f;
-                    // 転がり半径 = 接触点までの腕の長い側。Crr N R が転がり抵抗トルクの
-                    // 教科書的な形なので、無次元の Crr を長さに変換するのに要る
+                    // 転がり半径 = 接触点までの腕の長い側 (τ = Crr N R の R)
                     const float ra = std::sqrt(c.raC[0] * c.raC[0] + c.raC[1] * c.raC[1]
                                                + c.raC[2] * c.raC[2]);
                     const float rbl = std::sqrt(c.rbC[0] * c.rbC[0] + c.rbC[1] * c.rbC[1]
@@ -4164,9 +3916,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                     c.muRoll = 0.0f; // 回っていない = 転がり抵抗は定義できない
                 }
             }
-            // 反発のバイアスは**生成時の接近速度から 1 回だけ**決める。反復ごとに測り直すと
-            // 自分が入れたインパルスで接近速度が消えていくので、反発が二重に効いたり
-            // 消えたりする (蓄積インパルスで反発を扱うときの定石)
+            // ★反発のバイアスは生成時の接近速度から 1 回だけ決める (反復ごとに測り直すと二重に効く)
             {
                 float wax, way, waz, wbx, wby, wbz;
                 Cross(A.wx, A.wy, A.wz, c.raC[0], c.raC[1], c.raC[2], wax, way, waz);
@@ -4186,16 +3936,13 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
 
         profScope.emplace("phys.solve");
         // ---- 接触解決 (固定反復・生成順 = 候補ペアの (小,大) 昇順 = 決定論) ----
-        // 3 段構成。各段が**蓄積量 lambda を持ちクランプする**:
+        // 3 段構成。各段が蓄積量 lambda を持ちクランプする:
         //   1. 重心での中央法線インパルス (反発込み) — 並進を全質量で 1 発。lambda >= 0
-        //   2. 点毎 Jacobi 法線インパルス (同一速度から一括計算・点数分配) — 回転の不均衡だけ。
-        //      対称接触では自動的にゼロになる = スタックが歩かない性質はここから来ている
-        //   3. 重心でのクーロン摩擦 (固定接線 2 方向)。上限は**その時点の蓄積法線インパルス合計**
-        //      (「その反復ぶんの法線インパルス」を上限にするより正しい Coulomb 境界)
+        //   2. 点毎 Jacobi 法線インパルス (同一速度から一括計算) — 回転の不均衡だけ。
+        //      対称接触では自動的にゼロになる = スタックが歩かない
+        //   3. 重心でのクーロン摩擦 (固定接線 2 方向)。上限はその時点の蓄積法線インパルス合計
         for (int iter = 0; iter < kSolverIterations; ++iter) {
-            // ---- 関節 → 接触 の順 (M60 決定台帳 3) ----
-            // 各反復の**先頭**で関節を解く。貫通のほうが目に見えるので接触を最後に置く
-            // (関節が数 mm ずれるより、箱が床にめり込むほうが絵として壊れて見える)
+            // ---- 関節 → 接触 の順 (貫通のほうが目に見えるので接触を最後に置く) ----
             for (ConstraintBlock& blk : jointBlocks) {
                 SolveConstraintBlock(
                     blk, (blk.ai >= 0) ? bodies[static_cast<size_t>(blk.ai)] : worldAnchorBody,
@@ -4222,9 +3969,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                     const float old = c.lambdaNc;
                     float now = old + dl;
                     if (now < c.lambdaNcMin) {
-                        // 接触は押すだけ (引っ張らない)。**粘着材料のときだけ下限が負**に
-                        // なり、そのぶんだけ引っ張れる (M60d)。既定 0 なので比較も代入も
-                        // 従来と同じ定数で、fp 演算は 1 つも増えていない
+                        // 接触は押すだけ。粘着材料のときだけ下限が負になり、そのぶん引っ張れる (M60d)
                         now = c.lambdaNcMin;
                     }
                     dl = now - old;
@@ -4237,12 +3982,9 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                     }
                 }
                 // ---- 2. 点毎 法線インパルス (反発なし。回転の不均衡だけを担当) ----
-                // ★ここを 1/count に緩和した Jacobi にしてはいけない。**蓄積インパルスでは
-                //   その緩和が収束の律速になる** — 4 点マニフォールドだと毎反復 1/4 しか
-                //   進まないので、8 反復では回転の残差が消えず 2 段タワーすら静定しない (実測)。
-                //   蓄積 + 0 クランプがあれば緩和無しでも暴れない。
-                //   一括適用 (Jacobi) は維持している — 点を順に適用すると走査順の非対称が
-                //   トルクとして残り、対称なスタックが歩き出すため
+                // ★1/count に緩和しない (蓄積インパルスでは収束の律速になり 2 段タワーも静定しない)。
+                // ★一括適用 (Jacobi) は維持する (点を順に適用すると走査順の非対称がトルクとして残り、
+                //   対称なスタックが歩き出す)
                 float totalJn = c.lambdaNc;
                 if (c.count > 1) {
                     float dls[4] = {};
@@ -4278,10 +4020,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                 }
                 // ---- 3. 重心でのクーロン摩擦 (固定接線 2 方向、蓄積してクランプ) ----
                 if (totalJn > 0.0f) {
-                    // ★静止/動摩擦の分離 (M59f2)。まず μs の枠で止められるかを見て、
-                    //   はみ出したら「滑っている」と判定して枠を μd へ落とす。
-                    //   μs == μd (材料未割当) なら 2 つの枠が同じ値なので、
-                    //   下の式は従来の 1 本のクランプにビットまで畳まれる
+                    // 静止/動摩擦の分離 (M59f2): μs の枠で止められなければ「滑っている」として μd へ落とす
+                    // (μs == μd なら 1 本のクランプに畳まれる)
                     const float maxF = c.mu * totalJn;
                     const float maxS = c.muS * totalJn;
                     for (int ti = 0; ti < 2; ++ti) {
@@ -4318,11 +4058,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                                          d[2] * dl, -1.0f);
                         }
                     }
-                    // ---- 4. 転がり抵抗 (M59f2): 固定軸まわりの**純粋な角インパルス** ----
-                    // 上限は Crr · ΣJn · R (教科書の τ = Crr N R を力積の形にしたもの)。
-                    // 並進には一切効かない = 転がる球が「押し戻される」ことはなく、
-                    // 回転だけが枯れて止まる。M59h のスリープが要求する「本当に静止する」を
-                    // 作るのがこの段の役目
+                    // ---- 4. 転がり抵抗 (M59f2): 固定軸まわりの純粋な角インパルス ----
+                    // 上限は Crr · ΣJn · R。並進には効かない (回転だけが枯れて止まる = スリープの前提)
                     if (c.muRoll > 0.0f && c.massRoll > 0.0f) {
                         const float wn = (A.wx - B.wx) * c.rollAxis[0]
                                        + (A.wy - B.wy) * c.rollAxis[1]
@@ -4370,9 +4107,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
         }
 
         // ---- 破断の集計 (M60d): このサブステップで関節が受け止めた力積を足す ----
-        // ★反復ループの**外**で 1 回だけ読む。中で読むと反復の途中経過 (まだ収束前の λ)
-        //   まで足してしまう。λ はブロックごとの蓄積量なので、反復が終わった時点の値が
-        //   「このサブステップで実際に入った力積」そのもの
+        // ★反復ループの外で 1 回だけ読む (λ は蓄積量。中で読むと収束前の途中経過まで足してしまう)
         if (!breakImpulse.empty()) {
             for (const ConstraintBlock& blk : jointBlocks) {
                 if (blk.breakJoint < 0) {
@@ -4388,30 +4123,21 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             }
         }
 
-        // ---- 位置補正 (M59g1): 速度ソルバから**切り離した別パス** ----
-        // 速度を解いている最中に姿勢を動かすと、生成時に固定した接触点・有効質量・法線と
-        // 食い違っていく (実測: 分離しないと 2 段タワーですら跳ね続け、下の接触インパルスが
-        // 2*m*g*dt の 2.3 倍に膨らんだ)。押し出しだけは**その場の真の貫通量**が要るので、ここでだけ
-        // CollideManifold を呼び直す。回転補正はしない (簡易ソルバの発散防止)
+        // ---- 位置補正 (M59g1): 速度ソルバから切り離した別パス ----
+        // ★速度を解いている最中に姿勢を動かさない (生成時に固定した接触点・有効質量・法線と食い違う)。
+        // 押し出しはその場の真の貫通量が要るので、ここでだけ CollideManifold を呼び直す。回転補正はしない
         for (int pass = 0; pass < kPositionIterations; ++pass) {
-            // ---- 関節の位置補正 (M60a)。接触より先 (決定台帳 3 と同順) ----
-            // アンカーのずれを質量比で分けて**並進だけ**で詰める (接触と同じ流儀。
-            // 回転補正はしない = 簡易ソルバの発散防止)。
-            // ★ボールジョイントについてはこれで**厳密**: アンカーのワールド位置は
-            //   「形状原点 + 姿勢で回した局所オフセット」なので、形状原点を誤差ぶん動かせば
-            //   誤差はちょうど 0 になる。速度行に bias (Baumgarte) を一切入れず、
-            //   ドリフトの始末をここへ全部寄せられるのはこの性質のおかげ (M59g1-2 の教訓)
+            // ---- 関節の位置補正 (M60a)。接触より先 (速度ソルバと同順) ----
+            // アンカーのずれを質量比で分けて並進だけで詰める (ボールジョイントはこれで厳密に 0 になる =
+            // 速度行に Baumgarte の bias を入れずに済む)
             for (const JointLink& l : jointLinks) {
                 const int32_t type = l.jc->type;
                 float qa[4], qb[4];
                 jointQuats(l, qa, qb);
                 float ax[3] = { 0.0f, 1.0f, 0.0f };
                 const bool hasAxis = JointAxisWorld(qa, *l.jc, ax);
-                // ---- (1) 姿勢のずれ (M60b)。**並進より先に回す** ----
-                // 回すとアンカーが動くので、並進をあとに置いたほうが 1 パスで詰まる。
-                // ★角度自由度にはボールジョイントのような「並進だけで厳密に直る」性質が
-                //   無い — 速度拘束だけでは軸のずれが積分誤差として累積するので、
-                //   ここで姿勢そのものを回して基準へ戻す
+                // ---- (1) 姿勢のずれ (M60b)。並進より先に回す (回すとアンカーが動くため) ----
+                // 速度拘束だけでは軸のずれが積分誤差として累積するので、姿勢そのものを回して戻す
                 if (type == jointtype::kHinge || type == jointtype::kFixed || type == jointtype::kSlider) {
                     float e[3];
                     JointOrientationError(qa, qb, *l.jc, e);
@@ -4422,17 +4148,12 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                         e[1] -= d * ax[1];
                         e[2] -= d * ax[2];
                     }
-                    // A を +e 側へ、B を -e 側へ (誤差は「B があるべき姿勢からどれだけ
-                    // 余分に回っているか」なので、両者を寄せると 0 になる)
+                    // A を +e 側へ、B を -e 側へ寄せると 0 になる
                     applyJointAngular(l, e[0], e[1], e[2]);
                 }
                 // ---- (1b) リミットのはみ出しを姿勢で戻す (M60c) ----
-                // ★速度行だけでは**範囲外で静止した関節が永久に戻らない** — cdot が 0 なら
-                //   λ が立たないので、行があっても何も起きない。位置補正まで通して
-                //   はじめて「越えた状態から範囲内へ復帰する」が成立する。
-                // ★戻す量は 2·sin(はみ出し/2) (swing は sin(はみ出し))。**常に過小評価**
-                //   なので、反復する位置補正では収束が少し遅くなるだけで行き過ぎない
-                //   (M60b-2 の「acos を通さない」と同じ手)
+                // ★速度行だけでは範囲外で静止した関節が永久に戻らない (cdot が 0 なら λ が立たない)。
+                // 戻す量は 2·sin(はみ出し/2) (swing は sin(はみ出し))。常に過小評価なので行き過ぎない
                 if (l.limitOn && hasAxis) {
                     if (type == jointtype::kHinge || type == jointtype::kCone) {
                         float qe[4];
@@ -4501,8 +4222,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                     B.pose.pz -= ez * s;
                 }
                 // ---- (2b) スライダの変位リミット (M60c): 軸方向のはみ出しを並進で戻す ----
-                // ★(2) が動かしたのは**軸に直交する成分だけ**なので、u は上のアンカーから
-                //   そのまま測ってよい (軸方向は (2) の対象外 = そこが可動域)
+                // (2) が動かしたのは軸に直交する成分だけなので、u は上のアンカーからそのまま測ってよい
                 if (l.limitOn && hasAxis && type == jointtype::kSlider) {
                     const float u = SliderDisplacement(pax, pay, paz, pbx, pby, pbz, ax);
                     float corr = 0.0f;
@@ -4536,9 +4256,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                 if (tim == 0.0f) {
                     continue;
                 }
-                // M60e: 複合は形状ペアごとに押し出す。位置補正はもともと反復なので、
-                // 同じペアを複数回押しても収束の向きは変わらない — ただしそれは
-                // **押した結果が次の測定に反映される**ときだけ成り立つ (translateBody 参照)
+                // M60e: 複合は形状ペアごとに押し出す。★押した結果が次の測定に反映されること (translateBody)
                 forEachShapePair(A, B, [&](const ShapePose& pa,
                                            const ShapePose& pb) {
                 shapes::Manifold m;
@@ -4564,13 +4282,9 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
         }
 
         // ---- XPBD 変形体: 拘束射影 → 速度確定 (M60'c)。剛体ソルバ/位置補正の後 ----
-        // M60'd: アタッチの連成行をここで混ぜる (f (接触) も同じ場所の予定)。
-        // ★アンカーは**このサブステップの位置積分後**を先取りした予測姿勢で組む —
-        //   剛体の位置積分は XPBD の後段にあるので、現在姿勢で組むと連成が 1 サブステップ
-        //   遅れて定常でも余計な伸びが残る。予測式は位置積分とミラー (CCD の差し替えだけは
-        //   見ない — 掃引は XPBD の後で、ロープに引かれた分も含めて改めて掃く)。
-        // ★補正は速度へだけ返す (v += Δ/h、ω += Δθ/h)。姿勢へ直接書くと後段の位置積分が
-        //   補正済み速度でもう一度動かして二重適用になる (XpbdSolver.h の契約)
+        // M60'd: アタッチの連成行をここで混ぜる。規約の正本は XpbdSolver.h の AttachContext。
+        // ★アンカーはこのサブステップの位置積分後を先取りした予測姿勢で組む (予測式は位置積分とミラー。
+        //   CCD の差し替えは見ない)。★補正は速度へだけ返す (姿勢へも書くと二重適用)
         if (xpbd && !xpbd->Pools().empty()) {
             // ---- 世界の形状を並べる (M60'e、片方向の衝突)。剛体は不動として見る ----
             // 位置補正の後・位置積分の前の pose = 剛体どうしの接触が解けた姿勢。
@@ -4648,9 +4362,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                 }
                 xpbd::Solve(pool, compliance, h, xpbdLambda, &ctx, &xpbdContacts);
                 // ---- 起床 (M60'd): 眠った剛体はロープに引かれたら起こす ----
-                // 信号はアタッチ行が実際に適用した補正の総和 (kXpbdAttachWakeSlop 参照)。
-                // 効くのは次のサブステップから = M59h の「1 パスで届かない分は次へ」と
-                // 同じ許容。この場では outD/outT が 0 (重み 0 で組んだ) なので蹴りも出ない
+                // 信号はアタッチ行が実際に適用した補正の総和 (kXpbdAttachWakeSlop)。効くのは次のサブステップから
                 if (b.sleeping && ctx.outAbsCorr > kXpbdAttachWakeSlop) {
                     wakeBody(b);
                 }
@@ -4668,16 +4380,11 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             }
         }
 
-        // ---- CCD (M59j): 位置積分の**直前**に掃引して、最初に触れる位置で止める ----
-        // 置き場は「位置補正の後・位置積分の前」= このサブステップの最終ポーズが確定し、
-        // まだ誰も前進していない唯一の地点。
-        // ★位置積分ループの中で 1 体ずつやってはいけない — 相手のポーズが「もう積分した/
-        //   まだの」で混ざり、ボディの走査順が結果に載る。掃引を全部先に済ませる。
-        // ★相手は**不動として扱う** (掃引でも応答でも)。掃引が相手を止めて見ている以上、
-        //   応答だけ 2 体拘束にしても筋が通らない。運動量保存はこの 1 発では成り立たないが、
-        //   止まった次のサブステップからは通常の離散ソルバが摩擦も反発も正しく解く。
-        // ★CCD は接触**イベント**も報告する — 反発で跳ね返った弾は貫通を作らないまま
-        //   離れていくので、ここで出さないと OnCollisionEnter が一度も飛ばない
+        // ---- CCD (M59j): 位置積分の直前に掃引して、最初に触れる位置で止める ----
+        // 置き場は「位置補正の後・位置積分の前」(最終ポーズが確定し、まだ誰も前進していない地点)。
+        // ★位置積分ループの中で 1 体ずつやらない (相手のポーズが積分済み/未で混ざり、走査順が結果に載る)。
+        // 相手は不動として扱う (掃引でも応答でも)。
+        // ★接触イベントも報告する (跳ね返った弾は貫通を作らないので、出さないと OnCollisionEnter が飛ばない)
         std::vector<SolidContact> ccdContacts;
         std::vector<ShapeImpulse> ccdShapeImpulses; // sub-05: 同上の形状単位版
         if (anyCcd) {
@@ -4692,17 +4399,14 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                 }
                 const float mvx = A.vx * h, mvy = A.vy * h, mvz = A.vz * h;
                 const float mv = std::sqrt(mvx * mvx + mvy * mvy + mvz * mvz);
-                // ★M60e の複合コライダーでは**親自身の形状しか掃かない** (v1 の制限)。
-                //   親がコライダーを持たない複合は R==0 で下の分岐から自然に外れる —
-                //   掃引形状を持たないので「保守的に手前で止める」が成立しないため
+                // M60e の複合コライダーでは親自身の形状しか掃かない (v1 の制限。親に形状が無ければ R==0)
                 const float R = CcdBoundingRadius(A.pose);
                 if (R <= 0.0f || mv <= kCcdMotionRatio * R) {
-                    continue; // 起動しきい値 (kCcdMotionRatio のコメントが根拠)
+                    continue; // 起動しきい値 (kCcdMotionRatio)
                 }
                 const float invMv = 1.0f / mv;
                 const float dx = mvx * invMv, dy = mvy * invMv, dz = mvz * invMv;
-                // 掃引した外接球が占める領域の AABB。相手 AABB と重ならなければ
-                // 当たり得ないので落としてよい (保守的 = 結果を変えない枝刈り)
+                // 掃引した外接球が占める領域の AABB (保守的 = 結果を変えない枝刈り)
                 const ShapePose sweepPose = BodyCollisionPose(A);
                 const float ex = sweepPose.px + mvx, ey = sweepPose.py + mvy, ez = sweepPose.pz + mvz;
                 const float sMinX = ((sweepPose.px < ex) ? sweepPose.px : ex) - R;
@@ -4766,12 +4470,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                 Cross(A.wx, A.wy, A.wz, rx, ry, rz, pvx, pvy, pvz);
                 pvx += A.vx; pvy += A.vy; pvz += A.vz;
                 const float vn = pvx * hnx + pvy * hny + pvz * hnz; // 法線は相手→A 向き
-                // ★掃引が当たっても、**法線方向の進みが小さいなら止めない**。
-                //   これが無いと「接している面に沿って高速で滑るボディが凍る」— 面から
-                //   1mm 浮いて僅かに沈み込んでいるだけで掃引は「触れる」を返すので、
-                //   TOI≈0 で接線方向の移動量ごと削られてしまう。貫通は法線方向の現象
-                //   なので、判定も法線方向の移動量で行うのが筋が通る (しきい値は
-                //   起動ゲートと同じ kCcdMotionRatio * R)
+                // ★掃引が当たっても、法線方向の進みが小さいなら止めない (面に沿って高速で滑るボディが
+                //   TOI≈0 で凍る)。しきい値は起動ゲートと同じ kCcdMotionRatio * R
                 if (vn >= 0.0f || -vn * h <= kCcdMotionRatio * R) {
                     continue; // 離れつつある / かすっているだけ = 離散ソルバの担当
                 }
@@ -4784,9 +4484,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                 A.ccdDx = dx * travel;
                 A.ccdDy = dy * travel;
                 A.ccdDz = dz * travel;
-                // 2) 法線インパルスを 1 発。**止めるだけでは足りない** — 速度が残ったままだと
-                //    次サブステップも同じしきい値を超えて同じ TOI で止められ、貫通が
-                //    生まれず接触も作られず、壁の手前で永久に浮く
+                // 2) 法線インパルスを 1 発。★止めるだけにしない (速度が残ると毎サブステップ同じ TOI で
+                //    止められ、壁の手前で永久に浮く)
                 const Body& B = bodies[hitJ];
                 float rest = (std::min)(SolverCoefficient(A.restitution, 1.0f),
                                          SolverCoefficient(B.restitution, 1.0f));
@@ -4838,19 +4537,12 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
         }
 
         // ---- 接触ペアの出力 (M28c、M59e で代表点と法線インパルス、M59g2 でサブステップ合算) ----
-        // 生成順 = 候補ペアの (小,大) 昇順なので key も自動的に昇順のまま
-        // (CollisionSystem の二分探索 FindContactNormal の前提)。
-        // ★impulse は**真の蓄積 lambda の合計**で、サブステップをまたいで足す — 消費者から見た
-        //   「その tick に入った法線インパルス」の意味を substeps に依らず保つため
-        //   (静止した質量 m の物体はサブステップ数に関係なく m*g*dt になる)。
-        // ★出力は各サブステップの**和集合**。1 度でも触れたペアは報告される — Enter/Exit の
-        //   意味論として「この tick に接触したか」が欲しいのは CollisionSystem 側の要求
+        // ★key 昇順を保つ (生成順 = 候補ペアの (小,大) 昇順。CollisionSystem の二分探索の前提)。
+        // impulse は蓄積 lambda の合計で、サブステップをまたいで足す (substeps に依らず m*g*dt)。
+        // 出力は各サブステップの和集合 (1 度でも触れたペアは報告される)
         if (outContacts) {
-            // M60e: 複合コライダーは同じボディペアに**子形状のぶんだけ制約が並ぶ**。
-            // 生成順が候補ペア昇順 → 形状ペアの入れ子なので同じ key は必ず隣り合う。
-            // ★**1 ボディペア 1 件へ畳む** — SolidContact の意味 (エンティティ対エンティティ)
-            //   を変えないための約束。インパルスは足し、幾何は**最も強く押した子形状**を
-            //   代表にする (CollisionSystem が読む法線が「一番効いた面」になる)
+            // M60e: 複合コライダーは同じボディペアに子形状のぶんだけ制約が並ぶ (同じ key は必ず隣り合う)。
+            // ★1 ボディペア 1 件へ畳む。インパルスは足し、幾何は最も強く押した子形状を代表にする
             uint64_t lastKey = 0;
             float lastRep = 0.0f;
             bool hasLast = false;
@@ -4888,8 +4580,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                 lastRep = total;
                 hasLast = true;
             }
-            // 眠りペア (key 昇順) を先に合流させる。どちらも候補ペア昇順で作られて
-            // いるのでキーが衝突することはなく、線形マージで昇順が保たれる
+            // 眠りペア (key 昇順) を先に合流させる (キーは衝突しない。線形マージで昇順が保たれる)
             MergeSubstepContacts(sleepContacts, subContacts);
             MergeSubstepContacts(ccdContacts, subContacts); // M59j
             MergeSubstepContacts(subContacts, *outContacts);
@@ -4917,10 +4608,8 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
 
         if (sub == substeps - 1) {
             islandPairs = candidates; // M59h: 入眠判定に使う (最後のステップのぶん)
-            // ★関節ペアも島に入れる (M60a)。接触が 1 つも無くても関節は運動を伝えるので、
-            //   ここを忘れると「繋がった 2 体が別々の島になり、片方だけ先に眠る」。
-            //   union-find の根は最小 index へ正規化されるので、追記の順序は結果に効かない
-            //   (それでも jointLinks は owner index 昇順なので走査自体も決定論的)
+            // ★関節ペアも島に入れる (M60a)。忘れると繋がった 2 体が別々の島になり、片方だけ先に眠る。
+            //   union-find の根は最小 index へ正規化されるので追記の順序は結果に効かない
             for (const JointLink& l : jointLinks) {
                 if (l.ai < 0 || l.bi < 0) {
                     continue;
@@ -4947,14 +4636,10 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
             if (b.invMass == 0.0f || !b.rb) {
                 continue;
             }
-            // ★M59f1: 回転の中心は**質量中心**であって形状原点ではない。オフセットが
-            //   あるときは「質量中心を v·h だけ前進 → 姿勢を積分 → 新しい姿勢で形状原点を
-            //   逆算」の順に組む。オフセットが無いときは従来の 3 行をそのまま通す —
-            //   `pose.p + 0.0f` が -0.0f を +0.0f に化けさせるので、共通化してはいけない
-            // M59j: CCD が掃引で確定した移動量があればそれを使う。**係数を掛けるのではなく
-            // 差し替える** — CCD は止めると同時にインパルスを入れるので、この時点の
-            // b.v* は掃引に使った速度と既に別物になっている。ccdClamped が false のあいだは
-            // 式が従来の `b.v* * h` そのままで、ビット同一が自明に立つ
+            // ★M59f1: 回転の中心は質量中心。オフセットがあるときは「質量中心を前進 → 姿勢を積分 →
+            //   形状原点を逆算」の順。オフセット無しの経路と共通化しない (`pose.p + 0.0f` が -0.0f を
+            //   +0.0f に化けさせる)。
+            // M59j: CCD が掃引で確定した移動量があれば差し替える (係数ではない。Body::ccdClamped)
             float mvx, mvy, mvz;
             if (b.ccdClamped) {
                 mvx = b.ccdDx; mvy = b.ccdDy; mvz = b.ccdDz;
@@ -4976,8 +4661,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                                         b.qw);
             }
             if (b.hasCom) {
-                // 新しい姿勢でのオフセットを引いて形状原点を戻す (com* 自体は次のサブ
-                // ステップ頭の pose 確定で取り直される)
+                // 新しい姿勢でのオフセットを引いて形状原点を戻す
                 float ox, oy, oz;
                 QuatRotate(b.qx, b.qy, b.qz, b.qw, b.comLx, b.comLy, b.comLz, ox, oy, oz);
                 b.pose.px = comWx - ox;
@@ -4999,19 +4683,14 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
     }
 
     // ---- 車輪の出力フィールド (M60h1) ----
-    // ★書くのは **tick の末尾に 1 回**。サブステップごとに書いても最後が勝つだけで値は
-    //   同じだが、「コンポーネントを書くのは tick 境界」という家風に合わせてある
-    //   (M60d の破断フラグと同じ棚)。読み手 (スクリプト / Inspector / h2 のタイヤ) から
-    //   見ても「その tick の最終状態」で揃う。
+    // 書くのは tick の末尾に 1 回 (コンポーネントを書くのは tick 境界)
     for (const WheelLink& l : wheelLinks) {
         l.wc->isGrounded = l.grounded;
         l.wc->compression = l.compression;
         if (l.veh) {
             l.wc->steerAngle = l.steerAngle;
-            // 転がり角は [-pi, pi] へ折り返す。**際限なく増やすと float の分解能が落ちて
-            // 「同じ tick なのに絵が構成で違う」に化ける** (この値も hash 対象)。
-            // ★while で引かないのは、半径を極端に小さくされたときに**止まらなくなる**から。
-            //   回転数を数えて 1 回で引けば、入力が何であっても命令数が変わらない
+            // 転がり角は [-pi, pi] へ折り返す (hash 対象。際限なく増やすと float の分解能が落ちる)。
+            // ★while で引かない (半径が極端に小さいと止まらなくなる)。回転数を数えて 1 回で引く
             constexpr float kTwoPi = 6.2831853f;
             constexpr float kInvTwoPi = 1.0f / 6.2831853f;
             const float a = l.wc->rotationAngle + l.spin;
@@ -5020,15 +4699,10 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
     }
 
     // ---- 破断 (M60d): tick 全体の反力が閾値を超えた関節を折る ----
-    // ★**コンポーネントを外さずフラグを立てる** (決定台帳 5)。構造変更をソルバ内から
-    //   起こすと、tick 末のコマンドバッファ適用という家風が崩れてアーキタイプが動き、
-    //   同じ tick に取ったポインタが全部死ぬ。復帰は Inspector / スクリプトが
-    //   `broken` を false へ戻すだけで足りる。
-    // ★力積 ÷ **dt** (サブステップの h ではない) — 集計が tick 全体なので割る時間も
-    //   tick 全体。これで substeps を変えても閾値の意味が動かない。
-    // ★`broken` は hash 対象 = sim 状態なので、snapshot 往復もリプレイも自動で追従する。
-    // ★判定は tick の**末尾**。折れた関節はこの tick ぶんは働いており、行が消えるのは
-    //   次 tick から (途中で消すと同じ tick 内で解いた λ と辻褄が合わなくなる)
+    // ★コンポーネントを外さずフラグを立てる (ソルバ内から構造変更を起こすと、同じ tick に取った
+    //   ポインタが全部死ぬ)。復帰は `broken` を false へ戻すだけ。broken は hash 対象 = sim 状態。
+    // ★力積 ÷ dt (サブステップの h ではない。集計が tick 全体なので substeps を変えても閾値が動かない)。
+    // 判定は tick の末尾 = 折れた関節の行が消えるのは次 tick から
     if (!breakImpulse.empty()) {
         const float invDt = (dt > 0.0f) ? 1.0f / dt : 0.0f;
         for (size_t li = 0; li < jointLinks.size(); ++li) {
@@ -5056,16 +4730,14 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
     }
 
     // ---- 入眠判定 (M59h): 島の全員が静かなときだけ眠らせる ----
-    // ★**閾値は env の中** = 存在ゲート。env が無いシーンはここを 1 文字も通らない。
+    // 閾値は env の中 = 存在ゲート。
     // ★判定は int の tick カウンタ (秒の float 累積は加算順で割れるので禁止)。
-    // ★1 体だけ静かでも眠らせない — 上に乗っている箱がまだ動いているのに土台が
-    //   眠ると、次 tick に起こされて跳ねる「まばたき」が出る。島単位で揃えるのが要点
+    // ★島単位で揃える (土台だけ先に眠ると、次 tick に起こされて跳ねる「まばたき」が出る)
     if (env && env->sleepDelayTicks > 0) {
         const float linT = env->sleepLinearThreshold;
         const float angT = env->sleepAngularThreshold;
         const int32_t delay = env->sleepDelayTicks;
-        // 1) 静けさの計数。眠っているボディは触らない (= sleepTicks が動かない
-        //    = 眠っているあいだワールドハッシュが完全に静止する)
+        // 1) 静けさの計数。眠っているボディは触らない (眠っているあいだワールドハッシュを動かさない)
         for (Body& b : bodies) {
             if (!b.rb || b.sleeping || b.invMass == 0.0f) {
                 continue;
@@ -5084,8 +4756,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                 b.rb->sleepTicks = 0;
             }
         }
-        // 2) 島 (union-find)。**根は常に最小 index へ正規化**するので、
-        //    ペアの処理順に依らずラベルが一意 = 総当たり実装と一致する
+        // 2) 島 (union-find)。★根は常に最小 index へ正規化する (ペアの処理順に依らずラベルが一意)
         std::vector<uint32_t> parent(bodies.size());
         for (size_t i = 0; i < parent.size(); ++i) {
             parent[i] = static_cast<uint32_t>(i);
@@ -5133,7 +4804,7 @@ void PhysicsSystem::Update(World& world, float dt, std::vector<SolidContact>* ou
                 islandMin[r] = b.rb->sleepTicks;
             }
         }
-        // 4) 入眠。**velocity / angularVelocity を厳密 0.0f へ書く** (書き戻しが拾う)
+        // 4) 入眠。velocity / angularVelocity を厳密 0.0f へ書く (書き戻しが拾う)
         for (size_t i = 0; i < bodies.size(); ++i) {
             Body& b = bodies[i];
             if (!b.rb || b.sleeping || b.invMass == 0.0f) {

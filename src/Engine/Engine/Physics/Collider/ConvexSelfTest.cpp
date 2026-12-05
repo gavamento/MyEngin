@@ -16,8 +16,7 @@ using namespace DirectX;
 namespace mye {
 namespace {
 
-// テスト用の決定論シャッフル。sim ではないので PCG32 を持ち出さず、その場の LCG で足りる
-// (種を固定してあるので毎回同じ並べ替えになる = 失敗が再現する)
+// テスト用の決定論シャッフル (種を固定した LCG = 失敗が再現する)
 struct Lcg {
     uint32_t s;
     uint32_t Next()

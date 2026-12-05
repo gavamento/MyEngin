@@ -72,9 +72,8 @@ namespace mye {
 namespace {
 
 // スクリプトが積んだオーディオイベント 1 件を実際の発音へ流す (M45g)。
-// **必ずワールドハッシュの後に呼ぶこと** — ここから先は決定論レーンの外で、
-// 記録/検証中は AudioSystem が suspend されているので個々の API が no-op になる。
-// rng は AudioSystem 側の専用ストリーム。**world.Rng() は絶対に使わない** (hash 対象)。
+// ★必ずワールドハッシュの後に呼ぶ (決定論レーンの外)。rng は AudioSystem 側の専用ストリームで、
+//   world.Rng() は使わない (hash 対象)
 void ApplyScriptAudioEvent(const ScriptAudioEvent& e, World& world, AudioSystem& audio,
                            const SoundLibrary& sounds, AudioSourceSystem& sources, Pcg32& rng)
 {
@@ -94,8 +93,7 @@ void ApplyScriptAudioEvent(const ScriptAudioEvent& e, World& world, AudioSystem&
         bool spatialize = false;
         if (rs.asset != nullptr) {
             if (rs.asset->stream) {
-                // stream = BGM。ワンショットのレーンには載らないので BGM として鳴らす
-                // (エディタ試聴 PreviewSound と同じ扱い。返したハンドルは無効のまま)
+                // stream = BGM として鳴らす (PreviewSound と同じ扱い。返したハンドルは無効のまま)
                 SoundAsset a = *rs.asset;
                 a.volume = std::clamp(a.volume * e.a, 0.0f, 1.0f);
                 PlayMusicSound(audio, a, kMusicDefaultFadeSeconds);
@@ -107,7 +105,7 @@ void ApplyScriptAudioEvent(const ScriptAudioEvent& e, World& world, AudioSystem&
             }
             d = MakePlayDesc(*rs.asset, index, rng.Range(-1.0f, 1.0f), rng.Range(-1.0f, 1.0f),
                              audio);
-            // スクリプト引数はアセット既定への**乗算**(コンポーネント上書きと同じ規約)
+            // スクリプト引数はアセット既定への乗算(コンポーネント上書きと同じ規約)
             d.volume = std::clamp(d.volume * e.a, 0.0f, 1.0f);
             d.pitch = std::clamp(d.pitch * e.b, 1.0f / AudioSystem::kMaxFreqRatio,
                                  AudioSystem::kMaxFreqRatio);
@@ -126,8 +124,7 @@ void ApplyScriptAudioEvent(const ScriptAudioEvent& e, World& world, AudioSystem&
             d.loop = e.i0 != 0;
         }
         if (at) {
-            // ★PlaySoundAt は「その座標で鳴らせ」という明示指定なので、2D 設定の音でも
-            //   3D に載せる。ここで落とすと座標を渡したのに定位しない = 一番分かりにくい
+            // PlaySoundAt は座標の明示指定なので、2D 設定の音でも 3D に載せる
             spatial.position = AudioVec3{ e.pos.x, e.pos.y, e.pos.z };
             spatial.velocity = {}; // 置き音なので静止 (ドップラーは掛からない)
             if (spatial.spatialBlend <= 0.0f) {
@@ -170,8 +167,7 @@ void ApplyScriptAudioEvent(const ScriptAudioEvent& e, World& world, AudioSystem&
             a.loop = e.i0 != 0;
             PlayMusicSound(audio, a, e.a);
         } else if (!rs.clip.IsNull()) {
-            // .sound.json を作らずに素の .wav/.ogg を BGM 指定した場合。
-            // GUID から実ファイルを引いて既定パラメータでストリーミングする
+            // 素の .wav/.ogg を BGM 指定した場合。GUID から実ファイルを引いて既定パラメータで流す
             MusicDesc d;
             d.path = assetguid::ResolvePath(rs.clip.value);
             d.key = rs.clip.value;
@@ -216,10 +212,9 @@ void CapturePrevWorld(PrevWorldStore& prevWorld, World& w)
 
 } // namespace
 
-// M93e (dogfooding #20): SendScriptMessage の配達。queue に積まれた順に target のスクリプトへ届ける。
-// 配達中に送られた分 (queue へ積まれる) は次の巡で続けて配り、kRounds を超えた分は捨てて WARN する
-// (無限連鎖の遮断)。tick をまたいで残さない = スナップショットに入れる状態を作らない。
-// batch は queue と swap して使う作業領域 (tick 間で capacity を使い回す)
+// M93e: SendScriptMessage の配達。queue に積まれた順に target のスクリプトへ届ける。
+// 配達中に送られた分は次の巡で配り、kRounds を超えた分は捨てて WARN する (無限連鎖の遮断)。
+// tick をまたいで残さない (スナップショットに入る状態を作らない)。batch は queue と swap する作業領域
 static void DeliverScriptMessages(std::vector<ScriptMessage>* queue, std::vector<ScriptMessage>* batch,
                                   ScriptHost* scripts, ManagedHost* managed, uint64_t tickIndex)
 {
@@ -288,8 +283,8 @@ void BuildClipEventImpulse(World& world, const AnimEventFired& ev, FieldImpulse&
 void ResetSimCarryState(TickServices& ts)
 {
     Scene& scene = *ts.scene;
-    // 前 tick の接触ペアは entity の **index だけ**で持つ (世代を見ない)。同じ index へ作り直した世界で
-    // 残すと、最初から重なっているペアの Enter が出ない
+    // ★前 tick の接触ペアは entity の index だけで持つ (世代を見ない)。残すと、同じ index へ作り直した
+    //   世界で最初から重なっているペアの Enter が出ない
     ts.collisionSystem->Reset();
     ts.particleSystem->ResetParticles();
     if (ts.xpbd) {
@@ -298,11 +293,9 @@ void ResetSimCarryState(TickServices& ts)
     if (ts.acoustic) {
         ts.acoustic->Reset(); // M65a: 旧シーンの波と占有グリッドを捨てる
     }
-    // M70c: 旧シーンの EntityID を握ったままにしない。世代付きなので
-    // 「別シーンの同じ index」を掴むことは無いが、UI 状態がシーンを跨ぐ意味も無い
+    // M70c: UI 状態はシーンを跨がせない
     scene.UI().Clear();
-    // M94b: ヒットストップ / スローは旧シーンの出来事への反応なので持ち越さない
-    // (pause と scalePercent はシーンを跨ぐ — M51g の意味論のまま)
+    // M94b: ヒットストップ / スローは持ち越さない (pause と scalePercent はシーンを跨ぐ)
     scene.Time().ClearFeelEffects();
     scene.Feel().Clear(); // M94c: 旧シーンで鳴った揺れ・振動も持ち越さない
     scene.InputBuffer().Clear(); // M94f: 旧シーンで押した先行入力を新シーンで発火させない
@@ -325,6 +318,7 @@ void ResetSimCarryState(TickServices& ts)
     ts.fractureSystem->Reset(); // M80g: 旧シーンの検証キャッシュを捨てる
 }
 
+// 背景: docs/history/engine-core.md「TickRunner.cpp — フェーズの置き場所の理由」ほか
 // 固定 tick 1 回分 (engine_spec.md 5.3 のフェーズ 3/3.5/3.6/4/5/7 + tick 末の出力レーン)。
 // (契約は TickRunner.h の TickServices)
 void RunOneTick(TickServices& ts)
@@ -381,42 +375,34 @@ void RunOneTick(TickServices& ts)
     // M52h: ネットのロックステップ中も「巻き戻せない側 / 2 台で揃わない側」を止める
     const auto Networked = [&ts] { return ts.netLockstep; };
 
-    // M81b: システム入力 (参加・離脱) の適用。フェーズ 1 の確定入力の一部なので、入力を使う
-    // 何よりも前 (アクション評価の前) に 1 回だけ。システム入力の無い構成では何もしない =
-    // 既存シーンのハッシュ列に影響しない。SessionLanes::systemInput は「この記録はシステム入力を
-    // 持つ」の印で、ハッシュ節のゲートとスナップショットに乗って引き継がれる
+    // M81b: システム入力 (参加・離脱) の適用。フェーズ 1 の確定入力の一部なので、アクション評価の前に 1 回だけ。
+    // SessionLanes::systemInput は「この記録はシステム入力を持つ」の印 (ハッシュ節のゲートとスナップショットに乗る)
     if (ctx.hasSystemInput) {
         SessionLanes& lanes = scene.Lanes();
         lanes.systemInput = 1;
         ApplySystemInput(lanes, ctx.systemInput);
     }
 
-    // M51d: アクション評価。tick の入力が確定した直後 (verify の置換の後) に
-    // 前 tick との比較で held/pressed/released と軸値を確定する。
-    // 記録済みスナップショット 2 枚の純関数なので record/verify に透過 (決定台帳 4)。
-    // M52g: レーン数ぶんまとめて評価する (playerCount 以降のレーンは Evaluate がゼロへ落とす)
+    // M51d: アクション評価。入力が確定した直後 (verify の置換の後) に、前 tick との比較で
+    // held/pressed/released と軸値を確定する。レーン数ぶんまとめて評価する (M52g)
     inputActions.Evaluate(ctx.inputs, prevTickInput, ctx.playerCount);
-    // M94f: 先行入力の窓を進める (評価の直後・スクリプト層より前)。編集中 (非 Play) は進めない —
-    // 窓は sim 状態で、Play の外で溜めたものを Play へ持ち込まない
+    // M94f: 先行入力の窓を進める (評価の直後・スクリプト層より前)。窓は sim 状態なので編集中 (非 Play) は進めない
     if (ctx.simulateScripts) {
         inputActions.UpdateBuffers(scene.InputBuffer());
     }
-    // M75b: UI の評価は前 tick のレーン 0 も受け取る (M75h の InputField がキーのエッジを取る)。
-    // ★prevTickInput は直下のループで今 tick の値に上書きされるので、**その前に**写す
+    // M75b: UI の評価は前 tick のレーン 0 も受け取る。
+    // ★prevTickInput は直下のループで上書きされるので、その前に写す
     const InputSnapshot prevUiInput = prevTickInput[0];
     for (uint32_t p = 0; p < kMaxPlayers; ++p) {
         prevTickInput[p] = ctx.inputs[p];
     }
-    // M52g: 評価結果を PlayerInputComponent へ写す。**スクリプト層より前**に置くこと —
-    // スクリプトはこの tick のミラーを読んで動く。ここで書いた値が tick 末のハッシュに
-    // 載ることが、レーンの配線を replay_verify が検査できる唯一の根拠
+    // M52g: 評価結果を PlayerInputComponent へ写す。★スクリプト層より前に置く。
+    //   ここで書いた値が tick 末のハッシュに載ることが、レーンの配線を replay_verify が検査できる根拠
     UpdatePlayerInputMirror(scene.GetWorld(), inputActions, ctx.inputs, ctx.playerCount);
-    // M70c: UI の対話状態 (hovered / pressed / clicked / focused) を確定する。
-    // **スクリプト層より前**に置くのが要点 — スクリプトはこの tick の判定を読んで動く。
-    // 消費するのはレーン 0 の入力だけ (キャンバス座標のマウスを持つ唯一のレーン)。
-    // 結果は Scene が持つ sim 状態 = tick 末のハッシュに載るので、配線が壊れれば
-    // replay_verify が赤くなる (UIElement 自体は NoHash なので他に防波堤が無い)
-    // M75f: ウィジェットの値の更新 (下の uiwidgets::Update) へ渡す出来事を受け取る (tick 内だけの一時値)
+    // M70c: UI の対話状態 (hovered / pressed / clicked / focused) を確定する。★スクリプト層より前。
+    //   消費するのはレーン 0 だけ。結果は Scene が持つ sim 状態 = tick 末のハッシュに載る
+    //   (UIElement 自体は NoHash なので、配線の防波堤はここだけ)。
+    // uiEvents は下の uiwidgets::Update へ渡す tick 内だけの一時値 (M75f)
     uiinteract::TickEvents uiEvents;
     uiinteract::Evaluate(scene.GetWorld(), ctx.Input(), prevUiInput, &inputActions, scene.UI(),
                          &uiEvents);
@@ -427,11 +413,9 @@ void RunOneTick(TickServices& ts)
     // v7 DebugDrawLine (M37): 前 tick の線を捨てて今 tick 分を積み直す。
     // 0 tick フレームでは最後の tick の線が描かれ続ける (意図どおり)
     debugLines.clear();
-    // v14 GetContactInfo (M59k): 接触列は**今 tick の物理が書くまで読ませない**。
-    // ここで外しておくのが決定論の要 — 接触列は毎 tick 使い回すバッファで
-    // SimSnapshot に入っていないので、フェーズ 3 の Update から前 tick の列が
-    // 読める状態にすると、タイムトラベル復元 / ネットのロールバック後の再シムで
-    // 「巻き戻す前の接触」を読んでハッシュが割れる
+    // v14 GetContactInfo (M59k): 接触列は今 tick の物理が書くまで読ませない。
+    // ★接触列は SimSnapshot に入らない使い回しのバッファ。前 tick の列を読める状態にすると、
+    //   復元 / ロールバック後の再シムでハッシュが割れる
     scriptHost.SetTickContacts(nullptr);
     managedHost.SetTickContacts(nullptr);
     if (ts.app != nullptr) {
@@ -440,23 +424,17 @@ void RunOneTick(TickServices& ts)
     if (ts.lastTickSimulated != nullptr) {
         *ts.lastTickSimulated = ctx.simulateScripts; // M36b: 編集中 (非 Play) は補間を切る
     }
-    // M75f: ウィジェットの値 (Toggle.isOn / Slider.value、ハッシュ対象) を書く。**スクリプトと同じ門**
-    // (simulateScripts) を通す — エディタの編集中にゲーム面をクリックしてもシーンのデータが Undo の外で
-    // 書き換わらず、巻き戻しの再シムでもスクリプトと同じ tick だけ走る。
-    // TimeControl のポーズ (stepSim) では止めない = ポーズメニューの Slider は動く (スクリプト層と同じ扱い)。
-    // スクリプト層より前なので、スクリプトはこの tick の changed と新しい値を読める
+    // M75f: ウィジェットの値 (Toggle.isOn / Slider.value、ハッシュ対象) を書く。スクリプトと同じ門
+    // (simulateScripts) を通し、スクリプト層より前に置く。TimeControl のポーズ (stepSim) では止めない
     if (ctx.simulateScripts) {
         uiwidgets::Update(scene.GetWorld(), ctx.Input(), uiEvents, scene.UI());
     }
-    // M51g: ゲームフローの tick ゲート (決定台帳 5)。ポーズ/タイムスケールは dt を
-    // 触らず「この tick でゲート対象を進めるか」で表現する (整数 tick 決定論と噛み合う)。
-    // ゲート対象 = アニメ (3.5) / 物理 (3.6、CC 込み) / 衝突・パーティクル・トレイル (4)。
-    // スクリプト層 (C++/C#) は非ゲート — 止めると sim レーンからアンポーズ不能になる
-    // (ポーズ UI を動かすのもスクリプト)。Transform / 構造変更適用 / 入力 / ハッシュ /
-    // シーン遷移も常時実行。Advance() は accum を進める副作用があるので
-    // sim が走る tick に 1 回だけ呼ぶ (編集中に呼ぶと Play 開始時の位相がずれる)
+    // M51g: ゲームフローの tick ゲート。ポーズ/タイムスケールは dt を触らず「この tick でゲート対象を
+    // 進めるか」で表す。ゲート対象 = 音響 (3.4) / アニメ (3.5) / 物理 (3.6、CC 込み) /
+    // 衝突・パーティクル・トレイル (4)。スクリプト層・Transform・構造変更適用・入力・ハッシュ・
+    // シーン遷移は常時実行。★Advance() は accum を進めるので、sim が走る tick に 1 回だけ呼ぶ
     const bool stepSim = ctx.simulateScripts && scene.Time().Advance();
-    // M94c: 再生中の手触りの経過を進める (ADR-035)。**ゲートしない** — ヒットストップ中も揺れ・振動は
+    // M94c: 再生中の手触りの経過を進める (ADR-035)。ゲートしない — ヒットストップ中も揺れ・振動は
     // 進み続ける (止まった世界が震えるのが手触りの定番)。スクリプト層より前なので、この tick に鳴らした
     // ものは経過 0 で tick を終え、描画は経過 0 から見せる
     if (ctx.simulateScripts) {
@@ -465,7 +443,7 @@ void RunOneTick(TickServices& ts)
     // v31 (M94h): IsSimStepping の答え。スクリプト層 (フェーズ 3 / 5) はこの tick のゲートの結果を読む
     scriptHost.SetSimStepping(stepSim);
     managedHost.SetSimStepping(stepSim);
-    // M97a: 入力 → CharacterController (CharacterInput、存在ゲート)。**スクリプト層より前**に moveInput / jumpSpeed を
+    // M97a: 入力 → CharacterController (CharacterInput、存在ゲート)。スクリプト層より前に moveInput / jumpSpeed を
     // 書く = スクリプトが同じ tick に CharacterMove / CharacterJump で上書きできる。物理と同じゲート対象
     // (止まっている間に書いた jumpSpeed が再開の tick で発火しないようにする)
     if (stepSim) {
@@ -478,9 +456,8 @@ void RunOneTick(TickServices& ts)
     if (stepSim && ts.behaviorTree != nullptr) {
         ts.behaviorTree->DeliverPending(ctx.tickIndex);
     }
-    // C# スクリプト層 (別レーン): 記録/検証/ネット中は走らせない → 純 C++ 決定論を保持。
-    // 再シム (M52e) でも同じ — C# の状態はスナップショットに入っておらず巻き戻らないので、
-    // ここで走らせると「戻せない側だけが余分に進む」= どのみち世界が割れる
+    // C# スクリプト層 (別レーン): 記録/検証/ネット/再シム中は走らせない
+    // (C# の状態はスナップショットに入らず巻き戻らない)
     const bool runManaged = ctx.simulateScripts && managedHost.IsReady()
         && !Recording() && !Verifying() && !Networked() && !ts.resim;
     // BT の C# タスクも同じ門を通る (止まっている間の CsTask は Failure)。C++ スクリプトが呼ぶ BtRestart の Abort より前に決める
@@ -506,48 +483,32 @@ void RunOneTick(TickServices& ts)
     DeliverScriptMessages(ts.messageQueue, ts.messageBatch, runScripts ? &scriptHost : nullptr,
                           runManaged ? &managedHost : nullptr, ctx.tickIndex);
     // ---- 音響 (フェーズ 3.4、M65a): スクリプト層の直後・アニメと物理の前 ----
-    // ここに置く理由は 2 つある:
-    //   1. スクリプトが書いた発音要求 (AcousticEmitter.pending*) を**同じ tick で**波にする
-    //   2. M65f の AgentSystem が書く CharacterController.moveInput を、物理 (3.6) が
-    //      **同じ tick で**消費できる (フェーズ 4 に置くと敵の操作が 1 tick 遅れる)
-    // ★読む WorldMatrix は**前 tick のもの** (確定は フェーズ 4 の TransformSystem)。
-    //   これは物理がコライダを tick 頭の位置で判定しているのと同じ扱いで、意図的な 1 tick 遅延。
-    // ★TimeControl のゲート (stepSim) に載せる — ポーズ中に波だけ広がると
-    //   「止めたのに音で見える」になるうえ、タイムトラベルのリングとも位相がずれる
+    // スクリプトの発音要求を同じ tick で波にし、AgentSystem の moveInput を物理 (3.6) が同じ tick で消費する。
+    // 読む WorldMatrix は前 tick のもの (意図的な 1 tick 遅延)。
+    // ★TimeControl のゲート (stepSim) に載せる (ポーズ中に波だけ広がると、タイムトラベルのリングと位相がずれる)
     if (stepSim && ts.acoustic != nullptr) {
         MYE_PROFILE_SCOPE("acoustic");
         ts.acoustic->Sync(scene.GetWorld());
-        // 発音 → 前進の順。同じ tick で立った波も 1 リング目まで進む
-        // (「鳴った瞬間から音源セルの周りが光る」= 遅延ゼロに見える)
+        // 発音 → 前進の順 (同じ tick で立った波も 1 リング目まで進む)
         ts.acoustic->DrainEmitters(scene.GetWorld(), ctx.fixedDt, ctx.tickIndex);
-        // 衝撃音 (M65c)。★ここで読む solidContacts は**前 tick の物理 (3.6) の出力**。
-        //   音響 (3.4) は物理より前なので構造的にそうなる。60Hz で 1 tick = 16ms の
-        //   遅れは知覚できないうえ、「接触した tick に鳴らす」ために音響を物理の後ろへ
-        //   動かすと、今度は M65f の AgentSystem が書く moveInput が 1 tick 遅れる
-        //   (どちらかは必ず 1 tick 古い。動くもののほうを優先した)
+        // 衝撃音 (M65c)。ここで読む solidContacts は前 tick の物理 (3.6) の出力 (意図的な 1 tick 遅延)
         ts.acoustic->DrainImpacts(scene.GetWorld(), solidContacts, ctx.fixedDt, ctx.tickIndex);
-        // ★World と tick を渡す = 進めたリングでの到達を聴者の鏡へ配る (M65f)
+        // World と tick を渡す = 進めたリングでの到達を聴者の鏡へ配る (M65f)
         ts.acoustic->Advance(&scene.GetWorld(), ctx.tickIndex);
-        // 敵の思考 (M65f)。**伝播の直後・物理の前**でなければならない:
-        //   ・前 = 今 tick に届いた音を同じ tick で消費できる
-        //   ・物理より前 = 書いた moveInput が同じ tick で歩数になる
-        // AgentBrain が 0 個なら最初の走査で return する (乱数も 1 draw も引かない)
+        // 敵の思考 (M65f)。★伝播の直後 (今 tick に届いた音を消費する) かつ物理の前
+        //   (書いた moveInput が同じ tick で歩数になる)。
+        // AgentBrain が 0 個なら最初の走査で return する (乱数を 1 draw も引かない)
         if (ts.agentSystem != nullptr) {
             ts.agentSystem->Update(scene.GetWorld(), *ts.acoustic, ctx.tickIndex, ctx.fixedDt);
         }
-        // ★M65d: 残光の減衰。**sim 相の中で描画レーンのデータを触る唯一の場所**だが、
-        //   DecayVisual は sim 状態 (波スロット表) を 1 バイトも読まないし書かない。
-        //   ここに置くのは「1 tick = 1 減衰」を tick の進行と同じゲート (stepSim) に
-        //   縛るため — フレームレートで減衰させると、同じ .rep でも 60fps と 300fps で
-        //   残光の長さが変わる (絵が機種依存になる = golden が撮れない)
-        // M65h: 減衰率は AcousticVolume の glowKeepPerTick (Sync が鏡へ写した値)。
-        // 0 = 既定 kGlowDecayPerTick へ倒すのは DecayVisual 側の範囲ガードの仕事
-        // 2026-09-13: glowDecayEveryTicks = N なら N tick に 1 回だけ減らす (uint8 の尾 4.25 秒を N 倍へ)
+        // 残光の減衰 (M65d)。描画レーンのデータで、sim 状態は読まないし書かない。
+        // ★tick のゲート (stepSim) に縛る (フレームレートで減衰させると残光の長さが機種依存になる)。
+        // 減衰率は AcousticVolume の glowKeepPerTick、間引きは glowDecayEveryTicks (N tick に 1 回)
         if (ts.acoustic->ShouldDecayVisual(ctx.tickIndex)) {
             ts.acoustic->DecayVisual(ts.acoustic->GlowKeepPerTick());
         }
-        // 「描画だけ円」の材料 (先読み距離場 + 見通しビット)。描画レーンなので resim では
-        // 飛ばす — 飛ばしても次の通常 tick が波スロット表から作り直す (自己修復)
+        // 「描画だけ円」の材料 (先読み距離場 + 見通しビット)。描画レーンなので resim では飛ばす
+        // (次の通常 tick が波スロット表から作り直す)
         if (!ts.resim) {
             ts.acoustic->UpdateFrontPreview(ctx.tickIndex);
         }
@@ -583,15 +544,12 @@ void RunOneTick(TickServices& ts)
         ts.gridNav->Update(scene.GetWorld(), ts.tilemap, ctx.fixedDt);
     }
     // ---- アニメーション (フェーズ 3.5): スクリプト後・Transform 前に LocalTransform を確定 ----
-    // Play 中のみ進行 (編集時は Animation 窓が明示サンプリングする)。M51g からは
-    // TimeControl の tick ゲート (stepSim) も掛かる — エフェクトの duration/linger や
-    // アニメ時刻などの「タイマー」はここが止まることで一緒に止まる。
-    // AnimatorComponent 非存在シーンでは完全 no-op = 既存シーンのリプレイ不変
+    // Play 中のみ進行し、TimeControl の tick ゲート (stepSim) も掛かる (M51g)。
+    // 該当コンポーネントが無いシーンでは各 Update が完全 no-op = 既存シーンのリプレイ不変
     if (stepSim) {
         MYE_PROFILE_SCOPE("animation");
         animationSystem.Update(scene.GetWorld(), animLibrary);
-        // Animator Controller (M22): ステートマシンでクリップを切替・ブレンド。
-        // LocalTransform を駆動するので hash 対象、決定論 (整数 tick・整数比ブレンド)
+        // Animator Controller (M22): ステートマシンでクリップを切替・ブレンド (hash 対象、整数 tick・整数比)
         // M89b: 骨クリップのステートは SkinnedMesh へポーズプログラムを書く (SkinningSystem より前)
         controllerSystem.Update(scene.GetWorld(), controllerLibrary, animLibrary, &resources.skinnedModels);
         // M89h / M89i: アニメイベントを kind ごとの受け手へ配る。発火順 (エンティティの走査順 → 層 → 通った順)
@@ -642,24 +600,17 @@ void RunOneTick(TickServices& ts)
         }
         // スケルタルアニメの時刻を進める (M18)。ポーズは非ハッシュなのでリプレイ不変
         skinningSystem.Update(scene.GetWorld(), resources);
-        // 2 ボーン IK の目標をメッシュの空間へ直してポーズ入力に書く (M89l)。部位追従より前 = 部位が IK 後の関節に付く。
-        // TwoBoneIK 非存在シーンでは poseIk を 0 本に保つだけ (SkinnedMesh は NoHash = リプレイ不変)
+        // 2 ボーン IK の目標をメッシュの空間へ直してポーズ入力に書く (M89l)。部位追従より前 = 部位が IK 後の関節に付く
         twoBoneIkSystem.Update(scene.GetWorld(), resources);
-        // 部位のボーン追従 (M48g): 上で進めた timeTicks のポーズで LocalTransform を作る。
-        // **skinning の直後・物理と TransformSystem の前**に置くこと — 同じ tick の
-        // WorldMatrix に反映され、追従した部位のコライダ位置も同じ tick で確定する。
-        // Part 非存在シーンでは完全 no-op = 既存シーンのリプレイ不変
+        // 部位のボーン追従 (M48g)。★skinning の直後・物理と TransformSystem の前に置く
+        //   (同じ tick の WorldMatrix と、追従した部位のコライダ位置に反映される)
         partFollowSystem.Update(scene.GetWorld(), resources);
-        // 合成エフェクト (M32e): 子エミッタの停止/再開・duration+linger 後の自動破棄。
-        // EffectComponent 非存在シーンでは完全 no-op = 既存シーンのリプレイ不変
+        // 合成エフェクト (M32e): 子エミッタの停止/再開・duration+linger 後の自動破棄
         effectSystem.Update(scene.GetWorld());
     }
     // ---- 物理 (フェーズ 3.6): スクリプト/アニメ後・Transform 前に剛体を積分 ----
-    // LocalTransform.position を書き換えるので TransformSystem 前に走らせ、確定した
-    // ワールド位置でコライダ判定させる。Rigidbody 非存在シーンでは完全 no-op (opt-in)
-    // M80g: 存在ゲート。Destructible が 1 つも無ければ物理へ形状単位インパルスの出力先を
-    // 渡さない (null のあいだ物理は一切計算しない) — 判定はアーキタイプ走査 1 回程度。
-    // stepSim==false (ポーズ中) は物理も破断も走らないので、その tick は判定自体をしない
+    // LocalTransform.position を書き換えるので TransformSystem の前。Rigidbody が無ければ no-op
+    // M80g: 存在ゲート。Destructible が無ければ形状単位インパルスの出力先を渡さない (null なら物理は計算しない)
     bool anyDestructibles = false;
     if (stepSim) {
         MYE_PROFILE_SCOPE("physics");
@@ -676,7 +627,7 @@ void RunOneTick(TickServices& ts)
         // Camera2DFollow が無いシーンでは走査だけで何もしない
         UpdateCamera2DFollow(scene.GetWorld(), ts.tilemap);
         // v14 GetContactInfo (M59k): ここから先 (OnCollision* / LateUpdate) だけが読める。
-        // stepSim が false の tick は繋がないまま = ポーズ中は常に「接触なし」が返る
+        // stepSim が false の tick は繋がない = ポーズ中は常に「接触なし」
         scriptHost.SetTickContacts(&solidContacts);
         managedHost.SetTickContacts(&solidContacts);
         // M94d: 接触で手触りを鳴らす (FeelTrigger、存在ゲート)。この tick の接触を key 昇順で見る。
@@ -684,7 +635,7 @@ void RunOneTick(TickServices& ts)
         UpdateFeelTriggers(scene.GetWorld(), solidContacts, scene.Feel(), scene.Time());
     }
     // ---- フェーズ 4: システム層 ----
-    // M94g: ばね追従 (SpringFollow、存在ゲート)。Transform 確定の**前**に LocalTransform を書く —
+    // M94g: ばね追従 (SpringFollow、存在ゲート)。Transform 確定の前に LocalTransform を書く —
     // 追従した側 (と子) のワールド行列がこの tick の Transform で確定する。ゲート対象 (ヒットストップ中は止まる)
     if (stepSim) {
         UpdateSpringFollow(scene.GetWorld(), ctx.fixedDt);
@@ -718,21 +669,17 @@ void RunOneTick(TickServices& ts)
             MYE_PROFILE_SCOPE("particles");
             particleSystem.Update(scene.GetWorld(), ctx.fixedDt, &scene.Disturbance());
         }
-        // トレイル点列の蓄積 (M29c)。WorldMatrix 確定後の tick 側で 1 回だけ —
-        // Render 側だと SceneView/GameView の多重描画で多重サンプルされる
+        // トレイル点列の蓄積 (M29c)。tick 側で 1 回だけ (Render 側だとビューの数だけ多重サンプルされる)
         vfxRenderer.UpdateTrails(scene.GetWorld(), ctx.tickIndex);
-        // 物理デバッグ可視化 (M59e)。**出力レーン**なので debugLines へ積むだけで
-        // sim には触れない。Transform の後に置くのは速度ベクトルの根元に当 tick の
-        // ワールド位置が要るため。再シム (M52e/M52i) は抑止する — 巻き戻すたびに
-        // 同じ線を積み直すと、シークの途中経過が 1 フレームに折り重なって見える
+        // 物理デバッグ可視化 (M59e)。出力レーン (debugLines へ積むだけ)。Transform の後に置く
+        // (速度ベクトルの根元に当 tick のワールド位置が要る)。再シム中は積まない
         if (!ts.resim) {
             const PhysicsDebugFlags& physDebug = GetPhysicsDebugFlags();
             if (physDebug.Any()) {
                 BuildPhysicsDebugLines(scene.GetWorld(), solidContacts, physDebug, debugLines,
                                        ts.xpbd);
             }
-            // 音響デバッグ可視化 (M65b)。物理と全く同じ扱い —
-            // 既定 off / 出力レーン / 再シム中は積まない
+            // 音響デバッグ可視化 (M65b)。物理と同じ扱い (既定 off / 出力レーン / 再シム中は積まない)
             const AcousticDebugFlags& acDebug = GetAcousticDebugFlags();
             if (acDebug.Any() && ts.acoustic != nullptr) {
                 BuildAcousticDebugLines(scene.GetWorld(), *ts.acoustic, acDebug, debugLines);
@@ -768,9 +715,8 @@ void RunOneTick(TickServices& ts)
     // ---- M93e: フェーズ 4 の衝突コールバックと LateUpdate で送られたメッセージの配達 ----
     DeliverScriptMessages(ts.messageQueue, ts.messageBatch, runScripts ? &scriptHost : nullptr,
                           runManaged ? &managedHost : nullptr, ctx.tickIndex);
-    // ---- エフェクト spawn を drain (M32f): Prefab::Instantiate は内部で構造変更を確定する
-    // ため tick 末のここで。verify でもゲートしない = sim 状態として同 tick のハッシュに含まれる。
-    // C++ スクリプトは verify 中も走り同一キューを積む → 同一 fileId/EntityID 列で再現される。
+    // ---- エフェクト spawn を drain (M32f): Prefab::Instantiate は内部で構造変更を確定するため
+    // tick 末のここで。★verify でもゲートしない (sim 状態として同 tick のハッシュに含まれる) ----
     // M94k: 壊れたタイルの destroyEffect も同じ口で生成する (積んだ順 = スクリプトのエフェクトの後)
     if (ts.tilemap != nullptr) {
         std::vector<TileEffectRequest> tileEffects;
@@ -823,15 +769,11 @@ void RunOneTick(TickServices& ts)
                      ComputeGameStoreOf(ts.computeService), ts.tilemap);
 
     // ---- 意図的な状態の変異 (M52i、--net-poke-tick N) ----
-    // desync 検出と診断チェーン (--rep-diff → --hash-diff) が本当に働くかは、
-    // 実際に壊して確かめるしかない (--crash-test と同じ流儀)。
-    // ★**ここ (構造変更適用の直後 = ハッシュもダンプも撮る前) に置くのが要点**。
-    //   tick の外から壊すと、その tick の記録ハッシュに載らず「再生では再現しない変異」に
-    //   なる。--hash-dump より後ろだと、今度は診断ダンプにだけ映らない。ここに置けば
-    //   record / verify / ネット / --hash-dump のすべてが同じ 1 フィールドの変異を見る。
-    // ★ネット専用ではない (名前は用途由来)。片側のプロセスにだけ渡して使う
+    // desync 検出と診断チェーン (--rep-diff → --hash-diff) を実際に壊して確かめる口。ネット専用ではない。
+    // ★構造変更適用の直後 = ハッシュもダンプも撮る前に置く
+    //   (record / verify / ネット / --hash-dump のすべてが同じ 1 フィールドの変異を見る)
     if (config.netPokeTick >= 0 && ctx.tickIndex == static_cast<uint64_t>(config.netPokeTick)) {
-        // 壊す先は**ハッシュの走査順で最初に出てくる LocalTransform**。
+        // 壊す先はハッシュの走査順で最初に出てくる LocalTransform。
         // HashWorldDetailed と同じ列を使うので、--hash-diff が指す行と必ず対応する
         std::vector<EntityHash> order;
         uint64_t total = 0;
@@ -850,7 +792,7 @@ void RunOneTick(TickServices& ts)
     }
 
     // ---- ハッシュ差分診断 (M52a): 指定 tick のフィールド単位ダンプ ----
-    // ハッシュを撮るのと**同じ点**で撮る (ここより前後だと診断が別の状態を指す)
+    // ハッシュを撮るのと同じ点で撮る (ここより前後だと診断が別の状態を指す)
     if (!config.hashDumpPath.empty()
         && ctx.tickIndex == static_cast<uint64_t>(config.hashDumpTick)) {
         HashDump dump;
@@ -874,9 +816,8 @@ void RunOneTick(TickServices& ts)
                                           hashSources);
         const uint64_t expected = ts.player->ExpectedHash(ctx.tickIndex);
         if (expected == 0) {
-            // ★期待値なし = クラッシュ .rep の「走り切らなかった最後の tick」(M52f)。
-            //   照合対象が存在しないので数えるだけ。ここまで来たということは
-            //   **落ちずに通り抜けた** = 再現しなかった、という情報そのものになる
+            // 期待値なし = クラッシュ .rep の「走り切らなかった最後の tick」(M52f)。数えるだけ
+            // (ここまで来た = 落ちずに通り抜けた = 再現しなかった)
             ++ts.player->unverifiedTicks;
             MYE_LOG_WARN("[replay] tick %llu has no expected hash (in-flight tick of a crash "
                          "bundle) - it did NOT crash this time (actual %016llX)",
@@ -903,10 +844,8 @@ void RunOneTick(TickServices& ts)
                               static_cast<unsigned long long>(detail[i].hash),
                               scene.GetWorld().GetName(detail[i].entity));
             }
-            // M52a: 失敗側のフィールド単位ダンプを自動で残す。
-            // 期待側は「同じコマンドで録り直して --hash-dump-tick N」で撮り、
-            // --hash-diff で突き合わせる (tools\replay_verify.bat が自動でやる)。
-            // tick 番号は bat から読めるよう別ファイルにも落とす
+            // M52a: 失敗側のフィールド単位ダンプを自動で残す (期待側は録り直して --hash-dump-tick で撮り、
+            // --hash-diff で突き合わせる。tools\replay_verify.bat が自動でやる)。tick 番号は別ファイルにも落とす
             {
                 const std::wstring tickStr = std::to_wstring(ctx.tickIndex);
                 const std::wstring dumpPath =
@@ -931,26 +870,18 @@ void RunOneTick(TickServices& ts)
         }
     }
 
-    // ---- オーディオ drain (M19/M45): ハッシュ後に再生する (voice 状態は絶対に
-    // hashed state へ戻さない)。記録/検証中は AudioSystem 自体が suspend されており
-    // Play が no-op になる。**キューの clear だけはゲートの外**で毎 tick 行う ----
-    // 再シム中 (M52e) も同型に抑止する。EngineLoop 側で AudioSystem を suspend しても
-    // いるので二重だが、**RunOneTick 単体で出力レーンが閉じている**方が後続の消費者
-    // (M52i のロールバック) が抑止を忘れられない
+    // ---- オーディオ drain (M19/M45): ★ハッシュ後に再生する (voice 状態は hashed state へ戻さない)。
+    // キューの clear だけはゲートの外で毎 tick 行う ----
+    // 再シム中はここで抑止する (EngineLoop 側の suspend と二重だが、RunOneTick 単体で出力レーンを閉じる)
     if (!ts.resim) {
         for (const ScriptAudioEvent& e : audioQueue) {
             ApplyScriptAudioEvent(e, scene.GetWorld(), audioSystem, soundLibrary, audioSources,
                                   audioScriptRng);
         }
         // ---- M68b: この tick に生まれた波を「鳴る波」として出力レーンへ積む ----
-        // ★**tick 側で拾う**のが要点。フレーム単位で Waves() を舐めると、
-        //   kMaxTicksPerFrame = 5 のフレームで 4 tick しか生きない衝撃波 (maxRing 小 /
-        //   ticksPerRing 1) を丸ごと取りこぼす。実際に鳴らすのは AudioSourceSystem::Update
-        //   (= リスナー場を焼き直した後) なので、ここは積むだけ。
-        // ★`bornTick == ctx.tickIndex` が「この tick に生まれた」の判定として正しいのは、
-        //   ++ctx.tickIndex がこの関数の**末尾**にあるから (ここではまだ今 tick の番号)。
-        // ★!ts.resim ブロックの中にあるので、ロールバックの再シムでは二重に鳴らない。
-        //   記録/検証中は AudioSystem が suspend されているので積むだけ無駄 = 手前で弾く
+        // ★tick 側で拾う (フレーム単位で Waves() を舐めると、数 tick しか生きない衝撃波を取りこぼす)。
+        //   ここは積むだけで、実際に鳴らすのは AudioSourceSystem::Update。
+        // ★bornTick == ctx.tickIndex の判定は、++ctx.tickIndex がこの関数の末尾にあることが前提
         if (ts.acoustic != nullptr && audioSystem.IsReady() && !audioSystem.IsSuspended()) {
             const std::vector<AcousticField::Wave>& waves = ts.acoustic->Waves();
             for (uint32_t slot = 0; slot < static_cast<uint32_t>(waves.size()); ++slot) {
@@ -967,17 +898,14 @@ void RunOneTick(TickServices& ts)
                 shot.maxRing = wv.maxRing;
                 shot.bornTick = wv.bornTick;
                 shot.source = wv.source;
-                // ImpactSynth: 発音元の WaveSound / 床材の acousticSound で鳴らす音を決める
-                // (World は読むだけ。どちらも無ければ soundKey = 0 = tone マップ)
+                // 鳴らす音を決める (発音元の WaveSound → 床材の acousticSound。無ければ soundKey = 0 = tone マップ)
                 ResolveWaveShotSound(scene.GetWorld(), wv.source, ts.acoustic->WaveSoundHint(slot),
                                      shot);
                 audioSources.PushWaveShot(shot);
             }
         }
         // ---- M76f: 今 tick の接触からモーダル衝突音の候補を集める ----
-        // ★波 (ts.acoustic) と違い AcousticField の有無に依存しない — ModalSound は
-        //   場が無いシーンでも鳴る。門は wave shot の push と同じ
-        //   (audioSystem.IsReady() && !IsSuspended())
+        // AcousticField の有無に依存しない (ModalSound は場が無いシーンでも鳴る)。門は wave shot と同じ
         if (audioSystem.IsReady() && !audioSystem.IsSuspended()) {
             std::vector<PendingModalImpact> modalImpacts;
             CollectModalImpacts(scene.GetWorld(), solidContacts, ctx.fixedDt, ctx.tickIndex,
@@ -989,21 +917,16 @@ void RunOneTick(TickServices& ts)
     }
     audioQueue.clear();
 
-    // ---- セーブ書出 (M51g): 出力レーン — tick 末ハッシュの後に書く (決定論を
-    // 汚さない)。record/verify 中もゲートしない: 同じスクリプトが同じ tick で
-    // 同じ内容を要求するだけで、sim 状態は一切読み書きしない。
-    // 再シム (M52e) だけはゲートする — 巻き戻しのたびに同じセーブを書き直すのは
-    // 「デバッグのために覗いただけ」の副作用として大きすぎる ----
+    // ---- セーブ書出 (M51g): 出力レーン — tick 末ハッシュの後に書く。sim 状態は読み書きしないので
+    // record/verify 中もゲートしない。再シムだけはゲートする ----
     if (pendingSaveSlot >= 0) {
         const int slot = pendingSaveSlot;
         pendingSaveSlot = -1;
         if (ts.resim) {
-            // 再シム (M52e): 同じ内容をもう一度書くだけなので抑止する。
-            // 要求の**消費**は上で済ませてある (溜めたまま抜けると次の tick で書いてしまう)
+            // 要求の消費は上で済ませてある (溜めたまま抜けると次の tick で書いてしまう)
             MYE_LOG_INFO("[save] slot %d write skipped (re-simulating)", slot);
         } else {
-            // シーンパスは assets 相対へ落として書く (プロジェクト移動でセーブが死なない
-            // ように)。assets 外 (メモリ構築シーン = 空 / 外部絶対パス) はそのまま
+            // シーンパスは assets 相対へ落として書く (プロジェクトを移動してもセーブが生きる)。assets 外はそのまま
             std::wstring sp = scene.SourcePath();
             if (sp.size() > assetsRoot.size() + 1
                 && _wcsnicmp(sp.c_str(), assetsRoot.c_str(), assetsRoot.size()) == 0
@@ -1018,10 +941,9 @@ void RunOneTick(TickServices& ts)
             }
         }
     }
-    // ---- ロード消費 (M51g): pendingScene と同じセーフポイント。PersistStore を
-    // 置換し、記録されたシーンを pendingScene へ積む → 直下のブロックが同 tick で
-    // ロードする。record/verify 中は no-op + WARN (「リプレイはセーブ読込を
-    // 跨がない」— 決定台帳 5) ----
+    // ---- ロード消費 (M51g): pendingScene と同じセーフポイント。PersistStore を置換し、記録された
+    // シーンを pendingScene へ積む (直下のブロックが同 tick でロードする)。
+    // record/verify/netplay 中は no-op + WARN (リプレイはセーブ読込を跨がない) ----
     if (pendingLoadSlot >= 0) {
         const int slot = pendingLoadSlot;
         pendingLoadSlot = -1;
@@ -1044,10 +966,8 @@ void RunOneTick(TickServices& ts)
         }
     }
 
-    // ---- persist だけのロード (M70c、dogfooding #16) ----
-    // LoadGame は保存時のシーンへ必ず遷移するので、タイトル画面でハイスコアだけ読む、が
-    // できなかった。こちらは PersistStore を置換するだけでシーンには触らない。
-    // record/verify/netplay のゲートは LoadGame と同じ (セーブファイルは sim の外)
+    // ---- persist だけのロード (M70c) ----
+    // PersistStore を置換するだけでシーンには触らない。ゲートは LoadGame と同じ
     if (pendingLoadPersistSlot >= 0) {
         const int slot = pendingLoadPersistSlot;
         pendingLoadPersistSlot = -1;
@@ -1068,9 +988,8 @@ void RunOneTick(TickServices& ts)
     }
 
     // ---- シーン遷移 (M19.4): pendingScene が積まれていれば tick 末にロードする ----
-    // スクリプトが決定論的に LoadScene → 記録/検証とも同一 tick に再現される。
-    // world.Clear (LoadFromFile 内) + carry-state リセット + RNG 決定論的再シードで
-    // 新シーンが決定論的に始まる。mid-iteration の world 破棄を避けるため必ず tick 末。
+    // ★必ず tick 末 (走査中の world 破棄を避ける)。world.Clear + carry-state リセット + RNG の
+    //   決定論的再シードで、記録/検証とも同一 tick に同じ状態で新シーンが始まる
     if (!pendingScene.empty()) {
         std::wstring full = pendingScene;
         pendingScene.clear();
@@ -1085,8 +1004,7 @@ void RunOneTick(TickServices& ts)
                 ++*ts.sceneLoadSerial;
             }
             ResetSimCarryState(ts);
-            // 次 tick の物理より前に新シーンの破片資産を先読みしておく (Editor/Runtime の
-            // 起動ロードと同じ扱い)
+            // 次 tick の物理より前に新シーンの破片資産を先読みする (起動ロードと同じ扱い)
             PreloadFractureAssets(scene.GetWorld());
             scriptHost.ClearStarted();
             if (ts.computeAbi) {
@@ -1096,14 +1014,10 @@ void RunOneTick(TickServices& ts)
                 ts.computeService->ReleaseAllBuffers(); // M91d: 旧シーンのスクリプトが作った ForEach 用バッファ
             }
             // M45: 旧シーンの SE を断ち、ハンドル採番も 0 から振り直す。
-            // 採番列は「スクリプトの呼出順」だけで決まる必要があるので、
-            // 記録/検証の別なく **必ず** リセットする (サスペンド中でも進む値のため)。
-            // ★M45f: StopAll はボイスプール (SE) だけを止め、**BGM は止めない** —
-            //   シーンをまたいで曲が途切れないのが BGM の要件。新シーンが別の曲を
-            //   指定すれば PlayMusic 側でクロスフェードし、同じ曲なら鳴り続ける
+            // ★採番列は「スクリプトの呼出順」だけで決まる必要があるので、記録/検証の別なく必ずリセットする。
+            // StopAll は SE だけを止める (BGM はシーンをまたいで鳴り続ける。M45f)
             audioSystem.StopAll();
-            // 旧シーンの音源キャッシュ (速度推定 / 再生済みフラグ) と、M68b の
-            // 一発再生キュー + 部屋の残響の上書きを一緒に降ろす
+            // 旧シーンの音源キャッシュと、M68b の一発再生キュー + 残響の上書きを降ろす
             audioSources.Reset(audioSystem);
             audioHandleSeq = 0;
             MYE_LOG_INFO("[scene] loaded: %s", WideToUtf8(full).c_str());
@@ -1133,10 +1047,8 @@ uint64_t SpawnEffectRequest(Scene& scene, PrefabLibrary& prefabLibrary, const st
             prefabLibrary.LoadFromFile(full);
         }
     }
-    // ★M70d (dogfooding #4): 判定は null id そのもので行う。「index も generation も
-    //   0 でなければ親あり」で判定すると、MyeEntityId{} (= null id、index 0xFFFFFFFF) が
-    //   「親あり」に分類され、逆に最初に作られた実在エンティティ {0,0} を親に渡すと
-    //   黙ってルート生成になる。
+    // ★親の有無は null id そのもので判定する (M70d。index / generation の 0 判定にすると、
+    //   実在エンティティ {0,0} を親に渡したときに黙ってルート生成になる)
     const bool hasParent = !MyeEntityIdIsNull(req.parent);
     const uint64_t parentFid =
         hasParent ? scene.EnsureFileId(EntityID{ req.parent.index, req.parent.generation }) : 0;

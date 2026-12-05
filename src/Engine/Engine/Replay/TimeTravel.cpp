@@ -14,9 +14,8 @@ uint64_t TimeTravel::HashOf(const SimRefs& refs)
     if (refs.scene == nullptr) {
         return 0;
     }
-    // ★record/verify と同じ束 (SimSourcesOf) で撮ること。ここだけ源が欠けるとシークの
-    //   自己検証が「割れていないのに割れた」と言い出す。音響の節は内容ゲート (波が 1 本も
-    //   無ければ畳まない) なので、欠けても波の出ないシーンでは気づけない (M70c で踏んだ)
+    // ★record/verify と同じ束 (SimSourcesOf) で撮る。源が欠けると、シークの自己検証が
+    //   「割れていないのに割れた」と言い出す (音響は内容ゲートなので波の出ないシーンでは気づけない)
     return HashWorld(refs.scene->GetWorld(), refs.HashSources());
 }
 
@@ -104,9 +103,8 @@ void TimeTravel::OnTickEnd(const SimRefs& refs, uint64_t ranTick, const InputSna
     }
     const size_t idx = static_cast<size_t>(ranTick - firstTick_);
     if (idx < entries_.size()) {
-        // 縮退経路: Fork を通らずにリングの途中で tick が走った。記録済みの未来は
-        // 捨てずに分岐へ移す。走る前の状態は撮れて
-        // いないので、編集があったとしてもここでは拾えない = 正規経路は Fork
+        // 縮退経路: Fork を通らずにリングの途中で tick が走った。記録済みの未来は捨てずに分岐へ移す。
+        // 走る前の状態は撮れていないので、編集があってもここでは拾えない (正規経路は Fork)
         const uint32_t id = SplitSuffix(kLiveLane, ranTick);
         MYE_LOG_WARN("[timetravel] tick %llu ran without Fork - the recorded future moved to "
                      "branch B%u",

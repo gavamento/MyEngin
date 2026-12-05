@@ -25,10 +25,11 @@ namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
 
+// 背景: docs/history/engine-core.md「RagdollBuilder.cpp — 生成の決め打ち」
+//
 // ---- scalar クォータニオン演算 ----
-// ★式は `PhysicsSystem.cpp` の同名関数の写し。**ソルバが restRotation をこの規約で
-//   読む**ので、ここで積の向きを変えると生成したラグドールが rest で捻れる。
-//   `XMQuaternionMultiply` は引数順が逆 (Q1 のあと Q2) なので使わない。
+// ★式は PhysicsSystem.cpp の同名関数の写し。ソルバが restRotation をこの規約で読むので、積の向きを変えない。
+//   XMQuaternionMultiply は引数順が逆 (Q1 のあと Q2) なので使わない
 
 // Hamilton 積 a ⊗ b
 void QuatMul(float ax, float ay, float az, float aw, float bx, float by, float bz, float bw,
@@ -53,10 +54,7 @@ void QuatRotate(float qx, float qy, float qz, float qw, float vx, float vy, floa
 }
 
 // +Y をローカル方向 d (単位) へ向ける最短弧クォータニオン。
-// ★分岐は 2 つとも**厳密比較ではなくしきい値**だが、入力は同じ計算から出る同じ値なので
-//   同一入力に対する分岐は一意 (g2-1 のビット同一はこれで足りる)。
-// ★真後ろ (d == -Y) は最短弧が一意に決まらないので **X 軸まわり 180 度**に決め打つ
-//   (決めておかないと「たまたま選ばれた軸」で階層が変わる)
+// ★真後ろ (d == -Y) は最短弧が一意に決まらないので、X 軸まわり 180 度に決め打つ
 XMFLOAT4 QuatFromYTo(const XMFLOAT3& d)
 {
     const float c = d.y; // dot((0,1,0), d)
@@ -80,8 +78,7 @@ float CapsuleVolume(float r, float h)
     return kPi * r * r * cyl + (4.0f / 3.0f) * kPi * r * r * r;
 }
 
-// 1 本の骨から作る部位の設計図。**ECS へ触る前に全部確定させる** —
-// 生成中に World を読みながら値を決めると、走査順や既存の子の有無で結果が変わりうる
+// 1 本の骨から作る部位の設計図。★ECS へ触る前に全部確定させる (World を読みながら決めると結果が変わりうる)
 struct BonePlan {
     int32_t joint = -1;      // 対象ジョイント index
     int32_t parentPart = -1; // 部位を持つ最も近い祖先ジョイント (-1 = ルート部位 = Joint 無し)
@@ -109,17 +106,15 @@ std::vector<BonePlan> PlanRagdoll(const SkinnedModel& model, const Options& opt)
     if (n == 0) {
         return out;
     }
-    // バインドポーズ (clip < 0) の局所行列。**アニメの現在時刻を使わない** —
-    // 生成物がいつ押したかで変わってはいけない (g2-1)
+    // バインドポーズ (clip < 0) の局所行列。アニメの現在時刻は使わない (生成物が押した時刻で変わらないように)
     std::vector<XMMATRIX> locals;
     ComputeJointLocals(model, -1, 0.0f, locals);
     if (locals.size() != n) {
         return out;
     }
 
-    // 各骨が「どの子へ伸びるか」を**決め打ちで固定**する: index 昇順で最初に見つかる
-    // **長さのある**子。★「index 最小の子」ではない — 長さ 0 の補助ジョイント (IK の
-    // ターゲットや向き合わせの nub) が先頭に来ているだけで親の骨まで消えてしまうため
+    // 各骨が「どの子へ伸びるか」を固定する: index 昇順で最初に見つかる長さのある子。
+    // ★「index 最小の子」ではない (長さ 0 の補助ジョイントが先頭に居ると親の骨まで消える)
     std::vector<int32_t> boneChild(n, -1);
     for (size_t c = 0; c < n; ++c) {
         const int32_t p = model.joints[c].parent;
@@ -153,10 +148,8 @@ std::vector<BonePlan> PlanRagdoll(const SkinnedModel& model, const Options& opt)
             XMStoreFloat4x4(&cf, locals[static_cast<size_t>(fc)]);
             d = { cf._41, cf._42, cf._43 };
         } else if (model.joints[j].parent >= 0) {
-            // 末端骨は子が居ないので伸ばす先が無い。**親からの距離をそのまま流用**し、
-            // 向きは「親 → 自分」を自分のローカル空間へ移したもの = 手足の延長になる。
-            // ★スケールが非一様な骨では厳密でない (conj(回転) しか掛けていない)。
-            //   ラグドール rig で骨に非一様スケールが入ることは無いので v1 は割り切る
+            // 末端骨は親からの距離を流用し、向きは「親 → 自分」を自分のローカル空間へ移したもの。
+            // 制限: スケールが非一様な骨では厳密でない (conj(回転) しか掛けていない)
             XMFLOAT4X4 sf;
             XMStoreFloat4x4(&sf, locals[j]);
             const float px = sf._41, py = sf._42, pz = sf._43;
@@ -184,9 +177,7 @@ std::vector<BonePlan> PlanRagdoll(const SkinnedModel& model, const Options& opt)
                              lr[j], ls[j]);
     }
 
-    // 半径の下限と「短すぎる骨」の足切りは、どちらも **rig の最長骨**を基準に決める
-    // (Options::minRadiusRatio / minBoneRatio のコメントが正本)。全部の骨を見てからでないと
-    // 決まらないので、ここで 1 回だけ最長を採る
+    // 半径の下限と「短すぎる骨」の足切りは rig の最長骨が基準 (正本: Options の minRadiusRatio / minBoneRatio)
     float maxLen = 0.0f;
     for (size_t j = 0; j < n; ++j) {
         if (hasPart[j] && lens[j] > maxLen) {
@@ -213,8 +204,7 @@ std::vector<BonePlan> PlanRagdoll(const SkinnedModel& model, const Options& opt)
         if (bp.radius < minRadius) {
             bp.radius = minRadius;
         }
-        // 半径が全高の半分を超えると線分が消えて球になる。**そこで止める** —
-        // 球になった時点でそれ以上太らせても慣性は増えるが形が骨から外れる
+        // 半径が全高の半分を超えると球になるので、そこで止める
         if (bp.radius > bp.len * opt.lengthRatio * 0.5f) {
             bp.radius = bp.len * opt.lengthRatio * 0.5f;
         }
@@ -228,9 +218,8 @@ std::vector<BonePlan> PlanRagdoll(const SkinnedModel& model, const Options& opt)
         }
         bp.parentPart = a;
         if (a >= 0) {
-            // 自分の原点を**祖先 a のローカル空間**で表す。局所行列を j から a の直子まで
-            // 掛け合わせるだけで出るので、逆行列を 1 つも作らずに済む
-            // (行ベクトル規約: 点 p のワールドは p * locals[j] * locals[親] * ...)
+            // 自分の原点を祖先 a のローカル空間で表す (局所行列を j から a の直子まで掛け合わせる。
+            // 行ベクトル規約: 点 p のワールドは p * locals[j] * locals[親] * ...)
             XMMATRIX m = locals[j];
             int32_t cur = model.joints[j].parent;
             while (cur >= 0 && cur != a) {
@@ -241,9 +230,7 @@ std::vector<BonePlan> PlanRagdoll(const SkinnedModel& model, const Options& opt)
             XMStoreFloat4x4(&mf, m);
             bp.connAnchor = { mf._41, mf._42, mf._43 };
             // restRotation = conj(qOwner) ⊗ qConnected (JointComponent の規約)。
-            // ★両者は同じ親フレーム (Skin) の直子なので、ワールド回転で書いても
-            //   `ApplyFrame` が q_world = q_frame ⊗ q_local で合成する以上
-            //   親フレームはこの積で打ち消える = **ローカル回転だけで正しい**
+            // 両者は同じ親フレーム (Skin) の直子なので、ローカル回転だけで正しい
             const XMFLOAT4& qo = lr[j];
             const XMFLOAT4& qc = lr[static_cast<size_t>(a)];
             QuatMul(-qo.x, -qo.y, -qo.z, qo.w, qc.x, qc.y, qc.z, qc.w, bp.restRot.x, bp.restRot.y,
@@ -279,23 +266,20 @@ int Build(Scene& scene, EntityID skin, const SkinnedModel& model, const Options&
         const std::string& jointName = model.joints[static_cast<size_t>(bp.joint)].name;
         char fallback[32];
         std::snprintf(fallback, sizeof(fallback), "Bone%d", bp.joint);
-        // エンティティ名は骨名から '/' 等を落としたもの。**`Part.joint` には元の骨名を
-        // そのまま入れる** — 名前解決は `FindJointByName` なので、正規化した名前を
-        // 入れると骨が引けなくなる
+        // エンティティ名は骨名から '/' 等を落としたもの。★Part.joint には元の骨名をそのまま入れる
+        //   (名前解決は FindJointByName なので、正規化した名前だと骨が引けない)
         const std::string base = SanitizeEntityName(jointName, fallback);
         const std::string unique = MakeUniqueSiblingName(world, skin, base, kNullEntity);
         GameObject part = scene.CreateGameObjectTracked(unique.c_str());
         world.SetParent(part.Id(), skin);
 
-        // 構造変更 (AddComponent) を先に済ませてからポインタを取り直す。
-        // ★アーキタイプ移動で既存のコンポーネントポインタは死ぬ (M59h の申し送り 11)
+        // ★構造変更 (AddComponent) を先に済ませてからポインタを取り直す (アーキタイプ移動で既存のポインタは死ぬ)
         part.AddComponent<PartComponent>();
         part.AddComponent<PartBoundsComponent>();
         part.AddComponent<RigidbodyComponent>();
 
         if (auto* lt = part.GetComponent<LocalTransform>()) {
-            // バインドポーズの jointGlobal そのもの = PartFollowSystem が書くのと同じ値。
-            // ここがズレていると Play を押した瞬間に部位が飛ぶ
+            // バインドポーズの jointGlobal そのもの = PartFollowSystem が書くのと同じ値
             lt->position = bp.t;
             lt->rotation = bp.r;
             lt->scale = bp.s;
@@ -307,8 +291,7 @@ int Build(Scene& scene, EntityID skin, const SkinnedModel& model, const Options&
             pc->source = kNullEntity; // 直子なので「最も近い SkinnedMesh 祖先」で解決される
         }
         if (auto* pb = part.GetComponent<PartBoundsComponent>()) {
-            // 選択・レイ判定用の範囲。PartBounds は回転を持てないので、カプセルを包む
-            // 軸平行の箱にする (中心はカプセルと同じ骨の中点)
+            // 選択・レイ判定用の範囲。PartBounds は回転を持てないので、カプセルを包む軸平行の箱にする
             const float hx = bp.dir.x * bp.len * 0.5f;
             const float hy = bp.dir.y * bp.len * 0.5f;
             const float hz = bp.dir.z * bp.len * 0.5f;
@@ -321,12 +304,11 @@ int Build(Scene& scene, EntityID skin, const SkinnedModel& model, const Options&
             rb->mass = CapsuleVolume(bp.radius, bp.len * opt.lengthRatio) * opt.density;
             rb->linearDamping = opt.linearDamping;
             rb->angularDamping = opt.angularDamping;
-            // ★子の Collider を自分の形状として吸う (M60e)。部位自身はコライダーを
-            //   持たない — 持たせるとカプセルが関節ピボット中心・+Y 固定になってしまう
+            // 子の Collider を自分の形状として吸う (M60e)。部位自身はコライダーを持たない
             rb->compoundColliders = true;
         }
 
-        // 形状の子。**回転と平行移動をここで持つのが 2 段構成の目的**
+        // 形状の子。回転と平行移動をここで持つのが 2 段構成の目的
         const std::string shapeName = unique + "_Shape";
         GameObject shape = scene.CreateGameObjectTracked(shapeName.c_str());
         world.SetParent(shape.Id(), part.Id());
@@ -339,13 +321,11 @@ int Build(Scene& scene, EntityID skin, const SkinnedModel& model, const Options&
         if (auto* col = shape.GetComponent<ColliderComponent>()) {
             col->shape = collidershape::kCapsule; // ローカル Y 軸
             col->radius = bp.radius;
-            // 全高は骨長より**短くする**。骨の中央に置くので両端の関節に隙間が空き、
-            // 隣の骨のカプセルと食い合わない (Options::lengthRatio のコメントが正本)
+            // 全高は骨長より短くする (正本: Options::lengthRatio)
             col->height = bp.len * opt.lengthRatio;
         }
 
-        // 次の骨の `MakeUniqueSiblingName` に今作った兄弟を見せるため、ここで適用する
-        // (SetParent は遅延なので、適用しないと同名の骨が重複名のまま並ぶ)
+        // ★次の骨の MakeUniqueSiblingName に今作った兄弟を見せるため、ここで適用する (SetParent は遅延)
         world.ApplyStructuralChanges();
         partOf[static_cast<size_t>(bp.joint)] = part.Id();
     }
@@ -370,13 +350,12 @@ int Build(Scene& scene, EntityID skin, const SkinnedModel& model, const Options&
         jc->limitMax = opt.twistLimitDeg;
         jc->swingLimitDeg = opt.swingLimitDeg;
         jc->restRotation = bp.restRot;
-        // M60k: 親子の骨どうしの接触を切る (Options::disableCollision が正本)。
-        // 切れるのはこの 1 ペアだけで伝播しない = 1 つ飛ばしの当たりは残る
+        // M60k: 親子の骨どうしの接触を切る (正本: Options::disableCollision)
         jc->disableCollision = opt.disableCollision;
     }
 
     // ---- 3) SkinnedMesh 側の札 ----
-    // **既定は休止 (active=false)** — 生成直後のシーンは従来どおりアニメで動く
+    // 既定は休止 (active=false) — 生成直後のシーンは従来どおりアニメで動く
     if (world.GetComponent<RagdollComponent>(skin) == nullptr) {
         if (auto* rc = world.AddComponent<RagdollComponent>(skin)) {
             rc->active = false;

@@ -27,8 +27,7 @@ int16_t PeakOf(const AudioClip& c)
     return static_cast<int16_t>((std::min)(peak, 32767));
 }
 
-// [t0, t1) 秒の RMS (0..1)。ImpactSynthSelfTest.cpp の同名関数と同じ定義 (この 2 ファイルは
-// リンクされないので共有せず、意図的にそれぞれで完結させている)
+// [t0, t1) 秒の RMS (0..1)。ImpactSynthSelfTest.cpp の同名関数と同じ定義 (意図的に共有しない)
 double RmsIn(const AudioClip& c, double t0, double t1)
 {
     const size_t a = static_cast<size_t>(t0 * c.sampleRate);
@@ -44,9 +43,8 @@ double RmsIn(const AudioClip& c, double t0, double t1)
     return std::sqrt(acc / static_cast<double>(b - a));
 }
 
-// [t0, t1) 秒の窓にある「正へ向かう」零交差をサブサンプル線形補間で拾い、
-// (交差数-1)/(最後-最初の時刻) で周波数を推定する。単純にサンプル数で数えるより
-// 1 桁以上精度が出る (1 周期あたり数十サンプルしかない高い周波数でも ±1% を満たすため)
+// [t0, t1) 秒の窓の「正へ向かう」零交差をサブサンプル線形補間で拾い、
+// (交差数-1)/(最後-最初の時刻) で周波数を推定する (高い周波数でも ±1% を満たすため)
 double ZeroCrossingHz(const AudioClip& c, double t0, double t1)
 {
     const size_t a = (std::max)(static_cast<size_t>(1), static_cast<size_t>(t0 * c.sampleRate));

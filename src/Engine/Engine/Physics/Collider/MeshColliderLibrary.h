@@ -39,7 +39,7 @@ struct MeshColliderData {
 void BuildMeshColliderData(const std::vector<DirectX::XMFLOAT3>& positions,
                            const std::vector<uint32_t>& indices, MeshColliderData& out);
 
-// ローカル AABB と重なる三角形番号を **昇順** で out に収集 (最大 maxOut、戻り値 = 書いた数)。
+// ローカル AABB と重なる三角形番号を昇順で out に収集 (最大 maxOut、戻り値 = 書いた数)。
 // 判定は AABB 同士の保守的重なり (走査は固定順の反復スタック = 決定論)
 int MeshGatherTris(const MeshColliderData& m, float minX, float minY, float minZ, float maxX,
                    float maxY, float maxZ, int32_t* out, int maxOut);
@@ -60,7 +60,6 @@ private:
 };
 
 // モジュール注入 (assetkey:: と同じ流儀)。EngineLoop が起動時に Install し終了時に外す。
-// PhysicsSystem / クエリ / トリガーの pose 構築サイトが shape=3 の meshData 解決に使う。
 // メインスレッド専用
 namespace meshcol {
 void Install(MeshColliderLibrary* lib);

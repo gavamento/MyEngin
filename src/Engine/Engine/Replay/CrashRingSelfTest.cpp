@@ -17,8 +17,7 @@
 namespace mye {
 namespace {
 
-// 被験シーン。SimSnapshot の被覆と揃える必要は無いので最小限でよい —
-// ここで見たいのは「.rep のバイト列としての組み立て」であって sim の網羅ではない
+// 被験シーン (最小限。見たいのは .rep のバイト列としての組み立て)
 void BuildScene(Scene& scene)
 {
     World& w = scene.GetWorld();
@@ -40,8 +39,7 @@ InputSnapshot MakeInput(uint32_t seed)
 }
 
 // リングの現イメージをファイルへ落として ReplayPlayer で読み直す。
-// ★ここを in-memory の自前パーサでやらない: 検証したいのは「ハンドラが書いたものを
-//   本物のローダが読めるか」で、自前パーサだと両方同時に間違っても気づけない
+// ★自前パーサで読まない (ハンドラが書いたものを本物のローダが読めるかを見る)
 bool RoundTrip(const CrashRing& ring, const std::wstring& path, ReplayPlayer& out)
 {
     return ring.WriteRepFile(path.c_str()) && out.Load(path);
@@ -77,8 +75,7 @@ bool RunCrashRingSelfTest()
         check(!s.Truncated(), "Sink: 収まっていれば truncated は立たない");
     }
     {
-        // 溢れは「捨てて印を立てる」。★書けたところまでは必ず終端付きで有効であること —
-        // ハンドラ内で壊れた文字列を掴んで二重フォルトする経路を作らないため
+        // 溢れは「捨てて印を立てる」。★書けたところまでは必ず終端付きで有効 (二重フォルト防止)
         char buf[8];
         crashfmt::Sink s(buf, sizeof(buf));
         s.Ascii("0123456789ABCDEF");
@@ -177,7 +174,7 @@ bool RunCrashRingSelfTest()
 
     // ---- 3. in-flight tick (このテストの肝) ----
     // tick に入ったが走り切っていない = 期待ハッシュが存在しない。
-    // ★ここに嘘の値を書くと「再現しなかった」が「MISMATCH」に化ける (Replay.h の予約)
+    // ★嘘の値を書くと「再現しなかった」が「MISMATCH」に化ける (Replay.h の予約)
     {
         const InputSnapshot in = MakeInput(9);
         ring.OnTickBegin(103, &in, 1);
@@ -219,8 +216,7 @@ bool RunCrashRingSelfTest()
     check(ring.SnapshotTick() > 100, "撮り直しでスナップショット tick が前へ進む");
 
     // ---- 5. tick が飛んだら記録を捨てる ----
-    // シーク (M52e) の再シムで tick 番号は戻る。連続していない入力列を .rep として
-    // 出してしまうと「再現できない再現用ファイル」になるので、取り直しへ落とす
+    // シークの再シムで tick 番号は戻る。不連続な入力列は .rep にせず、取り直しへ落とす
     {
         const uint64_t before = ring.SnapshotCount();
         const InputSnapshot in = MakeInput(1);
@@ -237,9 +233,7 @@ bool RunCrashRingSelfTest()
     }
 
     // ---- 5.5 マルチ入力レーン (M52g) ----
-    // レコード長は playerCount で決まる。ここが 1 レーン固定のままだと、2P で落ちた
-    // crash.rep は「入力列とハッシュ列が 1 レーンぶんずつずれた」ファイルになり、
-    // 読めるのに再現しないという最悪の壊れ方をする
+    // レコード長は playerCount で決まる (1 レーン固定だと 2P の crash.rep が読めるのに再現しない)
     {
         CrashRing ring2;
         CrashRingConfig cfg2;

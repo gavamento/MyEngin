@@ -7,9 +7,7 @@
 
 namespace mye {
 
-// アセットの種別 (.meta の "type" と AssetBrowser のアイコン/フィルタ用)。
-// append-only で拡張すること (.meta に文字列で保存するため実値は非依存だが、
-// 判定ロジックの一貫性のため既存値は維持する)。
+// アセットの種別 (.meta の "type" と AssetBrowser のアイコン/フィルタ用)。append-only で拡張する
 enum class AssetType : int32_t {
     Unknown = 0,
     Texture,    // .png .jpg .jpeg .tga .bmp .dds
@@ -24,27 +22,26 @@ enum class AssetType : int32_t {
     Script,     // .cs
     Sound,      // .sound.json (M45c)
     Mixer,      // .mixer.json (M45d)
-    Actor,      // .actor.json (M48d — プレハブ 2.0。Prefab は部分集合として読込互換)
-    Schema,     // .component.schema.json (M48j — 動的コンポーネント定義)
-    Terrain,    // .terrain.json (M58a — ハイトマップ + スプラットマップ + レイヤ定義)
-    PhysMat,    // .physmat.json (M59a1 — 物理マテリアル。剛体ソルバ用の材料特性)
-    FxStack,    // .fxstack.json (M78c — プロジェクトポスト／コンピュートパスのスタック定義)
-    Fracture,   // .mfrac (M80c — 破壊の破片資産。Voronoi 分割済みメッシュ・凸包)
-    NavMesh,    // .mnav (M82b — ナビメッシュのベイク結果。TileCache の層)
-    NavFilter,  // .navfilter.json (M84c — ナビのエリアのフィルタ。Agent / クエリのエリアのコストと通行可否)
-    BehaviorTree, // .bt.json (M85 — ビヘイビアツリー)
-    Blackboard,   // .bb.json (M85 — ビヘイビアツリーのブラックボードのキー定義)
-    SpriteAnim,   // .spriteanim.json (M94g — スプライト列クリップ。コマ列)
-    Shape2D,      // .shape2d.json (M94h — 2D 衝突形状の点列。Collider.shape = kPolygon2D / kEdge2D)
-    TilePalette,  // .tilepalette.json (M94j — タイル定義の表)
-    Tilemap,      // .tilemap.json (M94j — タイルのセル配列。Tilemap コンポーネントが参照)
-    SpriteShape,  // .spriteshape.json (M94s — スプライトシェイプのプロファイル。縁スプライトと塗り)
-    Feel,         // .feel.json (M94d — 手触りのプリセット。ヒットストップ・揺れ・振動・画面効果)
+    Actor,      // .actor.json (M48d。Prefab は部分集合として読込互換)
+    Schema,     // .component.schema.json (M48j)
+    Terrain,    // .terrain.json (M58a)
+    PhysMat,    // .physmat.json (M59a1)
+    FxStack,    // .fxstack.json (M78c。ポスト／コンピュートパスのスタック)
+    Fracture,   // .mfrac (M80c。破壊の破片。Voronoi 分割済みメッシュ・凸包)
+    NavMesh,    // .mnav (M82b。ナビメッシュのベイク結果。TileCache の層)
+    NavFilter,  // .navfilter.json (M84c。Agent / クエリのエリアのコストと通行可否)
+    BehaviorTree, // .bt.json (M85)
+    Blackboard,   // .bb.json (M85。ブラックボードのキー定義)
+    SpriteAnim,   // .spriteanim.json (M94g。スプライトのコマ列)
+    Shape2D,      // .shape2d.json (M94h。Collider.shape = kPolygon2D / kEdge2D の点列)
+    TilePalette,  // .tilepalette.json (M94j。タイル定義の表)
+    Tilemap,      // .tilemap.json (M94j。タイルのセル配列。Tilemap コンポーネントが参照)
+    SpriteShape,  // .spriteshape.json (M94s。縁スプライトと塗り)
+    Feel,         // .feel.json (M94d。ヒットストップ・揺れ・振動・画面効果のプリセット)
 };
 
 // アセット 1 件のサイドカー情報 (<asset>.meta に JSON で保存)。
-// version 2 (M39b) でテクスチャに tex (インポート設定) が付く。ReadMeta は
-// contains+既定値の前方互換読みなので v1 の .meta はそのまま許容される
+// version 2 (M39b) でテクスチャに tex (インポート設定) が付く。v1 の .meta もそのまま読める
 struct AssetMeta {
     uint64_t guid = 0;                 // 安定識別子。初期値 = HashStr(normpath) → 現行 AssetID と一致
     AssetType type = AssetType::Unknown;
@@ -56,12 +53,8 @@ struct AssetMeta {
 
 // アセットDB (M23): assets\ を走査し、各アセットに .meta サイドカーを生成/読込して
 // GUID ⇄ パスの双方向解決を提供する。
-//
-// 決定論/互換性: GUID は「パスハッシュ継承」方式。新規アセットの初期 GUID =
-// HashStr(WideToUtf8(NormalizePathKey(path))) = 現行の AssetID (TextureLibrary::IdForFile 等) と
-// 完全一致するため、既存の .scene.json / .rep は無傷 (WorldHash 不変・ReplayFile bump 不要)。
-// リネーム時は .meta を本体と一緒に移動することで GUID が永続し、シーン参照が壊れない
-// (リネーム耐性)。
+// ★GUID は「パスハッシュ継承」: 新規アセットの初期 GUID = HashStr(WideToUtf8(NormalizePathKey(path)))
+//   = 従来の AssetID と一致する。リネーム時は .meta を本体と一緒に移動すると GUID が永続する
 class AssetDatabase {
 public:
     // assetsRoot 以下を再帰走査し、各アセットの .meta を生成/読込してマップを再構築する。
@@ -96,16 +89,13 @@ public:
     // AssetOps の creator が新規アセット保存直後に呼ぶ。
     static uint64_t EnsureMeta(const std::wstring& assetPath);
 
-    // ファイル/フォルダの移動を実行時テーブルへ反映する (M30b)。
-    // oldPath 配下 (フォルダの場合) を含む旧キーを byPath_/typeByPath_/byGuid_ から外し、
-    // 移動後の newPath を再走査して同伴 .meta の GUID で再登録する。
+    // ファイル/フォルダの移動を実行時テーブルへ反映する (M30b)。oldPath 配下の旧キーを外し、
+    // newPath を再走査して同伴 .meta の GUID で再登録する。
     // 物理的な移動 (fs::rename + .meta 同伴) は呼び出し側 (AssetOps::MoveAssetToFolder) の責務
     void MoveAsset(const std::wstring& oldPath, const std::wstring& newPath);
 
     // このインスタンスを assetkey::Resolve + assetguid::ResolvePath のバックエンドにする
-    // (M30c パス→GUID / M39a GUID→パス)。
-    // 解決は GuidForPath(path, createIfMissing=false) — テーブル → ディスク .meta → path-hash。
-    // 未移動アセットは GUID == path-hash なので従来とビット同一。
+    // (M30c パス→GUID / M39a GUID→パス)。解決順はテーブル → ディスク .meta → path-hash。
     // EngineLoop が ScanAndSync 直後に呼び、終了時に Uninstall する (両フック同時)
     void InstallAsKeyResolver();
     static void UninstallKeyResolver();

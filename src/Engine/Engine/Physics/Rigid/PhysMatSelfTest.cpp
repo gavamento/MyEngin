@@ -34,8 +34,7 @@ bool RunPhysMatSelfTest()
               ".physmat.json classifies as PhysMat");
         check(AssetDatabase::ClassifyPath(L"x\\steel.PHYSMAT.JSON") == AssetType::PhysMat,
               "physmat classification ignores case");
-        // ".physmat.json" と ".mat.json" は末尾 9 文字が違う ("smat.json" vs ".mat.json") ので
-        // 現実装では衝突しないが、判定順が入れ替わっても壊れないことを両方向で固定する
+        // 判定順が入れ替わっても壊れないことを両方向で固定する
         check(AssetDatabase::ClassifyPath(L"x\\steel.physmat.json") != AssetType::Material,
               ".physmat.json never classifies as Material");
         check(AssetDatabase::ClassifyPath(L"x\\steel.mat.json") == AssetType::Material,
@@ -62,21 +61,18 @@ bool RunPhysMatSelfTest()
                   && m.rollingResistance == d.rollingResistance
                   && m.dragCoefficient == d.dragCoefficient && m.adhesion == d.adhesion,
               "missing keys fall back to struct defaults (forward compat)");
-        // ★M60d で足した adhesion が **旧ファイルで 0** になることが「粘着 0 = 従来と
-        //   ビット同一」の入口。既定が 0 でなくなった瞬間に全既存資産の挙動が変わる
+        // ★後から足したフィールドは旧ファイルで「従来とビット同一になる値」に読めること。
+        //   既定が変わった瞬間に全既存資産の挙動が変わる。adhesion (M60d) は 0
         check(d.adhesion == 0.0f, "a physmat written before M60d has no adhesion at all");
-        // ★M65c で足した音響 3 本も同じ形。**旧ファイルは 3 本とも 0 = 完全に無音**で、
-        //   足音も衝撃音も 1 本の波も出さない (存在ゲート)。既定が 0 でなくなった瞬間に
-        //   既存 5 プリセットを使う全シーンが音を出し始める
+        // 音響 3 本 (M65c) も 0 = 無音 (存在ゲート)
         check(m.acousticLoudness == d.acousticLoudness && m.acousticRadiusM == d.acousticRadiusM
                   && m.acousticTone == d.acousticTone,
               "missing acoustic keys fall back to struct defaults (M65c forward compat)");
         check(d.acousticLoudness == 0.0f && d.acousticRadiusM == 0.0f && d.acousticTone == 0,
               "a physmat written before M65c is silent");
 
-        // ★M76a (Deep-Modal) で足した 4 本も同じ形。**旧ファイルは参照材質のまま**
-        //   (youngsModulus=0 → BuildModes の σ1=1、poissonRatio=0.3 は保持のみで未使用、
-        //   rayleighAlpha/Beta=0)。既定が変わった瞬間に全既存資産の鳴り方が変わる
+        // Deep-Modal の 4 本 (M76a) は参照材質のまま (youngsModulus=0 → σ1=1、poissonRatio=0.3、
+        // rayleighAlpha/Beta=0)
         check(m.youngsModulus == d.youngsModulus && m.poissonRatio == d.poissonRatio
                   && m.rayleighAlpha == d.rayleighAlpha && m.rayleighBeta == d.rayleighBeta,
               "missing Deep-Modal keys fall back to struct defaults (M76a forward compat)");
@@ -84,7 +80,7 @@ bool RunPhysMatSelfTest()
                   && d.rayleighBeta == 0.0f,
               "a physmat written before M76a stays at the reference material (E=0, nu=0.3, alpha/beta=0)");
 
-        // 音色は整数キー。float で書かれていても**読まない** (0..3 の意味が丸めに乗るため)
+        // 音色は整数キー。float で書かれていても読まない
         nlohmann::json toned;
         toned["physmat"] = 1;
         toned["acousticTone"] = 2.7;
@@ -120,14 +116,11 @@ bool RunPhysMatSelfTest()
         check(m.rollingResistance == 0.0f, "negative rolling resistance clamps to 0");
         check(m.dragCoefficient == d.dragCoefficient, "-inf drag falls back to default");
         check(m.adhesion == 0.0f, "negative adhesion clamps to 0 (a contact never repels harder)");
-        // M65c: 負の振幅は EnergyAt の単調減少を壊し、NaN の半径は maxRing の
-        // 切り捨てで未定義になる。**音色の範囲外は色表の添字**になるので特に効く
+        // M65c: 負の振幅 / NaN の半径 / 範囲外の音色 (色表の添字になる) を止める
         check(m.acousticLoudness == 0.0f, "negative acoustic loudness clamps to 0 (silent)");
         check(m.acousticRadiusM == d.acousticRadiusM, "NaN acoustic radius falls back to default");
         check(m.acousticTone == 3, "acoustic tone clamps into the 4 colour slots");
-        // M76a: 負の E/α はゼロへ (BuildModes のσ1・減衰係数が負を想定していない)。
-        // ν は 0.49 が上限 (非圧縮限界に寄せた保険。1.5 を通すとポアソン比の意味が壊れる範囲)。
-        // NaN の β は既定 (0、参照材質と同じ剛性項) へ
+        // M76a: 負の E/α は 0 へ、ν は上限 0.49 へ、NaN の β は既定 0 へ
         check(m.youngsModulus == 0.0f, "negative Young's modulus clamps to 0 (reference material)");
         check(m.poissonRatio == 0.49f, "poisson ratio clamps to the 0.49 upper bound");
         check(m.rayleighAlpha == 0.0f, "negative rayleigh alpha clamps to 0");

@@ -20,9 +20,10 @@ namespace mye {
 struct Material;             // GpuResources.h
 struct Mesh;                 // GpuResources.h
 struct MeshBindState;        // MeshBind.h
-struct SurfaceMaterialState; // GpuResources.h (M79 sub-03)
+struct SurfaceMaterialState; // GpuResources.h (M79)
 
-// Deferred レンダリング (engine_spec.md 6.1 Option B / M6.5)。
+// Deferred レンダリング (engine_spec.md 6.1 Option B / M6.5)。設計の正本: docs/adr/ADR-007
+// 背景: docs/history/renderer.md「DeferredPath.cpp — CB スロットの割り切りとデバッグ表示の定数」ほか
 //   1. ジオメトリパス: opaque → GBuffer (albedo RGBA8 + 法線 R10G10B10A2 + 共有深度)
 //   2. ライティングパス: フルスクリーン解決 (Forward と同じ common.hlsli の関数)
 //   3. 透明後段: transparent はマテリアルの Forward シェーダで上描き
@@ -36,8 +37,8 @@ public:
     void Render(GraphicsDevice& device, const RenderView& view, const RenderQueue& queue,
                 const SceneLightData& lights, RenderResources& resources,
                 ShaderManager& shaders) override;
-    // M55c/M55d: GBuffer RT4 = 画面速度。Deferred だけが書ける (Forward に MRT は無い) ので、
-    // TAA / モーションブラー v2 / RT の物体モーションは **Deferred 限定**の機能になる
+    // M55c/M55d: GBuffer RT4 = 画面速度。Deferred だけが書ける = TAA / モーションブラー v2 /
+    // RT の物体モーションは Deferred 限定
     bool WritesVelocity() const override { return true; }
     ID3D11ShaderResourceView* VelocitySRV() const override { return gbVelocity_.SRV(); }
     // M56c: HZB を組んだ GPU 時間 (ProfilerWindow 表示用)。組まないフレームは前の値が残る
@@ -54,19 +55,15 @@ public:
     OcclusionStats OcclusionStatsForTest(uint32_t viewKey) const { return occlusion_.Stats(viewKey); }
     // M56d: SSR (コピー + 階層 Z トレース + 加算合成) の GPU 時間。同上
     float SsrGpuMs() const override { return ssr_.GpuMs(); }
-    // M57d: 光パス (t15) で不透明ピクセルへ合成する。背景ピクセルと透明後段
-    // (Forward t7) も受け持つ (M57e)。スカイとパーティクルは SkyboxPass /
-    // ParticleSystem が view.froxelSRV を直接読む。ここが true のパスでは
-    // ゴッドレイは自動 off になる (三重計上の解消)
+    // M57d: 光パス (t15) と透明後段 (Forward t7) でフロクセルを合成する。
+    // true のパスではゴッドレイは自動 off になる (三重計上の解消)
     bool AppliesFroxel() const override { return true; }
 
 private:
-    // M56a: デカール (投影ボックス)。ジオメトリパス直後・SSAO 前に albedo を上描きする。
-    // view.decals が null / 空なら 1 命令も発行せずに return する
+    // M56a: デカール (投影ボックス)。view.decals が null / 空なら 1 命令も発行しない
     void RenderDecals(GraphicsDevice& device, ShaderManager& shaders, const RenderView& view,
                       RenderResources& resources, const DirectX::XMFLOAT4X4& viewProjT);
-    // M56b: RT1 (法線) の読み取り用コピーを用意する (無ければ作る / サイズが変わったら作り直す)。
-    // 戻り値 false = 確保できなかった → そのフレームは albedo だけの M56a 相当へ縮退する
+    // M56b: RT1 (法線) の読み取り用コピーを用意する。false = 確保失敗 → albedo だけに縮退
     bool EnsureNormalCopy(GraphicsDevice& device);
 
     // ---- Render の段 (Render が上から呼ぶ順)。段をまたぐ値は DeferredFrame (.cpp で定義) で受け渡す ----
@@ -154,8 +151,7 @@ private:
     RenderTexture gbNormal_;   // ワールド法線 *0.5+0.5
     RenderTexture gbPosition_; // ワールド座標 (Point/Spot ライティング用)
     RenderTexture gbMaterial_; // r=metallic g=roughness (PBR、M17)
-    // M55c: 画面速度 (R16G16_FLOAT)。読むのは TAA (M55d) / モーションブラー v2 (M55e) /
-    // RT の物体モーション (M55f)。光パス (t0-t16) には張らず、読む側が自分で SRV を bind する
+    // M55c: 画面速度 (R16G16_FLOAT)。光パスには張らず、読む側 (TAA / MB v2 / RT) が自分で bind する
     RenderTexture gbVelocity_;
 
     Microsoft::WRL::ComPtr<ID3D11Buffer> perFrameCB_;
@@ -185,8 +181,7 @@ private:
     std::vector<uint8_t> canInstance_; // フレーム毎スクラッチ
     std::vector<MeshInstanceRun> runs_;
     std::vector<DirectX::XMFLOAT4X4> worlds_;
-    // M55c: worlds_ と**同じ並び**の「前フレームに描いた world」(VS t1)。
-    // BuildInstanceRuns は共有 (Forward/Shadow も呼ぶ) なので触らず、runs_ から組み直す
+    // M55c: worlds_ と同じ並びの「前フレームに描いた world」(VS t1)。runs_ から組み直す
     std::vector<DirectX::XMFLOAT4X4> prevWorlds_;
     MeshInstanceBuffer prevInstanceBuf_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> velocityCB_; // b4 (GBuffer パス専用)
@@ -196,33 +191,24 @@ private:
     // ---- M56a: デカール ----
     AssetID decalShader_ = {};
     Microsoft::WRL::ComPtr<ID3D11Buffer> decalCB_;
-    // 投影ボックス専用のラスタライザ。CULL_FRONT (裏面を描く = カメラが箱に入っても消えない)
-    // + DepthClipEnable=FALSE (箱が near/far を跨いでも欠けない)
+    // 投影ボックス専用のラスタライザ (CULL_FRONT + DepthClipEnable=FALSE)
     Microsoft::WRL::ComPtr<ID3D11RasterizerState> rasterizerDecal_;
     // ---- M56b: 法線 / roughness の上描き ----
-    // MRT ごとに別の書込マスクとブレンド係数を持つ独立ブレンド (Init のコメント参照)
-    Microsoft::WRL::ComPtr<ID3D11BlendState> blendDecal_;
-    // ★**RT1 (法線) のコピー**。デカールは受け面の法線を角度フェードのために読むので、
-    //   RT1 を RTV として bind するフレームは同じリソースを SRV でも読めない
-    //   (同一リソースの読み書き二重バインドは D3D が禁じている)。RenderTexture を
-    //   使わないのは RTV / DSV が要らないため — SRV だけの素の Texture2D で足りる。
-    //   **法線も roughness も書かないフレームでは 1 バイトも確保しない** (遅延生成)
+    Microsoft::WRL::ComPtr<ID3D11BlendState> blendDecal_; // MRT ごとの独立ブレンド (Init 参照)
+    // RT1 (法線) のコピー。RT1 を RTV に張るフレームは同じリソースを SRV で読めないため。遅延生成
     Microsoft::WRL::ComPtr<ID3D11Texture2D> gbNormalCopy_;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> gbNormalCopySrv_;
     int normalCopyW_ = 0;
     int normalCopyH_ = 0;
     // ---- M56c: HZB (min-Z ピラミッド) ----
-    // 組む条件は **view.hzbDebug != 0 と SSR の要求の or** (BuildHzb)。どちらも off の既定では
-    // 1 命令も増えない。可視化シェーダは velocityDebugShader_ と同じ立ち位置
+    // 組む条件は view.hzbDebug != 0 と SSR の要求の or (BuildHzb)
     HzbPass hzb_;
     HzbDebugPass hzbDebug_; // min-Z / オクルージョンの max-Z の全画面表示 (Forward と共有の部品)
     // ---- M56d: SSR (スクリーンスペース反射) ----
-    // HZB の唯一の本番消費者。**view.ssrEnabled が HZB を組む条件に or で入る** —
-    // 忘れると SSR が null のピラミッドを見て何も映らない
+    // HZB の唯一の本番消費者 (view.ssrEnabled が HZB を組む条件に or で入る)
     SsrPass ssr_;
     SkyboxPass skybox_; // ライトパス後・透明前に空を塗る (M29d)
-    // 地形 (M58c)。GBuffer へ専用シェーダで書く — 不透明パスは material->shader を
-    // 見ないのでマテリアル経由では通せない (TerrainPass.h の頭のコメント参照)
+    // 地形 (M58c)。GBuffer へ専用シェーダで書く (理由は TerrainPass.h)
     TerrainPass terrain_;
     // 水面 (SSR 後・透明後段前)
     WaterPass water_;

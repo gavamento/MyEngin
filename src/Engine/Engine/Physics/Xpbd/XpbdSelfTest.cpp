@@ -29,9 +29,8 @@
 namespace mye {
 namespace {
 
-// 手で組んだ検査用の池 (2 粒子 + 1 距離拘束)。ソルバには通さないので値は任意だが、
-// 「全フィールドが被覆に入っているか」を 1 フィールドずつ変異で確かめるため、
-// 各配列が互いに違う値を持つようにしてある (同値だと px と py の取り違えを検出できない)
+// 手で組んだ検査用の池 (2 粒子 + 1 距離拘束)。被覆を 1 フィールドずつ変異で確かめるため、
+// 各配列に互いに違う値を入れてある (同値だと px と py の取り違えを検出できない)
 XpbdBackend::Pool MakeProbePool(EntityID owner)
 {
     XpbdBackend::Pool p;
@@ -106,9 +105,7 @@ int SolverChecks()
         }
         check(backend.Pools().size() == 1, "sync builds one pool from the component");
         const float stretch = RopeStretch(backend.Pools()[0], 1.0f);
-        // ★減衰は「重力を足した直後の速度」に掛かるので、定常状態の実効重力は
-        //   (1 - damping) 倍になる (Rigidbody.linearDamping と同じ意味論)。
-        //   実測はこの式と <0.1% で一致する — 10% 幅は反復収束の余裕
+        // 減衰は重力を足した直後の速度に掛かるので、定常状態の実効重力は (1 - damping) 倍
         const float expect = 0.001f * 1.0f * 9.81f * (1.0f - 0.2f); // α·m·g·(1-damping)
         MYE_LOG_INFO("  [xpbd] hanging stretch %.6f (analytic %.6f)", stretch, expect);
         check(std::fabs(stretch - expect) < expect * 0.10f,
@@ -171,8 +168,7 @@ int SolverChecks()
     }
 
     // 4) エネルギーが湧かない: 横倒しの振り子ロープの最大速度が上限を超えない。
-    //    質点の自由落下上限は √(2gL) ≈ 8.9 m/s だが、鎖の先端は鞭効果でこれを**正当に**
-    //    超える (実測 13.2 m/s。falling chain の古典的な性質)。15 は「発散していない」の堰
+    //    鎖の先端は鞭効果で √(2gL) ≈ 8.9 m/s を正当に超えるので、15 は「発散していない」の堰
     {
         Scene scene;
         World& w = scene.GetWorld();
@@ -272,8 +268,7 @@ int AttachChecks()
     constexpr float kDt = 1.0f / 60.0f;
     // ピン (0,10,0) から全長 1 のロープを垂らし、末端 (0,9,0) に剛体を置く共通セットアップ。
     // 末端粒子と剛体中心が一致する = 焼かれるローカルアンカーが (0,0,0) = 純並進の連成。
-    // ★フィールドは ApplyStructuralChanges の**後**に再取得して書く — 2 体目の構造変更を
-    //   跨いだ AddComponent 直後のポインタへ書かない (アーキタイプ移動で失効しうる)
+    // ★フィールドは ApplyStructuralChanges の後に再取得して書く (構造変更を跨いだポインタは失効しうる)
     auto buildHanging = [](Scene& scene, float boxMass, float damping,
                            float compliance) -> std::pair<GameObject, GameObject> {
         GameObject pivot = scene.CreateGameObjectTracked("AttachPivot");
@@ -285,9 +280,8 @@ int AttachChecks()
         auto* rope = w.GetComponent<RopeComponent>(pivot.Id());
         rope->segmentCount = 1;
         rope->length = 1.0f;
-        // ★軽すぎるロープにしない — 粒子と剛体の逆質量比が数百:1 になると Gauss-Seidel の
-        //   伝播が 1 tick に数 % しか進まず、未収束ラグが「余計な定常伸び」として観測される
-        //   (0.02kg vs 5kg の初版は解析値の 4 倍に伸びた)。0.4kg = 末端粒子 0.2kg で比 25:1
+        // ★軽すぎるロープにしない (逆質量比が数百:1 だと未収束ラグが余計な定常伸びになる)。
+        //   0.4kg = 末端粒子 0.2kg で比 25:1
         rope->mass = 0.4f;
         rope->compliance = compliance;
         rope->damping = damping;
@@ -305,10 +299,8 @@ int AttachChecks()
         return { pivot, box };
     };
 
-    // 1) 静止張力 = mg: 鎖の伸び = α·(M+m_端)·g·(1-damping)。damping が実効重力を
-    //    削るのは SolverChecks 1 と同じ意味論 (剛体側の linearDamping も同じ規約)。
-    //    substeps=8 の env で未収束ラグを解析値の 1% 以下へ潰す (sleep は 0 で切る —
-    //    眠られると剛体が凍って鎖が荷重を失い、測るものが消える)
+    // 1) 静止張力 = mg: 鎖の伸び = α·(M+m_端)·g·(1-damping) (SolverChecks 1 と同じ意味論)。
+    //    substeps=8 の env で未収束ラグを潰す。sleep は 0 で切る (眠ると鎖が荷重を失う)
     {
         Scene scene;
         World& w = scene.GetWorld();
@@ -325,10 +317,7 @@ int AttachChecks()
         check(backend.Pools().size() == 1 && backend.Pools()[0].attachValid == 1,
               "the far end resolves and bakes the attach");
         const float stretch = RopeStretch(backend.Pools()[0], 1.0f);
-        // ★substeps>1 の実効重力は (1 - d/substeps): 減衰は sub0 の残速度に掛かるが、
-        //   ロープに保持された剛体の残速度は「1 サブステップ分の重力」しかない —
-        //   tick 全体の重力 g·dt のうち削られるのは 1/substeps だけ (実測と 0.2% で一致)。
-        //   substeps=1 の SolverChecks 1 が (1-d) なのはこの式の特殊形
+        // substeps>1 の実効重力は (1 - d/substeps)。substeps=1 の SolverChecks 1 の (1-d) はこの特殊形
         const float expect = 0.001f * (5.0f + 0.2f) * 9.81f * (1.0f - 0.2f / 8.0f);
         MYE_LOG_INFO("  [xpbd] attach hanging stretch %.6f (analytic %.6f)", stretch, expect);
         check(std::fabs(stretch - expect) < expect * 0.10f,
@@ -423,7 +412,7 @@ int AttachChecks()
     }
 
     // 4) アンカーオフセットのトルク: 中心から外れた点で吊った箱は、アンカーがピンの
-    //    真下へ来るまで**回転して**釣り合う (outT 経路 = 回転の実効質量の直接検査)
+    //    真下へ来るまで回転して釣り合う (outT 経路 = 回転の実効質量の直接検査)
     {
         Scene scene;
         World& w = scene.GetWorld();
@@ -493,8 +482,7 @@ int AttachChecks()
         if (auto* t = w.GetComponent<LocalTransform>(pivot.Id())) {
             t->position.y += 2.0f; // ピンを引き上げる → 鎖がロープ経由で剛体を引く
         }
-        // ★起床の判定は引いた**直後**に見る — 引き上げが数十 tick で静定すると、
-        //   sleepDelayTicks=30 の再入眠が 60 tick 後の判定を正しく塗り潰す (再入眠は正常)
+        // ★起床の判定は引いた直後に見る (数十 tick 待つと sleepDelayTicks=30 の再入眠が塗り潰す)
         for (int i = 0; i < 5; ++i) {
             phys.Update(w, kDt, nullptr, &backend);
         }
@@ -996,8 +984,7 @@ bool RunXpbdSelfTest()
           "restore rebuilds the pool shape (count and array sizes)");
 
     // ---- 4. blob レイアウトは refs の構成に依らない ----
-    // null と「空 backend」で同じ blob になること = 「節ごとの参照が null なら空の節」の契約。
-    // これが崩れると、クラッシュ .rep が「どの構成で撮ったか」に縛られてしまう
+    // null と「空 backend」で同じ blob になること (崩れるとクラッシュ .rep が撮った構成に縛られる)
     backend.Reset();
     std::vector<std::byte> blobWithEmpty;
     check(CaptureSimSnapshot(refs, blobWithEmpty), "capture succeeds with an empty backend");

@@ -46,17 +46,14 @@ void AcousticNav::Sync(const AcousticField& field)
     }
     const AcousticGridDesc& src = field.Grid();
     const int32_t ratio = (field.NavCellRatio() > 0) ? field.NavCellRatio() : 1;
-    // ★署名が同じなら焼き直さない。**これはキャッシュではない** — 粗占有は
-    //   (細占有, ratio) の純関数で、署名が変わらない = 入力が変わっていない、が保証されている
-    //   (流れ場のほうは毎 tick 捨てる。判断 6 が禁じているのはそちら)
+    // 署名が同じなら焼き直さない (粗占有は (細占有, ratio) の純関数。毎 tick 捨てるのは流れ場のほう)
     if (sourceSig_ == field.StaticSignature() && sourceRatio_ == ratio && !navSolid_.empty()
         && acoustic::SameGrid(srcGrid_, src)) {
         return;
     }
     srcGrid_ = src;
 
-    // 切り上げ = 端の半端なセルも 1 個持つ。切り捨てるとグリッドの端が航法から消えて
-    // 「壁でもないのに敵が入れない帯」ができる
+    // 切り上げ = 端の半端なセルも 1 個持つ (切り捨てると敵が入れない帯ができる)
     nav_.dimX = (src.dimX + ratio - 1) / ratio;
     nav_.dimY = (src.dimY + ratio - 1) / ratio;
     nav_.dimZ = (src.dimZ + ratio - 1) / ratio;
@@ -72,9 +69,7 @@ void AcousticNav::Sync(const AcousticField& field)
     for (int32_t cz = 0; cz < nav_.dimZ; ++cz) {
         for (int32_t cy = 0; cy < nav_.dimY; ++cy) {
             for (int32_t cx = 0; cx < nav_.dimX; ++cx) {
-                // ★**サブセルの過半が開なら開**。「1 個でも開なら開」だと壁の角が
-                //   繋がって敵が壁をすり抜け、「全部開でなければ閉」だと 1m 幅の廊下が
-                //   丸ごと消える。過半なら両方とも起きない
+                // ★サブセルの過半が開なら開 (「1 個でも開」は壁をすり抜け、「全部開」は 1m 幅の廊下が消える)
                 int open = 0;
                 int total = 0;
                 for (int32_t sz = 0; sz < ratio; ++sz) {
@@ -110,8 +105,7 @@ bool AcousticNav::IsSolid(int32_t cx, int32_t cy, int32_t cz) const
 void AcousticNav::BeginTick()
 {
     excluded_.assign(navSolid_.size(), 0);
-    // ★**ここが判断 6 の実体**。前 tick の場を 1 本も残さない = 場は毎 tick
-    //   (占有, 目標セル) の純関数で、履歴が存在しない
+    // ★前 tick の場を 1 本も残さない (場は毎 tick (占有, 目標セル) の純関数)
     fields_.clear();
 }
 
@@ -142,25 +136,20 @@ void AcousticNav::BuildDistance(Field& f, bool towardTarget) const
     const size_t n = static_cast<size_t>(nav_.CellCount());
     f.dist.assign(n, kUnreached);
 
-    // ★バケットの本数は「最短路がセルを 2 度通らない」ことから来る上界を uint16 で
-    //   切ったもの。番兵 (kUnreached) の 1 つ手前まで。これを超える距離のセルは
-    //   到達不能として扱う = 敵が動かないだけ (安全側に倒れる)
+    // バケットの本数は番兵 (kUnreached) の 1 つ手前まで。これを超える距離のセルは到達不能として扱う
     const int64_t bound = static_cast<int64_t>(n) * static_cast<int64_t>(acoustic::kFaceCost);
     const uint32_t maxDist = static_cast<uint32_t>((bound < 65534) ? bound : 65534);
     if (buckets_.size() < static_cast<size_t>(maxDist) + 1u) {
         buckets_.resize(static_cast<size_t>(maxDist) + 1u);
     }
-    // ★**先頭で全部 clear しない**。下のループは処理したバケットをその場で空にするので、
-    //   前回の走査が完走していれば全部空のまま残っている (数万本の clear を毎 tick
-    //   回すのが流れ場のコストの大半になってしまう)。capacity は使い回される
+    // 先頭で全部 clear しない (下のループが処理したバケットをその場で空にするので、全部空で残っている)
 
     const int64_t start = NavIndex(nav_, f.tx, f.ty, f.tz);
     f.dist[static_cast<size_t>(start)] = 0;
     buckets_[0].push_back(static_cast<int32_t>(start));
     size_t pending = 1;
 
-    // 伝播と同じ Dial 法。★重みが同じだから「音が回り込んだ道」と
-    //   「敵が歩く道」が同じ形になる (別の距離を使うと、聞こえた所へ別の道で来る)
+    // 伝播と同じ Dial 法・同じ重み (「音が回り込んだ道」と「敵が歩く道」が同じ形になる)
     for (uint32_t d = 0; d <= maxDist && pending > 0; ++d) {
         std::vector<int32_t>& bucket = buckets_[d];
         for (size_t k = 0; k < bucket.size(); ++k) {
@@ -194,19 +183,14 @@ void AcousticNav::BuildDistance(Field& f, bool towardTarget) const
                     continue;
                 }
                 f.dist[static_cast<size_t>(ni)] = static_cast<uint16_t>(nd);
-                // ★挿入先は必ず d+11 以上 = 現区間の外なので、処理済みのバケットへ
-                //   書き戻されることが構造的に起きない (伝播側と同じ性質)
+                // 挿入先は必ず d+11 以上 = 現区間の外 (伝播側と同じ性質)
                 buckets_[nd].push_back(ni);
                 ++pending;
             }
         }
         bucket.clear();
     }
-    // ★ここに「残骸を掃除する」ループは要らない。pending は「まだ処理していない
-    //   エントリ数」そのもので、押し込む距離は必ず maxDist 以下だから、
-    //   pending == 0 で抜けた時点でどのバケットも空である (= 次回は素の状態で始まる)。
-    //   数万本の clear を毎 tick 回すのは流れ場のコストの大半になるので、
-    //   この不変条件に乗るのが正しい
+    // 残骸を掃除するループは要らない (pending == 0 で抜けた時点でどのバケットも空)
 }
 
 int AcousticNav::BuildFlowField(float wx, float wy, float wz)
@@ -240,8 +224,8 @@ int AcousticNav::BuildFlowField(float wx, float wy, float wz)
         tx = bx; ty = by; tz = bz;
     }
     if (IsSolid(tx, ty, tz)) {
-        // 目標が閉セル (壁の中で鳴った音など) は 26 近傍の**表の順**に開セルへ寄せる。
-        // 見つからなければ諦める — 寄せ先を距離で選ぶと float が順序に入る
+        // 目標が閉セル (壁の中で鳴った音など) は 26 近傍の表の順に開セルへ寄せる。
+        // 見つからなければ諦める (寄せ先を距離で選ぶと float が順序に入る)
         bool moved = false;
         for (int i = 0; i < acoustic::kNeighborCount; ++i) {
             const acoustic::Neighbor& nb = acoustic::kNeighbors[i];
@@ -257,10 +241,8 @@ int AcousticNav::BuildFlowField(float wx, float wy, float wz)
             return -1;
         }
     }
-    // 空中の目標 (台の上で鳴った音・宙に浮いた光・壁から寄せた先が上の層) は、真下が閉じるまで
-    // 落とす。★登らない流れ場では上の層の目標に誰も着けないので、落とさないと「辿れない目標」として
-    //   NearestReachable の差し替えが毎 tick 走り、ReachedTarget も層違いで永久に偽になる。
-    //   グリッドの外は IsSolid が閉を返すので、最下層で必ず止まる
+    // 空中の目標 (台の上で鳴った音・宙に浮いた光など) は、真下が閉じるまで落とす。
+    // ★落とさないと、登らない流れ場では誰も着けず ReachedTarget が永久に偽になる
     while (!IsSolid(tx, ty - 1, tz)) {
         --ty;
     }
@@ -285,7 +267,7 @@ bool AcousticNav::ResolveCell(float wx, float wy, float wz, int32_t& cx, int32_t
     if (!acoustic::WorldToCell(nav_, wx, wy, wz, cx, cy, cz)) {
         return false;
     }
-    // 自分のセルが閉 (壁にめり込んでいる) なら、開いている隣へ**表の順**に逃がす
+    // 自分のセルが閉 (壁にめり込んでいる) なら、開いている隣へ表の順に逃がす
     if (!IsSolid(cx, cy, cz)) {
         return true;
     }
@@ -315,9 +297,7 @@ bool AcousticNav::NearestReachable(int field, float wx, float wy, float wz, floa
     if (goal.dist[static_cast<size_t>(NavIndex(nav_, cx, cy, cz))] != kUnreached) {
         return false; // 辿れる = 差し替えるものが無い
     }
-    // 自分のセルから距離場を張り、届いたセルだけを候補にする。★fields_ には積まない —
-    //   向きが逆 (自分 -> 周り) の場で、目標として共有されても誰の役にも立たない
-    // ★登らない規則で辺に向きがあるので、ここは「出発点から」の向きで張る (目標の場とは別物)
+    // 自分のセルから「出発点から」の向きで距離場を張り、届いたセルだけを候補にする (fields_ には積まない)
     Field from;
     from.tx = cx;
     from.ty = cy;
@@ -363,14 +343,12 @@ bool AcousticNav::SampleDirection(int field, float wx, float wy, float wz, float
     if (here == 0) {
         return false; // もう目標セルに居る
     }
-    // ★**厳密に小さい隣だけを採る**。「以下」にすると同距離のセルの間を往復しうる。
-    //   同点は表の順で先に見つかったほうが勝つ = 決定論のタイブレーク (規則 7)
+    // ★厳密に小さい隣だけを採る (「以下」だと同距離のセルの間を往復しうる)。同点は表の順で先勝ち
     uint16_t best = here;
     int bestIdx = -1;
     for (int i = 0; i < acoustic::kNeighborCount; ++i) {
         const acoustic::Neighbor& nb = acoustic::kNeighbors[i];
-        // ★上の層へは動けない。場の値だけ見ると上の隣が小さいことがある (別の道で付いた距離) ので、
-        //   ここでも辺の規則を守らないと水平成分だけを拾って障害物を押し続ける
+        // ★上の層へは動けない (場の値だけ見ると上の隣が小さいことがあるので、ここでも辺の規則を守る)
         if (nb.dy > 0) {
             continue;
         }
@@ -390,11 +368,8 @@ bool AcousticNav::SampleDirection(int field, float wx, float wy, float wz, float
         return false;
     }
     // 水平成分だけを返す (縦の移動は CharacterController の重力に任せる)。
-    // ★隣の**向き**ではなく、今の位置から隣のセル**中心**へ向かう (2026-09-13)。向きをそのまま返すと、
-    //   斜めに角をかすめて障害物の側面に接した敵が「面へ真っ直ぐ突っ込む向き」を受け取り続け、
-    //   壁ずりが起きずに固まる (三校 stage2: 書架の角で自分のセルが閉になり、表の順で逃がした隣から
-    //   見た -X を返し続けた)。中心へ向かえば粗セルの中心線へ寄るので、面に斜めの成分が残って滑り出る。
-    //   ★どの隣を選ぶかは上の整数比較のまま。float は選んだ後の向きの 1 式だけ (規則 7 は崩さない)
+    // ★隣の向きではなく、今の位置から隣のセル中心へ向かう (向きのままだと角で面へ直角に押し続けて固まる)。
+    //   どの隣を選ぶかは上の整数比較のまま。float は選んだ後の向きの 1 式だけ
     const acoustic::Neighbor& nb = acoustic::kNeighbors[bestIdx];
     float centerX = 0.0f, centerY = 0.0f, centerZ = 0.0f;
     acoustic::CellToWorldCenter(nav_, cx + nb.dx, cy + nb.dy, cz + nb.dz, centerX, centerY, centerZ);
@@ -425,8 +400,7 @@ bool AcousticNav::ReachedTarget(int field, float wx, float wy, float wz) const
     if (!acoustic::WorldToCell(nav_, wx, wy, wz, cx, cy, cz)) {
         return false;
     }
-    // 同じ粗セルに入ったら到着。距離で測らないのは、そこだけ float の比較が
-    // 「状態が遷移したか」を決めることになるため (セルの一致は整数比較)
+    // 同じ粗セルに入ったら到着 (距離で測ると float の比較が状態遷移を決めることになる)
     return cx == f.tx && cy == f.ty && cz == f.tz;
 }
 

@@ -82,7 +82,7 @@ void BuildPhysicsShowcaseScene(EngineContext& ctx)
         env->waterDensity = 1000.0f;
     }
 
-    // ---- 床 (静的コライダー + メッシュ)。**x = 4 で切ってある** — その先が水面 ----
+    // ---- 床 (静的コライダー + メッシュ)。x = 4 で切ってある — その先が水面 ----
     {
         GameObject floor = s.CreateGameObject("Floor");
         floor.SetLocalPosition(-4.0f, -0.5f, 0.0f);
@@ -94,7 +94,7 @@ void BuildPhysicsShowcaseScene(EngineContext& ctx)
         col->shape = collidershape::kBox;
         col->isTrigger = false;
         col->halfExtents = { 0.5f, 0.5f, 0.5f }; // ワールドスケールが効く
-        col->physMaterial = matSteel;            // 鋼の床 (e=0.6 を主張できるのが M59a2 の新能力)
+        col->physMaterial = matSteel;            // 鋼の床 (静的側が e=0.6 を主張する)
     }
 
     // ---- 1. 羽根と鉄球: 空気があると同時に落ちない ----
@@ -131,7 +131,7 @@ void BuildPhysicsShowcaseScene(EngineContext& ctx)
         aero->enableMagnus = false; // 抗力だけ (重いのでほとんど効かない = 対比になる)
     }
 
-    // ---- 2. 紙飛行機: 主翼 + 尾翼を**子エンティティ**に置いて風見安定を作る ----
+    // ---- 2. 紙飛行機: 主翼 + 尾翼を子エンティティに置いて風見安定を作る ----
     {
         GameObject plane = s.CreateGameObject("PaperPlane");
         plane.SetLocalPosition(-3.0f, 6.0f, -9.0f);
@@ -207,8 +207,7 @@ void BuildPhysicsShowcaseScene(EngineContext& ctx)
     }
 
     // ---- 4b. ジャイロ: 中間軸で回す平たい箱 (テニスラケット定理が replay に載る) ----
-    // 無重力にはできないので落下しながら回る。**ジャイロ項は opt-in** なので、
-    // このシーンに 1 体だけ置いて Debug/Release のビット一致を .rep で担保する
+    // ジャイロ項は opt-in なので、この 1 体が唯一の replay 被覆
     {
         GameObject t = s.CreateGameObject("Tumbler");
         t.SetLocalPosition(8.0f, 9.0f, 5.0f);
@@ -226,7 +225,7 @@ void BuildPhysicsShowcaseScene(EngineContext& ctx)
         rb->angularVelocity = { 0.05f, 12.0f, 0.0f }; // 中間軸 (ローカル Y) + 擾乱
     }
 
-    // ---- 5. 材料プリセット: ゴム球が鋼の床で弾む (静的側が e を主張する新能力) ----
+    // ---- 5. 材料プリセット: ゴム球が鋼の床で弾む ----
     {
         GameObject ball = s.CreateGameObject("RubberBall");
         ball.SetLocalPosition(-1.0f, 7.0f, 4.0f);
@@ -261,8 +260,7 @@ void BuildPhysicsShowcaseScene(EngineContext& ctx)
     }
 
     // ---- 7. CCD: 高速弾が厚さ 0.1m の壁で止まる (M59j) ----
-    // ★1 サブステップ (env の substeps=4 なので dt/4) の移動量が 0.5m = 壁厚の 5 倍。
-    //   CCD が無ければ確実に抜ける速度で、掃引経路が **必ず** replay 被覆に載るようにしてある
+    // 1 サブステップ (dt/4) の移動量が 0.5m = 壁厚の 5 倍。CCD が無ければ確実に抜ける速度
     {
         GameObject wall = s.CreateGameObject("ThinWall");
         wall.SetLocalPosition(-8.0f, 1.5f, 2.0f);
@@ -285,10 +283,7 @@ void BuildPhysicsShowcaseScene(EngineContext& ctx)
         auto* col = bullet.AddComponent<ColliderComponent>();
         col->shape = collidershape::kSphere;
         col->radius = 0.5f; // ワールド半径 0.08m
-        // ★材料を**割り当てない** = e は Rigidbody の 0。鋼 (e=0.6) を付けると
-        //   CCD の一発インパルスが 1.6 倍の跳ね返りを作り、弾が 72 m/s で後ろへ飛んで
-        //   床の端 (x=-12) を越え、以降 600 tick ずっと落下し続ける (実測)。
-        //   ショーケースとしても replay の被写体としても、壁に食い込んで止まる方が良い
+        // ★材料を割り当てない = e は 0。鋼 (e=0.6) を付けると弾が跳ね返って床の外へ落ち続ける
         auto* rb = bullet.AddComponent<RigidbodyComponent>();
         rb->mass = 0.05f;
         rb->velocity = { 120.0f, 0.0f, 0.0f };
@@ -298,15 +293,10 @@ void BuildPhysicsShowcaseScene(EngineContext& ctx)
 
 // ---- M60i: 関節と機構 (M60) のショーケース ----
 
-// 車輪メッシュ (M60i): **軸が X 向き**の多角柱。builtin の Cylinder は軸が Y なので
-// そのままでは使えず、車輪エンティティを回して寝かせることも**できない** —
-// 回すとサスのレイ方向 (ローカル -Y) と前方向 (ローカル +Z) まで一緒に回ってしまう
-// (`PhysicsSystem.cpp` の車輪の配線が正本)。
-// ★半径と幅をメッシュへ焼き込んであるのは **エンティティのスケールを 1 に保つため**。
-//   描画側の回転 (RenderSystem) は「エンティティのローカル空間 = スケールが掛かる前」に
-//   効くので、非一様スケールの車輪は回すと歪む。
-// ★側面は分割ごとにフラット法線。丸く均すと軸対称になり、**転がっていることが絵から
-//   消える** (回転角を読んでいるかどうかが目で確かめられなくなる)
+// 車輪メッシュ (M60i): 軸が X 向きの多角柱。車輪エンティティは回せないので builtin の Cylinder (軸 Y) は
+// 使えない (回すとサスのレイ方向と前方向まで回る。正本: PhysicsSystem.cpp の車輪の配線)。
+// ★半径と幅はメッシュへ焼き込む (エンティティのスケールを 1 に保つ。非一様スケールの車輪は回すと歪む)。
+// ★側面は分割ごとにフラット法線 (丸く均すと転がっていることが絵から消える)
 AssetID RegisterWheelMesh(RenderResources& res, const char* name, float radius, float halfWidth)
 {
     constexpr int kSeg = 16;
@@ -367,8 +357,7 @@ void RegisterJointShowcaseContent(EngineContext& ctx)
         m.baseColor = { r, g, b, 1.0f };
         return res.materials.Register(name, m);
     };
-    // 接頭辞は **jdemo_**。材質は全ショーケース分が無条件登録されるので、他と名前が
-    // 被ると先に登録したほうが黙って上書きされる (M54a の申し送りと同じ配慮)
+    // 接頭辞は jdemo_ (他のショーケースと名前を被らせない)
     makeMat("jdemo_ground", 0.28f, 0.30f, 0.33f);
     makeMat("jdemo_frame", 0.45f, 0.46f, 0.50f); // 柱・塔 (静的な受け手)
     makeMat("jdemo_swing", 0.85f, 0.72f, 0.25f); // 振り子・ロープ
@@ -380,8 +369,7 @@ void RegisterJointShowcaseContent(EngineContext& ctx)
     makeMat("jdemo_hull", 0.40f, 0.70f, 0.45f);  // 凸包
     makeMat("jdemo_car", 0.24f, 0.34f, 0.68f);   // 車体
     makeMat("jdemo_glue", 0.86f, 0.66f, 0.20f);  // 粘着 (糊) の天井
-    // ★真っ黒にしない。面ごとのフラット法線が拾う陰影が潰れて、**転がっているか
-    //   どうかが絵から消える** (回転角を描画側が読んでいることの目視確認ができなくなる)
+    // ★真っ黒にしない (フラット法線の陰影が潰れて、転がっていることが絵から消える)
     makeMat("jdemo_tire", 0.26f, 0.26f, 0.29f); // タイヤ
     // 車輪は Wheel コンポーネントの既定寸法 (半径 0.35 / 幅 0.25) に合わせて焼く
     RegisterWheelMesh(res, "jdemo_wheel", 0.35f, 0.125f);
@@ -399,8 +387,7 @@ void BuildJointShowcaseScene(EngineContext& ctx)
     const AssetID matSteel = FindPhysMat("steel");
     const AssetID matWood = FindPhysMat("wood");
 
-    // 部品を組む定型。**halfExtents は 0.5 固定でワールドスケールに効かせる** —
-    // 物理ショーケース (M59d) と同じ流儀
+    // 部品を組む定型。halfExtents は 0.5 固定でワールドスケールに効かせる
     auto makeBox = [&](const char* name, float x, float y, float z, float sx, float sy, float sz,
                        const char* mat) {
         GameObject go = s.CreateGameObject(name);
@@ -448,9 +435,7 @@ void BuildJointShowcaseScene(EngineContext& ctx)
     GameObject camera = s.CreateGameObject("Main Camera");
     camera.AddComponent<CameraComponent>();
     // 展示 11 種 (x = -24〜28) と車のレーン (z = -16) が 1 枚に入る画角。
-    // fovY 60 度 / 16:9 なら水平画角は約 91 度 = 距離 30m で幅 61m。
-    // ★右端の粘着展示 (x = 28) は画面端から 1 割ほど内側に収まる — golden スクショの
-    //   被写体なので、これ以上右へ展示を足すときは撮り直して framing を確かめること
+    // ★右端の粘着展示 (x = 28) が画面端ぎりぎり。右へ展示を足すときは撮り直して framing を確かめる
     camera.SetLocalPosition(0.0f, 9.5f, -30.0f);
     camera.SetLocalRotationEuler(11.0f, 0.0f, 0.0f);
 
@@ -458,11 +443,7 @@ void BuildJointShowcaseScene(EngineContext& ctx)
     sun.AddComponent<LightComponent>();
     sun.SetLocalRotationEuler(52.0f, -28.0f, 0.0f);
 
-    // ---- 物理環境 ----
-    // ★**substeps は 16 (上限)**。ラグドールが要求する — 4 でも 8 でも「床に触れながら
-    //   関節に吊られている」骨が微振動を続け、島は全員が静まるまで誰も眠らないので
-    //   ラグドール全体が一生眠らない (M60g2 の申し送り 2 の実測)。車両が推奨する 8 も
-    //   これで満たす。「剛性はサブステップで買える」(M59g2-7) の一番大きな請求書
+    // ---- 物理環境。★substeps は 16 (上限)。ラグドールが要求する (8 以下だと全体が眠らない) ----
     {
         GameObject envGo = s.CreateGameObject("Environment");
         auto* env = envGo.AddComponent<PhysicsEnvironmentComponent>();
@@ -470,18 +451,14 @@ void BuildJointShowcaseScene(EngineContext& ctx)
         env->substeps = 16;
     }
 
-    // ---- 地面 ----
-    // 車が 10 秒走っても場外へ出ない広さ (M60h2 の申し送り 7: 80m 角では全開加速で
-    // 端から落ちた)。摩擦は乾いた舗装を明示する — 既定 0.5 のままだとタイヤが滑る
+    // ---- 地面。車が 10 秒走っても場外へ出ない広さ。摩擦は乾いた舗装を明示 (既定 0.5 だとタイヤが滑る) ----
     {
         GameObject ground =
             makeBox("Ground", 0.0f, -0.5f, 0.0f, 220.0f, 1.0f, 220.0f, "jdemo_ground");
         addBoxCollider(ground, 0.5f, 0.5f, 0.5f, AssetID{})->friction = 1.0f;
     }
 
-    // ---- 1. 二重振り子 (Ball × 2) ----
-    // 関節が「点で繋ぐ」ことだけを主張する被写体。★軌道が初期値に鋭敏なので、
-    // **Debug と Release が 600 tick ビット一致することの主張が一番強く出る**
+    // ---- 1. 二重振り子 (Ball × 2)。軌道が初期値に鋭敏 = ビット一致の主張が一番強く出る ----
     {
         makeBox("PendulumPost", -24.0f, 4.0f, 0.0f, 0.3f, 8.0f, 0.3f, "jdemo_frame");
         GameObject rod =
@@ -504,10 +481,8 @@ void BuildJointShowcaseScene(EngineContext& ctx)
     }
 
     // ---- 2. ロープ (Ball 10 連鎖 + 錘) ----
-    // ★**コライダーは見た目どおり** (halfExtents 0.5)。関節で繋がった相手と食い込むと永久に
-    //   押し合うので、`Joint.disableCollision` で**繋がったペアだけ候補から落とす** (縮めて逃げない)。
-    //   ★これが `disableCollision` の replay / golden 被覆でもある。切れるのは直接繋がった 1 ペアだけなので、1 つ飛ばしの鎖どうしは
-    //     当たったまま = 「伝播しない」ことも 600 tick のハッシュに載る
+    // ★コライダーは見た目どおり (0.5)。繋がったペアだけ `Joint.disableCollision` で候補から落とす
+    //   (disableCollision の replay / golden 被覆。1 つ飛ばしの鎖どうしは当たったまま)
     {
         constexpr int kLinks = 10;
         makeBox("RopePost", -19.0f, 4.0f, 0.0f, 0.3f, 8.0f, 0.3f, "jdemo_frame");
@@ -539,9 +514,7 @@ void BuildJointShowcaseScene(EngineContext& ctx)
         j->connectedAnchor = { 0.0f, -0.5f, 0.0f };
     }
 
-    // ---- 3. ドア (Hinge + 角度リミット) ----
-    // 蝶番は板の -X 辺。開く向きへ蹴り出し、-100 度で止まって戻る =
-    // **リミットが片側不等式であること**が絵にも .rep にも出る
+    // ---- 3. ドア (Hinge + 角度リミット)。蝶番は板の -X 辺。-100 度で止まって戻る ----
     {
         makeBox("DoorPost", -15.0f, 1.7f, 0.0f, 0.25f, 3.4f, 0.25f, "jdemo_frame");
         GameObject door = makeBox("Door", -14.0f, 1.7f, 0.0f, 2.0f, 3.0f, 0.16f, "jdemo_door");
@@ -556,9 +529,7 @@ void BuildJointShowcaseScene(EngineContext& ctx)
         j->limitMax = 4.0f;
     }
 
-    // ---- 4. モータ駆動のクランク (Hinge + モータ) ----
-    // 端で吊った腕を回し続ける。**重力が 1 周ごとに符号を変える負荷**なので、
-    // モータの上限が「力ではなく力積 (maxForce·h)」として効いているかが挙動に出る
+    // ---- 4. モータ駆動のクランク (Hinge + モータ)。重力が 1 周ごとに符号を変える負荷 ----
     {
         makeBox("CrankPost", -9.2f, 1.6f, 0.0f, 0.3f, 3.2f, 0.3f, "jdemo_frame");
         GameObject arm = makeBox("CrankArm", -8.0f, 3.2f, 0.0f, 2.4f, 0.25f, 0.25f, "jdemo_motor");
@@ -596,9 +567,7 @@ void BuildJointShowcaseScene(EngineContext& ctx)
         addBody(cargo, 6.0f); // 拘束されていない = 摩擦だけで乗っている
     }
 
-    // ---- 6. 固定 (Fixed) の片持ち ----
-    // ワールドへ溶接したブラケット + そこへ溶接した腕 + 腕の先に吊った錘。
-    // **固定関節が曲げモーメントを受け止めていること**が「腕が垂れない」で分かる
+    // ---- 6. 固定 (Fixed) の片持ち。ブラケット + 溶接した腕 + 腕の先に吊った錘 (腕が垂れない) ----
     {
         GameObject bracket =
             makeBox("WeldBracket", 0.0f, 3.2f, 0.0f, 0.6f, 0.6f, 0.6f, "jdemo_weld");
@@ -608,7 +577,6 @@ void BuildJointShowcaseScene(EngineContext& ctx)
 
         GameObject arm = makeBox("WeldArm", 1.2f, 3.2f, 0.0f, 1.8f, 0.3f, 0.3f, "jdemo_weld");
         // ★見た目どおりの 0.5 で置き、繋がったペアだけ `disableCollision` で落とす
-        //   (溶接で密着している相手と食い込むと接触ソルバが毎 tick 押し返して静止しない)
         addBoxCollider(arm, 0.5f, 0.5f, 0.5f, matSteel);
         addBody(arm, 3.0f);
         auto* aj = addJoint(arm, jointtype::kFixed, bracket.Id());
@@ -625,9 +593,8 @@ void BuildJointShowcaseScene(EngineContext& ctx)
     }
 
     // ---- 7. 破断する桟橋 (Hinge + ほぼ剛のリミット + breakTorque) ----
-    // 塔から片持ちで張り出した甲板を、狭いリミットで水平に保つ。そこへ荷物を落とすと
-    // 蝶番が受け止める反力が閾値を超えて**関節が折れ、甲板ごと落ちる**。
-    // ★数えるのは等式行とリミット行 (= 反力) だけで、モータ行は数えない (M60d-3)
+    // 片持ちの甲板へ荷物を落とすと、蝶番の反力が閾値を超えて関節が折れる。
+    // 数えるのは等式行とリミット行 (= 反力) だけで、モータ行は数えない (M60d-3)
     {
         GameObject tower = makeBox("PierTower", 5.0f, 1.6f, 0.0f, 0.9f, 3.2f, 2.4f, "jdemo_frame");
         addBoxCollider(tower, 0.5f, 0.5f, 0.5f, matSteel);
@@ -650,10 +617,7 @@ void BuildJointShowcaseScene(EngineContext& ctx)
         addBody(crate, 70.0f);
     }
 
-    // ---- 8. 複合コライダー (L 字) ----
-    // 親は形状を持たず、**子形状だけで形になっているボディ** (M60e で `ownShape` を切る
-    // 原因になった経路)。慣性が 3x3 フルテンソルで合成されるので、非対称な L 字を
-    // 放り投げると軸が寝る (対角近似では出ない挙動)
+    // ---- 8. 複合コライダー (L 字)。親は形状を持たず、子形状だけで形になっているボディ ----
     {
         GameObject root = s.CreateGameObject("CompoundL");
         root.SetLocalPosition(13.0f, 4.5f, 0.0f);
@@ -673,13 +637,9 @@ void BuildJointShowcaseScene(EngineContext& ctx)
     }
 
     // ---- 9. 凸多面体の山 (collidershape::kConvex) ----
-    // ★**見た目のメッシュと凸包の元メッシュを同じ AssetID にしてある** — 絵と当たりが
-    //   ずれないので「凸包が壊れた」が目で分かる。
-    // ★1 個だけモデル由来 (.glb) を混ぜてあるのは **`.mcvx` クックを replay に載せるため**。
-    //   builtin メッシュは登録名に '#' を持たないのでその場生成になり、クック経路が一度も
-    //   踏まれない。モデル由来なら「1 回目で焼いて 2 回目以降は読む」が 600 tick の
-    //   ハッシュ照合そのものになる (= キャッシュの有無でワールドハッシュが変わらない証明。
-    //   Debug と Release は cooked ディレクトリが別なので、両者が独立に焼いて一致する)
+    // 見た目のメッシュと凸包の元メッシュは同じ AssetID (絵と当たりがずれない)。
+    // ★1 個だけモデル由来 (.glb) を混ぜる = `.mcvx` クックの唯一の replay 被覆
+    //   (builtin メッシュは登録名に '#' を持たず、その場生成になってクック経路を踏まない)
     {
         auto makeHull = [&](const char* name, AssetID mesh, float x, float y, float z, float sc,
                             float mass) {
@@ -734,9 +694,7 @@ void BuildJointShowcaseScene(EngineContext& ctx)
     }
 
     // ---- 10. ラグドール (M60g1 の逆駆動 + M60g2 の生成器) ----
-    // ★**生成器をそのまま呼ぶ** — 手で組むと g2 が積み上げた寸法の決め方 (2 段カプセル /
-    //   restRotation / 短すぎる骨の足切り) が 2 箇所に散る。生成器が Engine 層にあるのは
-    //   このため (Runtime も同じシーンを組める)
+    // ★生成器 (RagdollBuilder) をそのまま呼ぶ。手で組むと寸法の決め方が 2 箇所に散る
     {
         GameObject actor =
             ModelLoader::Load(s, res, *ctx.shaders, ctx.assetsRoot + L"\\models\\CesiumMan.glb");
@@ -769,16 +727,10 @@ void BuildJointShowcaseScene(EngineContext& ctx)
     }
 
     // ---- 11. 粘着 (M60d の adhesion) ----
-    // ★**同じ糊の天井から、軽い箱はぶら下がったまま / 重い箱は落ちる**。粘着は
-    //   「このペアが支えられる引っ張り力 [N]」なので (面積ではなく力)、質量を変えるだけで
-    //   保持と落下が分かれる — それが絵に出るように 2 個並べてある。
-    //   glue.physmat.json は adhesion 60 N。4kg = 39.2 N は保ち、14kg = 137.3 N は落ちる。
-    // ★**天井と箱の両方に糊を割り当てる**。結合則は min なので、片方が未割当 (= 0) だと
-    //   ペアの粘着は 0 になる。
-    // ★箱は天井へ 10mm 食い込ませて置く — 粘着は「接触があるとき法線インパルスの下限を
-    //   負へ開く」だけなので、離れて置くと接触が生まれず、ただ落ちる。
-    // ★これが `.physmat` の adhesion の replay / golden 被覆でもある (M60k まで selftest しか
-    //   踏んでいなかった。版管理された .physmat を 1 種足したのはこのため)
+    // 同じ糊の天井から、軽い箱はぶら下がったまま / 重い箱は落ちる (glue.physmat.json は adhesion 60 N)。
+    // `.physmat` の adhesion の replay / golden 被覆。
+    // ★天井と箱の両方に糊を割り当てる (結合則は min。片方が未割当だと粘着は 0)。
+    // ★箱は天井へ 10mm 食い込ませて置く (離れて置くと接触が生まれず、ただ落ちる)
     {
         const AssetID matGlue = FindPhysMat("glue");
         makeBox("GluePost", 24.9f, 2.4f, 0.0f, 0.3f, 4.8f, 0.3f, "jdemo_frame");
@@ -800,19 +752,15 @@ void BuildJointShowcaseScene(EngineContext& ctx)
     }
 
     // ---- 12. 車 (Vehicle + Wheel 4 本 + C++ スクリプトの運転入力) ----
-    // ★**車体は無スケール**。子の LocalPosition には親のスケールが掛かるので、車体に
-    //   見た目のスケールを入れると車輪の取り付け位置まで伸びる。見た目は子の箱に持たせる。
-    // ★車輪エンティティも**無回転・スケール 1** — サスのレイ方向 (ローカル -Y) と
-    //   前方向 (ローカル +Z) がそのまま姿勢から読まれるため。回転角・切れ角・サスの
-    //   伸縮の見た目は描画側 (RenderSystem) が出力フィールドから作る =
-    //   **ハッシュ対象を 1 バイトも増やさない**
+    // ★車体は無スケール (スケールを入れると車輪の取り付け位置まで伸びる。見た目は子の箱に持たせる)。
+    // ★車輪エンティティも無回転・スケール 1 (サスのレイ方向と前方向が姿勢から読まれる)。
+    //   回転角・切れ角・サスの伸縮の見た目は描画側 (RenderSystem) が出力フィールドから作る
     {
         constexpr float kHalfY = 0.25f;
         constexpr float kRadius = 0.35f;
         constexpr float kRest = 0.4f;
         GameObject chassis = s.CreateGameObject("Car");
-        // ★手前のレーン (z = -16) を左から右へ走らせる。S 字の第 1 旋回は +Z 側へ
-        //   膨らむので (実測)、展示の列 (z = 0) との間に 8m の余裕を取ってある
+        // 手前のレーン (z = -16) を左から右へ。S 字の第 1 旋回が +Z 側へ膨らむので展示の列と 8m 離す
         chassis.SetLocalPosition(-14.0f, kRadius + kRest + kHalfY, -16.0f);
         chassis.SetLocalRotationEuler(0.0f, 90.0f, 0.0f); // 前 (+Z) を +X へ向ける
         auto* ccol = chassis.AddComponent<ColliderComponent>();
@@ -820,15 +768,13 @@ void BuildJointShowcaseScene(EngineContext& ctx)
         ccol->isTrigger = false;
         ccol->halfExtents = { 0.9f, kHalfY, 1.8f };
         ccol->friction = 1.0f;
-        // 重心を床側へ下げる。レイキャストサスは横転を止める仕組みを持たないので、
-        // 舵を切ったまま加速すると素の箱では簡単にひっくり返る
+        // 重心を床側へ下げる (レイキャストサスは横転を止める仕組みを持たない)
         addBody(chassis, 1200.0f)->centerOfMass = { 0.0f, -0.15f, 0.0f };
         auto* veh = chassis.AddComponent<VehicleComponent>();
         veh->motorForce = 3000.0f;
         veh->brakeForce = 6000.0f;
         veh->maxSteerAngleDeg = 30.0f;
         // 運転入力は sim 状態フィールド。スクリプトが SetComponentField で書く
-        // (**車両のために ABI スロットを 1 本も足していない** = M60j を廃止した根拠)
         AttachScriptIfRegistered(w, chassis.Id(), "VehicleDemoDriver");
 
         GameObject shell = makeBox("CarBody", 0.0f, 0.0f, 0.0f, 1.8f, 0.5f, 3.6f, "jdemo_car");
@@ -882,7 +828,7 @@ FractureMesh ToFractureMesh(const Mesh& mesh)
 
 // builtin キューブを Voronoi 分割し、ファイルを作らずメモリ上へ登録する (--fracture-demo 用、
 // 接頭辞 "fracture://demo_..."）。Debug と Release が同じ入力から独立に焼いて replay が
-// 一致すること自体が、分割コアの構成間一致 (sub-02 の契約) を実行経路で証明する
+// 一致すること自体が、分割コアの構成間一致を実行経路で証明する
 const FractureAssetHandle* BakeDemoFracture(RenderResources& res, const char* namePrefix, uint32_t seed,
                                             int32_t pieceCount)
 {

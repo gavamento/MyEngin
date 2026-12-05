@@ -66,7 +66,7 @@ int16_t ConvertSample(const uint8_t* p, uint16_t formatTag, uint16_t bits)
     }
     switch (bits) {
     case 8:
-        // 8bit WAVE は **符号なし** (128 が無音)
+        // 8bit WAVE は 符号なし (128 が無音)
         return static_cast<int16_t>((static_cast<int32_t>(p[0]) - 128) * 256);
     case 16:
         return static_cast<int16_t>(Rd16(p));

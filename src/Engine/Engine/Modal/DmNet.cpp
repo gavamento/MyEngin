@@ -14,8 +14,7 @@
 namespace mye {
 namespace {
 
-// ヘッダ/op 表を先頭から読み進めるだけのカーソル。フィールド単位で読む
-// (Material の暗黙パディングの罠と同じ理由で、struct をそのまま cast しない)
+// ヘッダ/op 表を先頭から読み進めるだけのカーソル。フィールド単位で読む (struct をそのまま cast しない)
 struct Reader {
     const uint8_t* data;
     size_t size;
@@ -107,8 +106,7 @@ bool ReadHeader(Reader& r, DmNetHeader& out, std::string* err)
         }
         return false;
     }
-    // reserved (9 x u32、layout.py の伸び代)。中身は読み捨ててよい — 値の入れ物 (DmNetHeader)
-    // は先頭 1 個しか持たないので、残りは検証に使わない (将来ヘッダを増やす余白)
+    // reserved (9 x u32、layout.py の伸び代)。DmNetHeader は先頭 1 個しか持たず、残りは読み捨てる
     for (int i = 0; i < 9; ++i) {
         uint32_t reserved = 0;
         if (!r.ReadU32(reserved)) {

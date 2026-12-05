@@ -34,12 +34,9 @@ struct PadVibrationState {
     float right = 0.0f; // 高周波モーター 0..1
 };
 
-// カーソルロックの要求値 (v15、M64a)。PadVibrationState と全く同じ「書くだけ」の
-// 出力レーンで、実際の ClipCursor/ShowCursor は EngineLoop がフレーム末に適用する。
-// ★escapeReleased は**エンジンが立てる**フラグ。Escape でロックを手放したことを
-//   覚えておき、スクリプトが mode 0 を出し直すまで再ロックしない。これが無いと
-//   「毎 tick SetCursorMode(1) を書くゲーム」が Escape を握り潰して、エディタで
-//   Play 中にマウスを取り返せなくなる
+// カーソルロックの要求値 (v15、M64a)。「書くだけ」の出力レーンで、適用は EngineLoop がフレーム末に行う。
+// escapeReleased はエンジンが立てる。Escape で手放したら、スクリプトが mode 0 を出し直すまで再ロックしない
+// (毎 tick SetCursorMode(1) を書くゲームに Escape を握り潰させない)
 struct CursorLockState {
     int32_t mode = 0;            // スクリプトの要求 0 = 通常 / 1 = ロック
     bool escapeReleased = false; // Escape で手放し済み (mode 0 の要求で解除)
@@ -51,13 +48,11 @@ struct WindowModeState {
     int32_t mode = 0; // MYE_WINDOW_MODE_WINDOWED / MYE_WINDOW_MODE_BORDERLESS
 };
 
-// スクリプトが tick 内で積むオーディオ操作 (M19 の再生イベントを v8 でタグ付きに拡張)。
-// ハッシュ後に EngineLoop が drain して AudioSystem へ流す。
-// **POD で持つ** — 毎 tick clear() されるので std::string を含めるとヒープが暴れる。
-// 文字列キーは push 時に 64bit へ潰す (name-key ハッシュ or AssetID)。
+// スクリプトが tick 内で積むオーディオ操作。ハッシュ後に EngineLoop が drain して AudioSystem へ流す。
+// POD で持つ (毎 tick clear() される)。文字列キーは push 時に 64bit へ潰す (name-key ハッシュ or AssetID)。
 enum class ScriptAudioOp : uint32_t {
-    // key は「.sound.json の名前キー → その GUID → 生クリップ」の順で解決される
-    // (ResolveSoundKey が唯一の実装)。volume/pitch はアセット既定への**乗算**
+    // key は ResolveSoundKey が解決する (.sound.json の名前キー → その GUID → 生クリップ)。
+    // volume/pitch はアセット既定への乗算
     PlayOneShot = 0, // key=sound, a=volume, b=pitch, handle=予約ハンドル (= voice の tag)
     PlayAtPoint,     // + pos (ワールド座標。2D 設定の音でも 3D に載せる)
     StopVoice,       // handle, a=fadeSeconds
@@ -109,6 +104,7 @@ struct ScriptMessage {
 inline constexpr size_t kScriptMessageQueueMax = 4096;
 
 // MyeEngineApi の engine 不透明ポインタが指すコンテキスト。
+// 背景: docs/history/audio-acoustic-ui-script.md「Script/EngineApiTable.h / EngineApiTable.cpp」
 // C++ の ScriptHost と C# の ManagedHost が同じ C ABI テーブルを共有するために使う
 // (Transform / Log / Input / Random は両ホストで同一実装)。
 struct NetRuntimeInfo;
@@ -126,9 +122,8 @@ struct ScriptApiContext {
     std::vector<DebugLineCmd>* debugLines = nullptr; // DebugDrawLine の積み先 (v7。tick 頭クリア)
     // v33 (M93e): SendScriptMessage の積み先 (TickRunner が配達点で drain する)。null 時は SendScriptMessage が 0 を返す
     std::vector<ScriptMessage>* messageQueue = nullptr;
-    // v8 (M45): 再生ハンドルの予約カウンタ。**採番はここ (push 側) で行う** —
-    // drain はゲートされるがこのカウンタは常に進むので、スクリプトが受け取る値が
-    // 記録/検証で一致する (v7 Instantiate の fileId 予約と同型)。null 時は 0 を返す
+    // v8 (M45): 再生ハンドルの予約カウンタ。★採番は push 側で行う (drain はゲートされるがこのカウンタは
+    // 常に進む = スクリプトが受け取る値が記録/検証で一致する)。null 時は 0 を返す
     uint64_t* audioHandleSeq = nullptr;
     // v12 (M51h): アクションマップ (EngineLoop 所有、tick 頭に評価済み)。null 時は状態 0
     const InputActions* inputActions = nullptr;
@@ -136,8 +131,7 @@ struct ScriptApiContext {
     // pendingScene と同じ「書くだけ」パターン。null 時は該当 API が no-op
     int* pendingSaveSlot = nullptr;
     int* pendingLoadSlot = nullptr;
-    // v16 (M70c): LoadPersist の要求先。LoadGame と違い**シーンは動かさない**
-    // (dogfooding #16)。null 時は該当 API が no-op
+    // v16 (M70c): LoadPersist の要求先。LoadGame と違いシーンは動かさない。null 時は該当 API が no-op
     int* pendingLoadPersistSlot = nullptr;
     // v12 (M51h): パッド振動の目標値の書き先。適用は EngineLoop (出力レーン)
     PadVibrationState* padVibration = nullptr;
@@ -151,14 +145,10 @@ struct ScriptApiContext {
     // v23 (M81f): 今 tick のレーン数 (TickContext.playerCount)。システム入力の無い構成で
     // NetLane* が返す既定のレーン状態の元。.rep で再現する値で、NetRuntimeInfo (機種依存) とは別
     uint32_t playerCount = 1;
-    // v14 (M59k): **今 tick の**ソリッド接触列 (key 昇順)。GetContactInfo の引き先。
-    // ★他の共有バッファと違い SetSharedServices で 1 回配線するのではなく、
-    //   TickRunner が tick 頭で null に落とし、物理 Update の直後に繋ぎ直す。
-    //   接触列は毎 tick 使い回すバッファで SimSnapshot に入っていないので、
-    //   「物理より前 (フェーズ 3 の Update) から前 tick の列が読める」状態にすると
-    //   タイムトラベル復元 / ネットのロールバック後の再シムでハッシュが割れる。
-    //   tick 番号の比較ではなく**ポインタの有無**で表すのは、
-    //   「巻き戻し先の tick 番号がたまたま一致する」経路を構造的に消すため
+    // v14 (M59k): 今 tick のソリッド接触列 (key 昇順)。GetContactInfo の引き先。
+    // ★TickRunner が tick 頭で null に落とし、物理 Update の直後に繋ぎ直す。接触列は SimSnapshot に
+    //   入っていないので、物理より前から前 tick の列が読めると復元 / ロールバック後の再シムでハッシュが割れる。
+    //   「繋がっているか」は tick 番号の比較ではなくポインタの有無で表す
     const std::vector<SolidContact>* contacts = nullptr;
     // v18: 開発中の実行か (EngineConfig::developmentRun を起動時に 1 回写す)。1 = エディタ / --project 付きの
     // Runtime、0 = 配布物。既定 1 = selftest が組むテーブルは開発中として振る舞う

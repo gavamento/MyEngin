@@ -16,9 +16,8 @@ float Dot(float ax, float ay, float az, float bx, float by, float bz)
 }
 
 // ---- 箱と三角形の位相テーブル ----
-// 頂点の**座標は使わない** (ワールド頂点は Body 側に直接書く) ので、ここで意味を持つのは
-// 面の頂点列と稜線の隣接だけ。巻き順は「外から見て CCW」= Newell 法線が外を向く向きで、
-// 単位箱の符号表 (kBoxSign) と対で決めてある
+// 意味を持つのは面の頂点列と稜線の隣接だけ (頂点座標は使わない)。巻き順は外から見て CCW
+// (Newell 法線が外を向く向き) で、単位箱の符号表 (kBoxSign) と対
 const ConvexHullData& BoxTopology()
 {
     static const ConvexHullData k = [] {
@@ -97,8 +96,7 @@ const float kBoxSign[8][3] = {
     { -1, -1, 1 },  { 1, -1, 1 },  { 1, 1, 1 },  { -1, 1, 1 },
 };
 
-// ワールド頂点から全面の支持平面を Newell 法で組み直す。
-// 保存済みのローカル法線を回さないのは、非一様スケールで法線が保存量でないため
+// ワールド頂点から全面の支持平面を Newell 法で組み直す (非一様スケールで法線は保存量でない)
 void ComputeFacePlanes(Body& b)
 {
     const ConvexHullData& t = *b.topo;
@@ -150,9 +148,8 @@ int32_t Support(const Body& b, float dx, float dy, float dz)
     return best;
 }
 
-// Gauss map による稜線ペアの枝刈り (Gregorius)。2 本の稜線が Minkowski 差の面を
-// 作るときだけ軸候補になる。**bxa / dxc が縮退する潰れた凸体 (三角形) では枝刈りしない** —
-// 枝刈りは最適化なので、判定できないときは通してしまうほうが常に安全
+// Gauss map による稜線ペアの枝刈り (Gregorius)。2 本の稜線が Minkowski 差の面を作るときだけ
+// 軸候補になる。bxa / dxc が縮退する潰れた凸体 (三角形) では枝刈りしない (通すほうが安全)
 bool IsMinkowskiFace(float ax, float ay, float az, float bx, float by, float bz, float bxa_x,
                      float bxa_y, float bxa_z, float cx, float cy, float cz, float dx, float dy,
                      float dz, float dxc_x, float dxc_y, float dxc_z)
@@ -266,12 +263,8 @@ bool SatQuery(const Body& a, const Body& b, Axis& out)
             axx *= inv;
             axy *= inv;
             axz *= inv;
-            // ★分離量は**投影区間**で測る。稜線ペアの定番は「dot(axis, p2 - p1)」だが、
-            //   あれは軸が Minkowski 差の面法線であることが前提の式で、Gauss map の
-            //   枝刈りを外したとき (= 三角形のような潰れた凸体) には成り立たない。
-            //   区間で測れば軸の向きにも枝刈りの有無にも依存しない (この式で
-            //   一度スープをすり抜けさせている — 専用式のまま無効な軸を通すと、
-            //   接触した瞬間に「分離している」と誤答して床が消える)
+            // ★分離量は投影区間で測る。定番の dot(axis, p2 - p1) は軸が Minkowski 差の面法線で
+            //   あることが前提で、枝刈りを外した潰れた凸体 (三角形) では誤答して床が消える
             float minA = kBig, maxA = -kBig, minB = kBig, maxB = -kBig;
             for (int32_t k = 0; k < a.vertCount; ++k) {
                 const float d = Dot(axx, axy, axz, a.vx[k], a.vy[k], a.vz[k]);
@@ -509,8 +502,7 @@ void ClosestOnFace(const Body& b, int32_t fi, float px, float py, float pz, floa
     }
 }
 
-// 全面の支持平面までの最大距離 (内部なら負)。カプセルの黄金分割の目的関数に使う —
-// t について凸なので固定回数の黄金分割で最小点が取れる
+// 全面の支持平面までの最大距離 (内部なら負)。カプセルの黄金分割の目的関数 (t について凸)
 float MaxPlaneDist(const Body& b, float px, float py, float pz, int32_t& faceOut)
 {
     float best = -kBig;
@@ -704,8 +696,7 @@ bool SphereContact(const Body& b, float sx, float sy, float sz, float r, float& 
 namespace {
 
 // カプセルの芯に沿って「凸体へ最も食い込む点」を固定 32 回の黄金分割で探す。
-// 目的関数 (支持平面までの最大距離) は t について凸 = 単峰なので収束する。
-// 反復回数を固定するのは GoldenSegParamToLocalAabb と同じ理由 (収束判定は決定論を壊す)
+// ★反復回数は固定 (収束判定は決定論を壊す。GoldenSegParamToLocalAabb と同じ)
 float GoldenSegParam(const Body& b, float x0, float y0, float z0, float x1, float y1, float z1)
 {
     auto eval = [&](float t) {
@@ -764,8 +755,7 @@ bool CapsuleManifold(const Body& b, const ShapePose& cap, shapes::Manifold& out)
     out.ny = ny;
     out.nz = nz;
     out.pts[out.count++] = { qx, qy, qz, depth };
-    // 側面接触 (芯が面に平行) を 2 点にする。法線が揃うときだけ足す —
-    // CapsuleBoxManifold と同じ判定 (揃わない端は別の面に当たっているので混ぜない)
+    // 側面接触 (芯が面に平行) を 2 点にする。法線が揃うときだけ足す (CapsuleBoxManifold と同じ判定)
     const float ends[2] = { 0.0f, 1.0f };
     for (float te : ends) {
         if (std::fabs(te - t) < 1e-3f || out.count >= 4) {

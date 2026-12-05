@@ -14,9 +14,9 @@ namespace mye {
 
 class World;
 
-// 汎用タグ (TagComponent) の判定と検索。**規則はここの 1 本きり** —
-// スクリプトの ABI (HasTag / FindEntitiesWithTag)、描画の RT フィルタ、エディタの表示が
-// 同じ関数を見ることで「エディタで付けたタグ」と「実行時に効くタグ」が食い違わないようにする。
+// 背景: docs/history/engine-core.md「Tags.h / TagNames.h — 汎用タグの規則」
+// 汎用タグ (TagComponent) の判定と検索。★規則はここの 1 本きり
+// (スクリプトの ABI / 描画の RT フィルタ / エディタの表示が同じ関数を見る)
 namespace Tags {
 
 // タグ番号 → ビット。範囲外 (負 / kMaxTags 以上) は 0 = どのタグとも一致しない
@@ -36,11 +36,8 @@ uint64_t OwnMask(World& world, EntityID e);
 void SetOwnMask(World& world, EntityID e, uint64_t mask);
 
 // 自分 + 祖先すべてのタグ集合の OR。
-// ★描画 (RT のフィルタ) はこちらを使う — FBX / glTF のモデルはメッシュが子孫エンティティに
-//   分かれているので、ルートに付けたタグが子のメッシュに効かないと「モデルに付けたのに
-//   何も起きない」になる。IsEntityActive (Active の伝播) と同じ向きの規則。
-// ★スクリプトの HasTag は OwnMask を使う (Unity の Tag と同じく「その物自身の印」) —
-//   継承込みで答えると、敵の子に付いた武器まで「敵」として引っかかる
+// 描画 (RT のフィルタ) はこちらを使う (モデルのルートに付けたタグを子孫のメッシュに効かせる)。
+// スクリプトの HasTag は OwnMask を使う (継承込みだと、敵の子に付いた武器まで「敵」になる)
 uint64_t EffectiveMask(World& world, EntityID e);
 
 // フィルタ判定。filterMask == 0 は「制限なし」= 常に true (既定 = 従来の挙動)。
@@ -50,10 +47,8 @@ constexpr bool PassesFilter(uint64_t mask, uint64_t filterMask)
     return filterMask == 0 || (mask & filterMask) != 0;
 }
 
-// tagIndex を**自分で**持つ生存エンティティを EntityID の index 昇順で集める。
-// ★並びを index 昇順に固定しているのは、アーキタイプ内の行順が生成・破棄・構造変更の履歴で
-//   変わるため。スクリプトが結果の先頭を使ったとき、スナップショット復元やネットの再シムで
-//   答えがずれない順序にする (規則 7)
+// tagIndex を自分で持つ生存エンティティを EntityID の index 昇順で集める。
+// ★index 昇順に固定する (アーキタイプ内の行順は履歴で変わるので、復元や再シムで答えがずれる。規則 7)
 void FindEntitiesWithTag(World& world, int32_t tagIndex, std::vector<EntityID>& out);
 
 } // namespace Tags

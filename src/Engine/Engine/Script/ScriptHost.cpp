@@ -69,11 +69,9 @@ private:
 } // namespace
 
 // ---- MyeScriptField → FieldDesc (M70d) ----
-// ★**スクリプトのフィールド表を作るのはこの 1 本きり**。DLL 内の文字列はリロードで
-//   解放されるので、name も displayName も必ず永続コピーを作る (SchemaComponents.cpp の
-//   _strdup と同じ扱い。スクリプト型は小規模なので解放しない)。
-// ★minVal == maxVal は「範囲無し」= 従来のドラッグ入力 (Reflection.h の規約)。
-//   マクロ側の既定値 0/0 がそのまま「未指定」になるので変換は要らない
+// スクリプトのフィールド表を作るのはこの 1 本きり。
+// ★DLL 内の文字列はリロードで解放されるので、name も displayName も永続コピーを作る (解放はしない)。
+// minVal == maxVal は「範囲無し」= ドラッグ入力 (Reflection.h の規約)
 FieldDesc FieldDescFromScriptField(const MyeScriptField& sf)
 {
     FieldDesc fd;
@@ -315,8 +313,7 @@ bool ScriptHost::LoadModule(const std::wstring& dllPath)
 
     World& world = scene_->GetWorld();
 
-    // 名前順に登録する。DLL 内の静的初期化順 (= TU のリンク順) は Debug/Release で
-    // 異なり得るため、実行順と TypeId 割り当てを構成非依存にする (spec 11 章)
+    // ★名前順に登録する (DLL 内の静的初期化順は Debug/Release で異なり得る。実行順と TypeId を構成非依存にする)
     std::vector<const MyeScriptDesc*> sorted;
     sorted.reserve(mod->scriptCount);
     for (uint32_t i = 0; i < mod->scriptCount; ++i) {
@@ -363,8 +360,7 @@ bool ScriptHost::LoadModule(const std::wstring& dllPath)
         cd.construct = sd.construct;
         cd.fields.reserve(sd.fieldCount);
         for (uint32_t f = 0; f < sd.fieldCount; ++f) {
-            // 表示名 / スライダ範囲もここで写る (M70d)。Inspector は組込みもスキーマも
-            // スクリプトも同じ DrawField を通るので、渡すだけで日本語名とスライダが出る
+            // 表示名 / スライダ範囲もここで写る (M70d)
             cd.fields.push_back(FieldDescFromScriptField(sd.fields[f]));
         }
 
@@ -421,10 +417,8 @@ bool ScriptHost::LoadModule(const std::wstring& dllPath)
             t.onCollisionExit = nullptr;
             t.onBreak = nullptr;
             t.onMessage = nullptr;
-            // ★construct も外す。registry に旧 DLL の関数が残ったまま下で旧 DLL を解放すると、
-            //   この型が残るエンティティに別のコンポーネントを足す (アーキタイプ移動の AddRow) だけで
-            //   解放済みのコードを呼ぶ。null の型は ConstructComponent がゼロで埋める
-            //   (ロジックが無いので既定値に意味は無い。型が戻れば上のループが construct も戻す)
+            // ★construct も外す。旧 DLL の関数が registry に残ると、この型を持つエンティティのアーキタイプ
+            //   移動 (AddRow) だけで解放済みのコードを呼ぶ。null の型は ConstructComponent がゼロで埋める
             const ComponentDesc& desc = ComponentRegistry::Get().Desc(t.componentId);
             if (desc.construct != nullptr) {
                 ComponentDesc detached = desc;

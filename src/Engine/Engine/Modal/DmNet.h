@@ -12,29 +12,25 @@
 
 namespace mye {
 
-// op 種別 (spec §4.2 / tools/deepmodal/layout.py の OP_* と同値)
+// op 種別 (tools/deepmodal/layout.py の OP_* と同値)
 constexpr int32_t kDmNetOpConv3d = 0;
 constexpr int32_t kDmNetOpConvTranspose3d = 1;
 constexpr int32_t kDmNetOpRelu = 2;
 constexpr int32_t kDmNetOpAdd = 3;
 
-// weightOffset/biasOffset の「無し」センチネル (ReLU/Add はどちらも持たない)。
-// offset=0 はヘッダ直後に置かれる最初の重みの正当な位置なので「無し」に使えない
-// (tools/deepmodal/layout.py の DMNET_OFFSET_NONE と同値)
+// weightOffset/biasOffset の「無し」センチネル (ReLU/Add はどちらも持たない。offset=0 は正当な位置)。
+// tools/deepmodal/layout.py の DMNET_OFFSET_NONE と同値
 constexpr uint32_t kDmNetOffsetNone = 0xFFFFFFFFu;
 
-// 256 B ヘッダに続く op 表 1 エントリのバイト数 (12 フィールド × 4 B、spec §4.2)
+// 256 B ヘッダに続く op 表 1 エントリのバイト数 (12 フィールド × 4 B)
 constexpr size_t kDmNetHeaderBytes = 256;
 constexpr size_t kDmNetOpBytes = 48;
 
-// export.py (tools/deepmodal/model.py の MAX_PARAM_COUNT) と同値の予算。
-// sub-09 (M76e2) で check_rules.ps1 の $constGroups に登録した (kModalVoxelN 等と同型)。
-// 食い違うと「Python が通した .dmnet を C++ が拒否する」型の静かな破綻になるため、
-// two-language 定数の重複は機械照合するのがこのリポジトリの流儀 (sub-05 の「不安・質問」より)
+// tools/deepmodal/model.py の MAX_PARAM_COUNT と同値の予算 (check_rules.ps1 の $constGroups が照合する)
 constexpr uint32_t kDmNetMaxParamCount = 2'000'000u;
 
-// .dmnet の op 表 1 エントリ (spec §4.2)。weightOffset/biasOffset は
-// **ファイル先頭からの絶対バイトオフセット** (export.py の書式が正本)
+// .dmnet の op 表 1 エントリ。weightOffset/biasOffset はファイル先頭からの絶対バイトオフセット
+// (export.py の書式が正本)
 struct DmNetOp {
     int32_t type = kDmNetOpRelu;
     int32_t in0 = -1;
@@ -50,17 +46,15 @@ struct DmNetOp {
     uint32_t biasOffset = kDmNetOffsetNone;
 };
 
-// 読み込み済み .dmnet の全体。重み/バイアスの実体は複製せず、op の
-// weightOffset/biasOffset で bytes を直接指す (フルサイズのネットは重みだけで
-// 数 MB あるので、Prepare のたびに複製しない)
+// 読み込み済み .dmnet の全体。重み/バイアスの実体は複製せず、op の offset で bytes を直接指す
 struct DmNet {
     DmNetHeader header;
     std::vector<DmNetOp> ops;
     std::vector<uint8_t> bytes; // ファイル全体 (ヘッダ含む)
 };
 
-// path から .dmnet を読む。**フィールド単位で読み** (struct を memcpy しない。
-// Material の暗黙パディングの罠と同じ理由)、次を全て満たさないと false + *err:
+// path から .dmnet を読む。フィールド単位で読み (struct を memcpy しない)、
+// 次を全て満たさないと false + *err:
 //   - magic/version が既知の値
 //   - ファイルサイズが「ヘッダ + op 表 + 実際に参照される重み/バイアス」を包含する
 //   - paramCount が予算 (kDmNetMaxParamCount) 以下

@@ -49,8 +49,8 @@ double RmsIn(const AudioClip& c, double t0, double t1)
     return std::sqrt(acc / static_cast<double>(b - a));
 }
 
-// 試聴用のダンプ表。★三校 (Shadow_Sound) の assets\audio\impact\*.impact.json と同じ値 —
-//   こちらを変えたらあちらも直す (耳で確認した音と実機の音が同じでなければ意味が無い)
+// 試聴用のダンプ表。★外部プロジェクトの assets\audio\impact\*.impact.json と同じ値 —
+//   こちらを変えたらあちらも直す (耳で確認した音と実機の音を一致させる)
 struct DumpPreset {
     const char* name;
     ImpactSoundKind kind;
@@ -60,7 +60,7 @@ struct DumpPreset {
     float size;
     float duration;
 };
-// 三校の 14 本は brightness を揃えて持っている (0.7。1.0 だとまだ少し高く聞こえる)
+// 出荷している .impact.json と揃えた brightness
 constexpr float kDumpBrightness = 0.7f;
 constexpr DumpPreset kDumps[] = {
     { "footstep_carpet", ImpactSoundKind::Footstep, AcousticMaterial::Grass, AcousticMaterial::Grass, 0.6f, 1.2f, 0.18f },
@@ -156,7 +156,7 @@ bool RunImpactSynthSelfTest()
         const double tailBreak = RmsIn(broken, 0.15, 0.30);
         check(tailBreak > tailImpact * 1.5,
               "glass break carries shard energy in the 150-300ms tail that a plain impact lacks");
-        // 試聴 3 回目の異常を固定: crack が一番大きく、破片が後から積み上がって crack を越えない。
+        // crack が一番大きく、破片が後から積み上がって crack を越えない。
         // 割れない瓶は「カツン」= 共鳴が 100ms で消える (グラスの「ピーン」にしない)
         check(RmsIn(broken, 0.0, 0.05) > RmsIn(broken, 0.15, 0.25) * 1.5,
               "glass break: the crack (0-50ms) is louder than the shard cluster (150-250ms)");

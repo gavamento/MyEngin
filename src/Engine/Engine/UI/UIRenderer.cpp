@@ -25,8 +25,7 @@ using Microsoft::WRL::ComPtr;
 
 namespace mye {
 
-// sim 側の計測表 (uitext) は D3D 非依存に保つため FontAtlas.h を include せず行高を自前で持つ。
-// 描画の行高とずれると Layout の箱の高さと描いた文字の行送りが食い違うので、ここで機械照合する
+// sim 側の計測表 (uitext) は行高を自前で持つ。描画の行高とずれると Layout の箱と行送りが食い違うので機械照合する
 static_assert(uitext::kLineH == FontAtlas::kUILineH,
               "uitext::kLineH must equal FontAtlas::kUILineH");
 namespace {
@@ -324,11 +323,8 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
     }
 
     // ---- キャンバス (M70b) ----
-    // 矩形解決は**キャンバス単位**で行い、実 px へは最後に一様スケールを掛けるだけにする。
-    // 解く側 (uilayout) に px を持ち込まないので、ヒットテスト / フォーカスナビ
-    // (EngineApiTable、キャンバス単位) と描画が同じ数値の上で一致する。
-    // ★16:9 ならキャンバスは厳密に 1920x1080 で、960x540 なら canvasScale はちょうど 0.5。
-    //   資産側の数値を 2 倍してあるので、この経路は IEEE754 で元の絵とビット一致する
+    // 矩形解決はキャンバス単位で行い、実 px へは最後に一様スケールを掛けるだけ
+    // (ヒットテスト / フォーカスナビと同じ数値の上で解く)
     const uilayout::CanvasInfo canvas = uilayout::CanvasSize(width, height);
     const int canvasW = canvas.w;
     const int canvasH = canvas.h;
@@ -354,13 +350,11 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
             color.z = std::clamp(el.color.z * vis.tint.z, 0.0f, 1.0f);
             color.w = std::clamp(el.color.w * vis.tint.w, 0.0f, 1.0f);
         }
-        // M75c: この要素のキャンバス単位 → 実 px。明示 Canvas は既定キャンバス単位への倍率を
-        // 先に掛ける (UILayout.h の CanvasOfEntity)。Canvas の無い要素は 1.0f * defaultScale =
-        // defaultScale とビット一致
+        // M75c: この要素のキャンバス単位 → 実 px。明示 Canvas は既定キャンバス単位への倍率を先に掛ける
+        // (UILayout.h の CanvasOfEntity)。Canvas の無い要素は 1.0f * defaultScale = ビット恒等
         const float canvasScale =
             uilayout::CanvasOfEntity(world, it.canvas, canvasW, canvasH).scale * defaultScale;
-        // 矩形解決 (M51e: 親子/クリップは UILayout — UIFocusNav と共有)。クリップ祖先が
-        // 無い要素は RT 全域シザー = 同じバッチにまとまる。
+        // 矩形解決 (親子/クリップは UILayout)。クリップ祖先が無い要素は RT 全域シザー = 同じバッチにまとまる。
         // ワールド追従要素はここで射影され、背面 (クランプ OFF) は visible=false で消える。
         // res.scale (距離スケール) は矩形に折り込み済み — テキストのグリフ倍率にだけ手で掛ける
         const uilayout::UIResolved res =
@@ -368,8 +362,7 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
         if (!res.visible) {
             continue;
         }
-        // キャンバス単位 → 実 px。**ここが唯一の変換点**で、以降の PushQuad / PushText は
-        // 実 px を積む (シザーもフォーカス枠も同じ土俵に乗る)
+        // キャンバス単位 → 実 px。★ここが唯一の変換点 (以降の PushQuad / PushText / シザーは実 px)
         const uilayout::UIRect rect = { res.rect.x * canvasScale, res.rect.y * canvasScale,
                                         res.rect.w * canvasScale, res.rect.h * canvasScale };
         const float rx = rect.x;
@@ -409,9 +402,7 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
                            el.wrap != 0);
         } else if (el.kind == 2) {
             // ボタン: 背景 + hover/press ハイライト + 中央ラベル。
-            // ★M70c: 判定はエンジンが tick 中に確定した状態を読むだけ (自前で矩形と
-            //   マウスを比べない) = 「光っている要素」と「押したことになる要素」が
-            //   構造的に同じものになる
+            // ★判定は tick 中に確定した状態を読むだけ (自前で矩形とマウスを比べない)
             XMFLOAT4 bg = color;
             const uint32_t bits = ui ? uiinteract::BitsFor(*ui, it.e) : 0u;
             // M75f: Selectable を持つボタン / 遷移の対象になったボタンはハードコードのハイライトを当てない
@@ -446,10 +437,8 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
                 }
             }
             if (el.sliced != 0 && texW > 0.0f) {
-                // 9-slice の境界は距離スケール対象外 (枠の太さは見た目の一貫性を優先) だが、
-                // **キャンバススケールは掛ける** — sliceBorder は他の x/y/w/h と同じ
-                // キャンバス単位でオーサリングされているので、ここだけ実 px 扱いにすると
-                // 解像度を変えた瞬間に枠だけ太さが合わなくなる (M70b)
+                // 9-slice の境界は距離スケール対象外だが、キャンバススケールは掛ける
+                // (sliceBorder もキャンバス単位のオーサリング値)
                 uigeom::UIQuad quads[9];
                 const int n = uigeom::Build9Slice(
                     rx, ry, rect.w, rect.h, el.sliceBorder.x * canvasScale,
@@ -473,8 +462,7 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
         // フォーカス枠 (M35): focusable かつ focused (スクリプトが書く表示専用状態) の要素に
         // 白枠を重ねる。kind 問わず矩形 (x,y,w,h) 基準
         if (el.focusable != 0 && el.focused != 0) {
-            // M70b: リング幅もキャンバス単位 (基準解像度で 2 px)。実 px 固定にすると
-            // 4K で髪の毛のように細くなる — UI 層のものは一様に伸縮させる
+            // M70b: リング幅もキャンバス単位 (基準解像度で 2 px)
             const float kRing = 2.0f * canvasScale;
             const XMFLOAT4 ring = { 1.0f, 1.0f, 1.0f, 0.9f };
             PushQuad(whiteSrv_, false, rx - kRing, ry - kRing, rect.w + kRing * 2, kRing, 0, 0, 1,

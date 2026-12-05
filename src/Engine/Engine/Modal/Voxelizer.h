@@ -4,9 +4,8 @@
 //                                          32^3 ボクセル化 (学習とランタイムが共有する唯一の実装)
 //====================================================================================
 #pragma once
-// Deep-Modal の入力ボクセルを作る (spec §4.1「ボクセル化」)。学習 (Python) は
-// `Editor.exe --modal-voxelize` 経由でこのファイルを呼ぶだけで、Python 側は
-// 自前のボクセライザを持たない (学習とランタイムの規則一致を「同じ関数」で担保する)。
+// Deep-Modal の入力ボクセルを作る。ボクセライザの実装はここ 1 本だけ (Python は
+// `Editor.exe --modal-voxelize` 経由で呼ぶ)。正本: docs/adr/ADR-020 決定 3
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -19,12 +18,10 @@ namespace mye {
 namespace modal {
 
 // ボクセルグリッドの座標系 (メッシュローカル空間 → voxel 空間への写像)。
-// L = メッシュ AABB の最長辺、h = L/28、origin = AABB中心 - 16.5h (spec §4.1、M76b round 2)。
-// これにより AABB は voxel 座標 2.5..30.5 に収まり (軸平行面が voxel 中心を通る)、
-// **AABB 中心も voxel 16 の中心 (16.5) に乗る** — 中心対称な薄い特徴が voxel 境界を
-// またいで隣接 2 行に割れることが構造的に無くなる (奇数 29 で割って center-16h にすると
-// 中心が必ず境界に乗ってしまうことが sub-02 round 1 の実測で判明し、偶数 28 + 半 voxel
-// オフセットに直した)。単位立方体はちょうど 29^3 = 24389 voxel を占める
+// 背景: docs/history/audio-acoustic-ui-script.md「Modal/Voxelizer.h」
+// L = メッシュ AABB の最長辺、h = L/28、origin = AABB中心 - 16.5h。
+// ★偶数 28 + 半 voxel オフセットを崩さない。AABB の両端 (2.5 / 30.5) も中心 (16.5) も voxel の中心に
+//   乗り、中心対称な薄い特徴が隣接 2 行に割れない。単位立方体はちょうど 29^3 = 24389 voxel
 struct VoxelFrame {
     float origin[3] = {};
     float voxelSize = 0.0f;
@@ -75,9 +72,8 @@ uint16_t LocalPointToCell(const VoxelFrame& frame, const float p[3]);
 // (距離同値は index の小さい方。総当たりなので O(4096^2) だが焼き時 1 回だけ)
 void BuildCellSlotTable(const VoxelGrid& grid, uint16_t cellSlot[4096]);
 
-// .mvox のバイト列を作る/読む。**VoxelFrame/VoxelGrid を memcpy しない** —
-// フィールド単位で書く (Material の暗黙パディングの罠と同じ理由)。
-// ヘッダの実バイト数は kVoxHeaderBytes = 72 B (18 フィールド × 4 B、spec §4.2 が正本)
+// .mvox のバイト列を作る/読む。★VoxelFrame/VoxelGrid を memcpy しない (フィールド単位で書く)。
+// ヘッダの実バイト数は kVoxHeaderBytes = 72 B (18 フィールド × 4 B)
 inline constexpr uint32_t kVoxMagic = 0x584F564Du; // リトルエンディアンで読むと "MVOX"
 inline constexpr uint32_t kVoxVersion = 1;
 inline constexpr size_t kVoxHeaderBytes = 72;

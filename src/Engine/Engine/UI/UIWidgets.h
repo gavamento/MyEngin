@@ -6,6 +6,7 @@
 #pragma once
 // ゲーム内 UI のウィジェット (M75f、M75g)。Unity uGUI の Selectable / Toggle / ToggleGroup / Slider /
 // Scrollbar / ScrollRect / Dropdown の意味論を、「規則は純関数 / 値はハッシュ対象のコンポーネント」の形で持つ。
+// 背景: docs/history/audio-acoustic-ui-script.md「UI/UIWidgets.h」
 //
 // 分担:
 //   - uiinteract::Evaluate (UIInteraction.cpp) … hovered / pressed / clicked / focused。泡立ち
@@ -14,8 +15,7 @@
 //     (DragScrollTarget)・一覧の項目へのホバーでのフォーカス・Cancel もここ
 //   - uiwidgets::Update (このファイル) … Toggle.isOn / Slider.value / Scrollbar.value / ScrollRect.position /
 //     Dropdown.value・expanded を書き、changed を立てる。
-//     **simulateScripts の tick だけ** TickRunner が呼ぶ (エディタの編集中にゲーム面をクリックしても
-//     シーンのデータが Undo の外で書き換わらない。スクリプトと同じ門を通るので巻き戻しとも噛み合う)
+//     ★simulateScripts の tick だけ TickRunner が呼ぶ (編集中のクリックでシーンが Undo の外で書き換わらない)
 //   - uilayout::Resolve … Slider の fill / handle・Scrollbar のつまみのアンカー、ScrollRect の中身の位置、
 //     Dropdown の一覧の高さを WidgetDrivenTransform から導く (Layout Group と同じく子の RectTransform には書かない)
 //   - UIRenderer … CollectVisualOverrides で Selectable の色 / 画像、Toggle のチェックマーク、Dropdown の表題と
@@ -80,16 +80,14 @@ enum SelectionState : int {
 // ウィジェットの根か (UISelectable / UIToggle / UISlider のどれかを持つ)。押下の泡立ちが止まる所
 bool IsWidgetRoot(World& world, EntityID e);
 // e の UISelectable。持っていなければ既定値 (操作可能・色の遷移・自動ナビ) を返す — Toggle / Slider は
-// Selectable を付け忘れても押せる。**返る参照は構造変更で無効になる** (その場で読むこと)
+// Selectable を付け忘れても押せる。★返る参照は構造変更で無効になる (その場で読むこと)
 const UISelectableComponent& SelectableOf(World& world, EntityID e);
 bool IsInteractable(World& world, EntityID e);
 // フォーカス候補か。ウィジェットの根は「操作可能 && navigationMode != None」、それ以外は
-// UIElement.focusable (M35)。**FindNextFocus / 起動時の authored focus / ABI UISetFocused の共通規則**
+// UIElement.focusable (M35)。FindNextFocus / 起動時の authored focus / ABI UISetFocused の共通規則
 bool IsFocusCandidate(World& world, EntityID e);
-// ヒットした要素 (leaf) から祖先を辿り、最初のウィジェットの根を返す (Unity の ExecuteEvents が
-// ハンドラを持つ祖先へ泡立つのと同じ)。無ければ leaf のまま。
-// ★旧来のボタン (Selectable の無い UIElement kind 2) と Canvas で止まる — 止めないと、M75f 以前の
-//   シーンでボタンの子の文字を押したときの clicked が変わりうる (祖先にウィジェットがあれば)
+// ヒットした要素 (leaf) から祖先を辿り、最初のウィジェットの根を返す。無ければ leaf のまま。
+// ★旧来のボタン (Selectable の無い UIElement kind 2) と Canvas で止まる (止めないと旧シーンの clicked が変わる)
 EntityID BubbleTarget(World& world, EntityID leaf);
 // 描画の状態。ui は評価済みの対話状態 (hovered / pressed / focused は泡立ち後の根を指している)
 int SelectionStateOf(World& world, const UIInteractionState& ui, EntityID e);
@@ -104,7 +102,7 @@ bool SliderIsReversed(const UISliderComponent& slider);
 bool SliderMoveOnAxis(const UISliderComponent& slider, int dir);
 // e が最寄りの祖先 Slider の fillRect / handleRect なら、value から導いたアンカーを rt に当てたコピーを
 // out に書いて true (Unity の Slider.UpdateVisuals と同じ式)。それ以外は false で out に触らない。
-// ★uilayout::Resolve が全要素で呼ぶ — Slider の無いシーンでは祖先 4 段の GetComponent だけで抜ける
+// uilayout::Resolve が全要素で呼ぶ (Slider の無いシーンでは祖先 4 段の GetComponent だけで抜ける)
 bool SliderDrivenTransform(World& world, EntityID e, const RectTransformComponent& rt,
                            RectTransformComponent& out);
 bool IsSliderDriven(World& world, EntityID e);
@@ -166,7 +164,7 @@ bool IsInModalScope(World& world, EntityID e);
 bool IsDropdownItemRoot(World& world, EntityID e);
 
 // ---- 値の更新 (1 tick) ----
-// Evaluate の後・スクリプト層の前に、**simulateScripts の tick だけ** 1 回呼ぶ (TickRunner)。
+// Evaluate の後・スクリプト層の前に、simulateScripts の tick だけ 1 回呼ぶ (TickRunner)。
 //   - state.clicked が Toggle なら反転 (ToggleGroup の規則つき)
 //   - M75g: Cancel / state.clicked で Dropdown を開閉し、項目のクリックで value を変えて閉じる
 //   - state.pressed が Slider / Scrollbar ならポインタ位置から値を解く (押した tick はつまみを掴んだ位置を覚える)

@@ -41,9 +41,8 @@ SkinnedModel MakeChainSkeleton()
         j.bindT = offs[i];
         m.joints.push_back(j);
     }
-    // inverseBind = バインドグローバルの逆。**試験のセットアップなので XMMatrixInverse で
-    // よい** (sim ではない)。これが恒等でないおかげでパレット比較が「IB が素通しだから
-    // たまたま合った」で通らなくなる
+    // inverseBind = バインドグローバルの逆 (sim ではないので XMMatrixInverse でよい)。
+    // 恒等でないので、パレット比較が「IB が素通しだからたまたま合った」で通らない
     {
         std::vector<XMMATRIX> locals;
         ComputeJointLocals(m, -1, 0.0f, locals);
@@ -152,8 +151,7 @@ bool RunRagdollSelfTest()
     ComputeJointLocals(*skel, 0, 20.0f / 60.0f, animLocals);
 
     // ---- (g1-1) active=false: アニメが骨を駆動し、物理は部位を 1 ミリも動かさない ----
-    // ★これが「休止中のラグドールは kinematic 扱い」の直接の証明。ゲートが無ければ
-    //   部位は Rigidbody を持っているので重力で落ちていく
+    // 「休止中のラグドールは kinematic 扱い」の証明 (ゲートが無ければ重力で落ちる)
     {
         Scene s;
         Rig r = BuildRig(s, model, /*withRagdoll*/ true, /*active*/ false, /*withBodies*/ true);
@@ -184,7 +182,6 @@ bool RunRagdollSelfTest()
     }
 
     // ---- (g1-2) 存在ゲート: 剛体ごと消したアニメ専用シーンとビット一致 ----
-    // 「休止中のラグドールに載せた剛体は物理的に居ないのと同じ」ことの機械的証明
     {
         Scene animOnly;
         Rig ra = BuildRig(animOnly, model, /*withRagdoll*/ false, false, /*withBodies*/ false);
@@ -227,9 +224,8 @@ bool RunRagdollSelfTest()
               "driven: an active ragdoll falls under gravity (PartFollowSystem stopped writing)");
     }
 
-    // ---- (g1-4) 関節で繋いだラグドールが崩れて静止し、**全部位が同じ tick に揃って眠る** ----
-    // ★M60a で関節ペアを島と起床へ配線した効果が Cone でも効いていることの確認。
-    //   配線が抜けていると「腕だけ眠って胴が起きている」= 関節が破綻する
+    // ---- (g1-4) 関節で繋いだラグドールが崩れて静止し、全部位が同じ tick に揃って眠る ----
+    // 関節ペアの島と起床への配線 (M60a) が Cone でも効いていること (抜けると腕だけ眠って関節が破綻する)
     {
         Scene s;
         // 床
@@ -240,7 +236,7 @@ bool RunRagdollSelfTest()
             col->shape = 1;
             col->halfExtents = { 10.0f, 0.5f, 10.0f };
         }
-        // 物理環境 (**存在ゲートの内側** — スリープの閾値は env の中にしかない)
+        // 物理環境 (スリープの閾値は env の中にしかない)
         {
             GameObject e = s.CreateGameObjectTracked("Env");
             auto* env = e.AddComponent<PhysicsEnvironmentComponent>();
@@ -292,9 +288,7 @@ bool RunRagdollSelfTest()
     }
 
     // ---- (g1-5/g1-6) パレット: 純関数であること + 骨の位置にある部位で ComputeBonePalette と一致 ----
-    // ★RenderSystem::Render() は**ビュー毎に呼ばれる** (SceneView / GameView /
-    //   AssetPreview / ProbeBaker …)。パレットが ECS 状態の純関数でないと、
-    //   同じ tick なのにビューごとに絵が割れる
+    // Render() はビュー毎に呼ばれるので、パレットが ECS 状態の純関数でないとビューごとに絵が割れる
     {
         Scene s;
         Rig r = BuildRig(s, model, /*withRagdoll*/ true, /*active*/ false, /*withBodies*/ false);
@@ -342,8 +336,7 @@ bool RunRagdollSelfTest()
     }
 
     // ---- (g1-7) 切替の連続性: false → true の瞬間に骨が飛ばない ----
-    // ★これが「Part を再利用する」設計の配当。作動させた瞬間の剛体の初期姿勢は
-    //   アニメが置いた骨姿勢そのものなので、初期化のコードが 1 行も要らない
+    // 作動させた瞬間の剛体の初期姿勢 = アニメが置いた骨姿勢そのもの (Part の再利用)
     {
         Scene s;
         Rig r = BuildRig(s, model, true, /*active*/ false, /*withBodies*/ true);
@@ -377,9 +370,7 @@ bool RunRagdollSelfTest()
     }
 
     // ---- (g1-8) active は sim 状態 = ワールドハッシュに載る ----
-    // ★載っていないと snapshot 往復とタイムトラベルで駆動方向が食い違う。
-    //   フィールドがハッシュ対象なら SimSnapshot も ReplayFile も自動で従うので、
-    //   専用の保存経路は 1 行も要らない (M60d-8 と同じ論法)
+    // 載っていないと snapshot 往復とタイムトラベルで駆動方向が食い違う
     {
         Scene s;
         Rig r = BuildRig(s, model, true, /*active*/ false, /*withBodies*/ true);

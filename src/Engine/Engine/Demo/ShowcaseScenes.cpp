@@ -28,9 +28,9 @@ void BuildTwoD(EngineContext& ctx, const ShowcaseOptions& options)
 }
 
 // ★並び順に意味がある (契約は ShowcaseScenes.h の PickShowcase)。
-// ★cache\ の行はコードから毎回組む。保存先を専用にしてあるのは、万一 Ctrl+S されても既定デモシーン
-//   (main.scene.json = golden.rep の入力) を潰さないため。保存済みが残っているとロードする側へ落ちるので、
-//   shot_verify / replay_verify は撮影・記録の前に消している
+// ★cache\ の行はコードから毎回組む。保存先が専用なのは、Ctrl+S されても既定デモシーン (main.scene.json =
+//   golden.rep の入力) を潰さないため。保存済みが残っているとロードする側へ落ちる
+//   (shot_verify / replay_verify は撮影・記録の前に消している)
 const ShowcaseDef kShowcases[] = {
     // M46i: コーネル箱。ブートシーンと別枠で、保存済みがあればそれを読み、無ければコードから組む
     { L"--rt-demo", true, L"scenes\\rt_showcase.scene.json", nullptr, &BuildPlain<&BuildRtShowcaseScene>, false },

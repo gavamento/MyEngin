@@ -27,34 +27,26 @@ struct InputBufferState;
 class DisturbanceState;
 
 // ワールド状態ハッシュ (engine_spec.md 11.3)。
+// 背景: docs/history/physics-replay.md「Replay/WorldHasher.h / WorldHasher.cpp」
 // 対象: 全エンティティ (index 昇順) の親リンク + シリアライズ対象コンポーネントの
 //       登録フィールド (float はビットパターン)、ワールド RNG、TimeControl と
-//       PersistStore (M51g、RNG の直後・キー昇順)、CPU パーティクル状態。
-// GPU パーティクルは描画出力扱いで除外 (比較モードで別途検証)。
-// null の項は畳み込まない (World 単体の selftest 用。EngineLoop の
-// 記録/検証は常に Scene の実体を渡す)。
-// 実装を変更すると過去の .rep が検証不能になるため、変更時は ReplayFile の
-// バージョンを上げること
+//       PersistStore (RNG の直後・キー昇順)、CPU パーティクル状態。
+// GPU パーティクルは描画出力扱いで除外。null の項は畳み込まない (World 単体の selftest 用)。
+// ★実装を変更すると過去の .rep が検証不能になる。変更時は kReplayFileVersion を上げる
 
-// sim 状態源の集約 (M60'a)。「ECS 外の sim 状態」のハッシュ源は member を末尾へ足す
-// (組み立ては SimSnapshot.h の SimSourcesOf 1 か所)。
+// sim 状態源の集約 (M60'a)。組み立ては SimSnapshot.h の SimSourcesOf 1 か所。
 // ★member は必ず末尾へ append — SimSourcesOf は位置指定の波括弧初期化で組んでいる
 struct SimSources {
     const CpuParticleBackend* particles = nullptr;
     const TimeControl* time = nullptr;
     const PersistStore* persist = nullptr;
-    // M60'b: XPBD 変形体の池。★畳み込みは内容ゲート (池が空なら節ごと畳まない) —
-    // CPU 粒子節と違い「配線しただけ」で既存シーンのハッシュを動かさないため
+    // XPBD 変形体の池 (M60'b)。★内容ゲート (池が空なら節ごと畳まない) —
+    //   配線しただけで既存シーンのハッシュを動かさない
     const XpbdBackend* xpbd = nullptr;
-    // M65a: 音響の波スロット表。★xpbd と同じ**内容ゲート** (active な波が 1 本も
-    //   無ければ節ごと畳まない) — 配線しただけで既存シーンのハッシュが動くと
-    //   .rep 版 bump が要る。占有グリッドと残光は**導出値なのでハッシュに入れない**
-    //   (計画 hushed-rippling-beacon 判断 3)
+    // 音響の波スロット表 (M65a)。★xpbd と同じ内容ゲート (active な波が 1 本も無ければ畳まない)。
+    //   占有グリッドと残光は導出値なのでハッシュに入れない
     const AcousticField* acoustic = nullptr;
-    // M70c: UI の対話状態 (hovered / pressed / clicked / focused)。**内容ゲートしない** —
-    // TimeControl と同格の「Scene が持つ小さな sim 状態」で、既定 (全部 null) でも
-    // 4 語畳む。ゲートすると「フォーカスが外れた瞬間だけ節が消える」= 節の有無が
-    // 状態に依存する形になり、ダンプが読みにくくなる
+    // UI の対話状態 (M70c)。内容ゲートしない (既定の全部 null でも畳む = 節の有無を状態に依存させない)
     const UIInteractionState* ui = nullptr;
     // M81b: セッションのレーン状態。★**システム入力を持つ記録のときだけ非 null** (SimSourcesOf が
     // SessionLanes::systemInput でゲートする)。持たない記録 (オフライン / P2P) は節ごと畳まない =
@@ -94,19 +86,15 @@ void HashWorldDetailed(World& world, const SimSources& src, std::vector<EntityHa
                        uint64_t& outTotal);
 
 // ---- フィールド単位ダンプ (M52a) ----
-// HashWorld / HashWorldDetailed / HashWorldDump は **同一実装の 3 出口**。
-// 3 者が別々に世界を走査していると診断がそのうち嘘をつく (割れていないと言う / 別の行を
-// 指す) ので、走査順と畳み込みはこのファイル内の 1 実装にしかない。
-// WorldHasherSelfTest が「3 出口の total 一致」を毎回固定する。
+// ★HashWorld / HashWorldDetailed / HashWorldDump は同一実装の 3 出口。走査順と畳み込みは
+//   WorldHasher.cpp の 1 実装にしか置かない (WorldHasherSelfTest が 3 出口の total 一致を固定する)。
 //
 // 行の書式 (タブ区切り 7 列):
 //   tick / entity ("index:generation"、大域行は "-") / 名前 / コンポーネント /
 //   フィールド / 値 (生バイトの hex) / 畳み込み hash
-// 値列は **ハッシュが読むバイト範囲そのまま** (FieldTypeSize 分) を出す —
-// String64 の終端以降 (M48i の罠) を診断が見落とさないための必須条件。
-// 畳み込み列の意味: エンティティのフィールド行はそのエンティティ内の畳み込み
-// (= HashEntity の途中値)、"#entity" 行と大域行はワールド全体の畳み込み。
-// よって **最終行の畳み込み列 == total**。
+// 値列はハッシュが読むバイト範囲そのまま (FieldTypeSize 分) を出す (String64 の終端以降も含む)。
+// 畳み込み列: フィールド行はそのエンティティ内の畳み込み (= HashEntity の途中値)、
+// "#entity" 行と大域行はワールド全体の畳み込み。最終行の畳み込み列 == total
 struct HashDump {
     uint64_t tick = 0;
     uint64_t total = 0;
@@ -118,14 +106,12 @@ void HashWorldDump(World& world, const SimSources& src, uint64_t tick, HashDump&
 bool WriteHashDump(const std::wstring& path, const HashDump& dump);
 bool ReadHashDump(const std::wstring& path, HashDump& out);
 
-// 2 つのダンプの差分。値列が食い違った**葉の行**を「差分」として数える。
-//   - 畳み込み列は 1 つ割れると以降が全部ずれるので件数には使わず、
-//     「最初に乖離した行」の特定だけに使う
-//   - フィールド名が '#' 始まりの行 (#nameHash / #entity / #total) は他の行から決まる
-//     まとめ値なので valueDiffs には数えない。**これにより 1 フィールドの変異は
-//     必ず valueDiffs==1 になる** (数百行のノイズに埋もれさせない)
-//   - まとめ値だけが割れて葉が 1 つも割れていない = ダンプがハッシュ対象を取りこぼして
-//     いる証拠なので、rollupDiffs を別に数えて異常として報告する
+// 2 つのダンプの差分。値列が食い違った葉の行を「差分」として数える。
+//   - 畳み込み列は 1 つ割れると以降が全部ずれるので、「最初に乖離した行」の特定だけに使う
+//   - フィールド名が '#' 始まりの行 (#nameHash / #entity / #total) はまとめ値なので valueDiffs に
+//     数えない = 1 フィールドの変異は必ず valueDiffs==1 になる
+//   - まとめ値だけが割れて葉が割れていない = ダンプがハッシュ対象を取りこぼしている。
+//     rollupDiffs に数えて異常として報告する
 struct HashDumpDiff {
     uint64_t valueDiffs = 0;
     uint64_t rollupDiffs = 0;
@@ -138,9 +124,8 @@ struct HashDumpDiff {
     }
 };
 // 差分をログへ報告して結果を返す (maxReport 行まで詳細、以降は件数のみ)。
-// M72g: outReport が非 null なら、ログに出したのと同じ葉の差分を 1 行ずつ積む
-// (タブ区切り 5 列: entity / 名前 / コンポーネント.フィールド / A の値 / B の値)。
-// 既存の呼び出し側 (CLI) は 1 文字も変わらない
+// outReport が非 null なら、ログに出したのと同じ葉の差分を 1 行ずつ積む (M72g)
+// (タブ区切り 5 列: entity / 名前 / コンポーネント.フィールド / A の値 / B の値)
 HashDumpDiff DiffHashDumps(const HashDump& a, const HashDump& b, int maxReport = 32,
                            std::vector<std::string>* outReport = nullptr);
 

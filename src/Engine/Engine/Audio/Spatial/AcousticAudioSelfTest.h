@@ -8,7 +8,7 @@
 namespace mye {
 
 // リスナー場 (Dial の 3 本目) と遮蔽・回折の整形を検証する。
-// **D3D もウィンドウも XAudio2 も作らない** — AcousticField は DebugSetGrid で手組みし、
+// D3D もウィンドウも XAudio2 も作らない — AcousticField は DebugSetGrid で手組みし、
 // 整形は純関数なので、--selftest のヘッドレス実行でそのまま回る。
 bool RunAcousticAudioSelfTest();
 

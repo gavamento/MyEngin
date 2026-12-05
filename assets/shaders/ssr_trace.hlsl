@@ -1,27 +1,15 @@
 // M56d: SSR (スクリーンスペース反射) — HZB (M56c) の min-Z ピラミッドを階層的に辿る。
-//
-// ライトパス (+ スカイボックス) が書き終えたシーン色を読み、反射の**差分**だけを
-// 加算合成で足し戻す。素の反射を上乗せしないのは、ライトパスが環境スペキュラ
-// (`iblPrefiltered * ao * 環境BRDF`) を既に足しているから — そのまま足すと同じ光を
-// 二重に数える。`(反射 - IBL スペキュラ) * 環境BRDF * 重み` を足すと、結果は
-// common.hlsli の ApplyLightingHybrid が RT 反射に対してやっている「同次元の放射輝度を
-// smoothstep で差し替える」式と一致し、重み 0 でちょうど 0 が足される (= 恒等)。
-//
-// ★交差判定は**深度から復元したワールド位置**で行う。GBuffer RT2 (R16G16B16A16F の
-//   ワールド座標) は原点から離れると刻みが粗くなり、鏡像がガタつく。
-//   逆投影に使うのは**ジッタ込みの view*proj** — 深度バッファをラスタライズした行列と
-//   同じものでないと復元位置が半ピクセルずれる。
-//
-// ★階層トレースの核心は「セルを跨ぐ前に min 面に届くか」の比較。
-//   セルの min-Z より手前のまま境界へ抜けるなら、そのセルには何も無い = 粗い段へ上がって
-//   大股に進む。境界より手前で min 面に届くなら、そのセルの中に交差の候補がある =
-//   細かい段へ降りる。**入口の 1 点だけを見て「手前だから空」と判断すると、セルの中で
-//   面を突き抜ける**ので、必ず「境界に着くまでに届くか」で比べること。
+// ライトパス (+ スカイボックス) が書き終えたシーン色を読み、反射の差分だけを加算合成で足し戻す:
+// (反射 - IBL スペキュラ) * 環境BRDF * 重み。ライトパスが環境スペキュラを既に足しているので、素の反射を
+// 足すと二重計上になる。重み 0 でちょうど 0 (common.hlsli の ApplyLightingHybrid と同じ差し替えの式)。
+// ★交差判定は深度から復元したワールド位置で行う (GBuffer RT2 の 16F は遠方で刻みが粗い)。
+//   逆投影はジッタ込みの view*proj (深度をラスタライズした行列と同じもの)。
+// ★階層トレースは「セルの境界に着くまでに min 面に届くか」で比べる。入口の 1 点だけで「手前だから空」と
+//   判断するとセルの中で面を突き抜ける
 
 #include "common.hlsli" // LinearizeDepth (M55a の共有版) / ApplyFog / FresnelSchlick 系
 
-// **C++ 側の kSsrMaxSteps (SsrPass.h) と必ず一致させること** — 食い違っても絵は出る
-// (反射が途中で切れるだけ) ので、規則 9 の静的検査が唯一の防波堤
+// ★C++ の kSsrMaxSteps (SsrPass.h) と同値 (食い違っても絵は出るので、規則 9 の照合が唯一の防波堤)
 #define MYE_SSR_MAX_STEPS 64
 
 cbuffer SsrCB : register(b0)
@@ -49,8 +37,7 @@ cbuffer SsrCB : register(b0)
     float    gSsrFogBaseHeight;
     float2   _ssrPad;
     // ---- M56f: ローカル反射プローブ (末尾 append)。0 = プローブを見ない (分岐に入らない) ----
-    // **引く基準値**を差し替えるためだけに要る。ライトパスがプローブで置き換えた画素から
-    // 素の IBL を引くと、その差だけプローブの寄与が二重に乗る (絵は普通に出る)
+    // 引く基準値を差し替えるために要る (素の IBL を引くとプローブの寄与が二重に乗る)
     int      gSsrProbeCount;
     float    gSsrProbeSpecMips;
     float2   _ssrProbePad;
@@ -68,9 +55,9 @@ Texture2D   gSsrAo             : register(t7); // 半解像度 AO (ライトパ�
 TextureCubeArray gSsrProbeCubes : register(t8); // M56f (光パスの t14 と同じ実体)
 SamplerState gSsrSamp : register(s0);          // LINEAR/CLAMP (光パスの iblSampler_ を流用)
 
-// **CPU ミラー: SsrPass.h の同名関数 — 変更時は両方更新** (SsrSelfTest が検証)。
-// 辺 cellSize px のセルの外へ出るのに必要な t の増分。**必ず minAdvance 以上**を返す —
-// 境界のちょうど上に居る場合や軸に平行な光線で 0 を返すと、光線が同じ場所で反復を使い切る
+// CPU ミラー: SsrPass.h の同名関数 — 変更時は両方更新 (SsrSelfTest が検証)。
+// 辺 cellSize px のセルの外へ出るのに必要な t の増分。★必ず minAdvance 以上を返す
+// (0 を返すと光線が同じ場所で反復を使い切る)
 float SsrCellAdvance(float px, float py, float dx, float dy, float cellSize, float minAdvance)
 {
     const float big = 1.0e30f;
@@ -88,14 +75,14 @@ float SsrCellAdvance(float px, float py, float dx, float dy, float cellSize, flo
     return (adv > minAdvance) ? adv : minAdvance;
 }
 
-// **CPU ミラー: SsrPass.h の SsrReflWeight**。maxRough 以上でちょうど 0
+// CPU ミラー: SsrPass.h の SsrReflWeight。maxRough 以上でちょうど 0
 float SsrReflWeight(float roughness, float maxRough)
 {
     const float fadeStart = maxRough * (2.0f / 3.0f); // kSsrFadeStartRatio
     return 1.0f - smoothstep(fadeStart, maxRough, roughness);
 }
 
-// **CPU ミラー: SsrPass.h の SsrEdgeFade**
+// CPU ミラー: SsrPass.h の SsrEdgeFade
 float SsrEdgeFade(float2 uv, float width)
 {
     if (width <= 0.0f) {
@@ -248,10 +235,9 @@ float4 PSMain(VSOut i) : SV_Target
         iblSpec =
             gSsrIblPrefiltered.SampleLevel(gSsrSamp, R, roughness * gSsrIblSpecMips).rgb * ao;
     }
-    // M56f: フォールバック連鎖 **SSR → ローカルプローブ → グローバル env**。
-    // 引く基準値はライトパスが実際に足したもの = プローブが効いている画素では
-    // 「lerp(IBL, プローブ, 重み)」。ここを素の IBL のままにすると、SSR とプローブを
-    // 同時に on にした画素だけプローブの寄与が二重に乗る (deferred_light.hlsl の対)
+    // M56f: フォールバック連鎖 SSR → ローカルプローブ → グローバル env。
+    // ★引く基準値はライトパスが実際に足したもの = プローブが効く画素では lerp(IBL, プローブ, 重み)
+    //   (deferred_light.hlsl の対)
     if (gSsrProbeCount > 0) {
         float pw = 0.0f;
         const float3 probeSpec = ReflProbeRadiance(gSsrProbeCubes, gSsrSamp, gSsrProbes,
@@ -261,9 +247,8 @@ float4 PSMain(VSOut i) : SV_Target
     }
     float3 delta = (hitColor - iblSpec) * (F0 * brdf.x + brdf.y) * w;
 
-    // ライトパスは環境項を足した**後**にフォグを掛けている。後から足す差分にも
-    // 同じ透過率を掛けないと、遠くの反射だけが霧を突き抜ける。
-    // 係数そのものは ApplyFog を「黒 → 白」で呼んで取り出す (式を複製しない)
+    // ライトパスは環境項を足した後にフォグを掛けているので、差分にも同じ透過率を掛ける。
+    // 係数は ApplyFog を「黒 → 白」で呼んで取り出す (式を複製しない)
     if (gSsrFogMode >= 0) {
         const float3 zero3 = float3(0.0f, 0.0f, 0.0f);
         const float f = ApplyFog(zero3, float3(1.0f, 1.0f, 1.0f), gSsrFogMode, gSsrFogDensity,

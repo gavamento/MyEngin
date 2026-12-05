@@ -26,11 +26,9 @@ namespace mye {
 
 struct RenderResources;
 
-// 焼く形の指定 (M76j)。1 メッシュそのまま (parts 1 件・identity) か、複数メッシュを
-// 発音元ローカル空間へ変換して合体した形か。解決規則は Audio/ModalAudio.cpp の
-// ResolveModalMesh が唯一の出どころ — FBX / glTF は「ルート (MeshRenderer 無し) → ノード → part」
-// の階層で置かれるので、ルートに付けた ModalSound は子孫のメッシュを合体しないと形が無い。
-// ★Modal/ は World を知らない層なので、ここは値だけを持つ (階層を辿るのは Audio 側)
+// 焼く形の指定 (M76j)。1 メッシュそのまま (parts 1 件・identity) か、複数メッシュを発音元ローカル空間へ
+// 変換して合体した形か。解決規則の正本は Audio/ModalAudio.cpp の ResolveModalMesh。
+// Modal/ は World を知らない層なので、ここは値だけを持つ (階層を辿るのは Audio 側)
 struct ModalMeshPart {
     AssetID mesh = {};
     DirectX::XMFLOAT4X4 toSource = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 }; // メッシュローカル → 発音元ローカル
@@ -38,9 +36,8 @@ struct ModalMeshPart {
 };
 
 struct ModalMeshRef {
-    // キャッシュのキー。単体なら mesh そのもの、合成ならパーツ列 (mesh + toSource の生ビット) の
-    // ハッシュ。★合成の .msfm 表での登録名は GatherGeometry が先頭パーツの GUID 接頭辞から作る
-    // ("guid://<16hex>#modal#<id 16hex>") — Audio 層はメッシュの登録名を知らないため
+    // キャッシュのキー。単体なら mesh そのもの、合成ならパーツ列 (mesh + toSource の生ビット) のハッシュ。
+    // 合成の .msfm 表での登録名は GatherGeometry が作る ("guid://<16hex>#modal#<id 16hex>")
     AssetID id = {};
     bool composite = false;
     std::vector<ModalMeshPart> parts; // 合成の連結順 (呼び出し側で決定論的に整列済み)
@@ -53,7 +50,7 @@ struct ModalMeshRef {
     {
         return composite;
     }
-    // 1 メッシュそのまま (従来の経路。ID もキーも M76i 以前とバイト一致)
+    // 1 メッシュそのまま (ID もキーもメッシュの AssetID と同じ)
     static ModalMeshRef Single(AssetID mesh)
     {
         ModalMeshRef r;
@@ -73,17 +70,13 @@ enum class ModalState : uint8_t {
     NoModel, // .dmnet 未ロード
 };
 
-// メッシュ (AssetID) → ModalFeatureMap の非同期焼き (spec §4.1「焼き」)。
-// `TextureLibrary::AsyncWorker` (GpuResources.cpp) と同型のワーカー (mutex + cv + deque)。
-// ボクセル化は**常にワーカー**、推論はバックエンドの `RunsOnWorkerThread()` で
-// ワーカー/メインスレッド (`Pump()`、1 フレーム 1 ジョブ) が切り替わる。
-// `.msfm` の読み書きはメインスレッドのみ (CookedCache は非スレッドセーフ)。
-//
-// ★スレッド安全性の設計判断: `ModalInferenceBackend::Prepare()` は `Infer()` と
-//   同時に呼ばれてはならない (CPU 実装は Prepare で変換した重みを Infer が読むだけの
-//   単純な設計で、二重バッファ等は持たない)。`ReloadModel()` は **ワーカーの手持ちジョブが
-//   尽きるまで待ってから** Prepare をやり直すことでこれを避ける (呼び出し頻度は
-//   .dmnet のホットリロード時だけなので、数百 ms 級の待ちは許容する)
+// メッシュ (AssetID) → ModalFeatureMap の非同期焼き。TextureLibrary::AsyncWorker と同型のワーカー。
+// 背景: docs/history/audio-acoustic-ui-script.md「Modal/ModalSoundLibrary.h」
+// ボクセル化は常にワーカー、推論はバックエンドの RunsOnWorkerThread() でワーカー / メインスレッド
+// (Pump()、1 フレーム 1 ジョブ) が切り替わる。
+// ★.msfm の読み書きはメインスレッドのみ (CookedCache は非スレッドセーフ)。
+// ★Prepare() と Infer() を同時に呼ばない。ReloadModel() はワーカーの手持ちジョブが尽きるまで待ってから
+//   Prepare をやり直す
 class ModalSoundLibrary {
 public:
     ~ModalSoundLibrary();
@@ -93,8 +86,7 @@ public:
         resources_ = resources;
     }
     void SetBackend(std::unique_ptr<ModalInferenceBackend> backend);
-    // name: "cpu" か "d3d11cs"。"d3d11cs" は未実装なので WARN を出して CPU へ縮退する
-    // (D3d11ModalBackend は差し込み口のみ、spec §3「後回し」)。未知の綴りは false
+    // name: "cpu" か "d3d11cs"。"d3d11cs" は未実装なので WARN を出して CPU へ縮退する。未知の綴りは false
     bool SetBackendByName(const std::string& name);
     const char* BackendName() const
     {
@@ -135,16 +127,9 @@ public:
     }
     bool BakeSync(const ModalMeshRef& ref);
 
-    // dirty (未保存) な .msfm 表を**全部まとめて**書き出す (reviewer round 1 指摘 3 の是正)。
-    // UpdateTableEntry は保存を毎回はしない (dirtyTables_ へ積むだけ) ので、これを呼ぶまで
-    // ディスクには反映されない。Shutdown() が破棄時に呼ぶほか、--modal-bake がバッチの
-    // 終わりに明示的に呼ぶ (モデル単位で表ごと書き直す O(n^2) の I/O を、モデル数ぶんの
-    // O(n) へ落とす — 表は「サブメッシュを 1 枚焼くたび全体を書き直す」形式なので、
-    // 焼くたびに保存すると 1 モデルの累積書き込みが枚数の 2 乗で増える)。
-    // ★この「全部まとめて」だけが flush 点だと、長時間セッション中の異常終了で焼き結果が
-    // 全部消える (reviewer round 2 指摘 4) — 定常的な安全網は `UpdateTableEntry` が
-    // srcPath ごとに自動で呼ぶ `FlushOneTable` (kFlushEveryNUpdates 件ごと) が受け持つ。
-    // こちらは「今すぐ確実に全部書き切りたい」ときの明示操作
+    // dirty (未保存) な .msfm 表を全部まとめて書き出す。UpdateTableEntry は毎回は保存しない
+    // (焼くたびに表全体を書き直すと累積 I/O が枚数の 2 乗で増える)。Shutdown() と --modal-bake の
+    // バッチ末尾が呼ぶ。定常の安全網は srcPath ごとの自動 flush (FlushOneTable) が受け持つ
     void FlushDirtyTables();
 
 private:
@@ -203,14 +188,8 @@ private:
     std::unordered_set<uint64_t> warnedFailed_; // WARN は 1 回だけ
     std::unordered_map<std::wstring, CookTable> tables_;
     std::unordered_set<std::wstring> dirtyTables_; // FlushDirtyTables() で保存する srcPath の集合
-    // reviewer round 2 指摘 4 + planner round 2 追補 (規則 2「flush は損失の窓を区切る」):
-    // Shutdown()/Clear()/--modal-bake の 3 箇所でしか flush しないと、長時間の Editor
-    // セッション中の異常終了で溜まった焼き結果が全部消える。かといって
-    // 「N 件たまったら**全部の** dirty テーブルを flush」だと、複数モデルを同時に
-    // 焼いているときに無関係なモデルまで巻き込んで書き直す (元の O(n^2) の縮小再生産)。
-    // ★**srcPath (= モデルファイル) ごと**にカウンタを持ち、そのモデル自身の更新が
-    // kFlushEveryNUpdates 件たまったらそのモデルの表**だけ**を flush する —
-    // 「落ちても失うのは 1 モデルにつき高々 N-1 件」という損失の単位をモデル境界に揃える
+    // srcPath (= モデルファイル) ごとの更新カウンタ。kFlushEveryNUpdates 件たまったらそのモデルの表だけを
+    // flush する (異常終了で失うのは 1 モデルにつき高々 N-1 件。無関係なモデルの表は巻き込まない)
     std::unordered_map<std::wstring, int> dirtyUpdateCounts_;
     static constexpr int kFlushEveryNUpdates = 20;
 
@@ -233,9 +212,8 @@ bool IsReady(AssetID mesh); // 未接続/未登録は false
 const DmNetHeader* Header(); // 未接続/モデル未ロードは nullptr
 } // namespace modalsound
 
-// 「プロジェクト assets\deepmodal → エンジン assets\deepmodal」の 2 ルートで
-// deepmodal.dmnet を解決する (FindEngineShaderDir と同じ二経路規則)。
-// どちらにも無ければ空 (LoadModel が失敗して NoModel のまま起動を続ける)
+// 「プロジェクト assets\deepmodal → エンジン assets\deepmodal」の 2 ルートで deepmodal.dmnet を解決する。
+// どちらにも無ければ空 (NoModel のまま起動を続ける)
 std::wstring ResolveDeepModalPath(const std::wstring& assetsRoot);
 
 } // namespace mye

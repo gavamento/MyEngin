@@ -137,9 +137,8 @@ void EmitBytes(DumpCtx* d, const char* component, const char* field, const void*
     Emit(d, component, field, v, fold);
 }
 
-// SoA 配列は要素数が数千になりうる。生 hex を出すとダンプが破裂するので
-// 「要素数 + 配列単体のサブハッシュ」に畳んで 1 行にする (割れた池と配列までは特定できる)。
-// M60'b: Xpbd 節も使うようになったので component を引数化し、u32 配列の口を足した
+// SoA 配列は要素数が数千になりうるので、「要素数 + 配列単体のサブハッシュ」の 1 行に畳む
+// (割れた池と配列までは特定できる)
 void EmitArray(DumpCtx* d, const char* component, const char* field, const void* data,
                size_t bytes, uint32_t count, uint64_t fold)
 {
@@ -168,8 +167,8 @@ void EmitArray(DumpCtx* d, const char* component, const char* field, const uint3
 }
 
 // ---- 1 単位を畳み込み、畳んだ直後の h をダンプの 1 行に載せる ----
-// ★畳み込みと Emit を別々の 2 行で書くと、片方だけ足し忘れる。ダンプの行とハッシュの単位を
-//   1:1 に保つ (--hash-diff の「1 フィールド = valueDiffs 1」はこれが前提) ため、必ずこの組で書く
+// ★畳み込みと Emit は必ずこの組で書く。ダンプの行とハッシュの単位を 1:1 に保つ
+//   (--hash-diff の「1 フィールド = valueDiffs 1」の前提)
 
 // u64 として畳む値 (HashCombine は u64 の 1 本だけなので、u32 もここで u64 に広がる)
 void FoldU64(uint64_t& h, DumpCtx* d, const char* component, const char* field, uint64_t value)
@@ -281,8 +280,7 @@ uint64_t HashCpuParticles(const CpuParticleBackend& cpu, DumpCtx* d)
             FoldFloats(h, d, "Particles", "life", pool.life.data(), n);
             FoldFloats(h, d, "Particles", "invLife", pool.invLife.data(), n);
             FoldFloats(h, d, "Particles", "size0", pool.size0.data(), n);
-            // M63a: per-particle の不変属性 (snapshot v7 と対)。sim では動かないが、
-            // 放出時に RNG から決まる = 復元後も同じ絵になることを保証する必要があるので畳む
+            // M63a: per-particle の不変属性 (snapshot v7 と対)。放出時に RNG から決まるので畳む
             FoldFloats(h, d, "Particles", "rot0", pool.rot0.data(), n);
             FoldFloats(h, d, "Particles", "rotVel", pool.rotVel.data(), n);
             FoldFloats(h, d, "Particles", "flipU", pool.flipU.data(), n);
@@ -294,11 +292,9 @@ uint64_t HashCpuParticles(const CpuParticleBackend& cpu, DumpCtx* d)
     return h;
 }
 
-// M65a: 音響の波スロット表。★**ここに入るのは波だけ** — 占有グリッドも距離場も
-// 残光も導出値なので 1 バイトも畳まない。それが成立するのは到達エネルギーを
-// 整数チャンファ距離の純関数にしてあるから (計画 判断 3)。
-// 空きスロット (active==0) も**そのまま畳む** — 表は常に kMaxWaves 本の固定長で、
-// 「どのスロットが空いているか」自体が Emit の割当 (最小 index) を決める sim 状態
+// 音響の波スロット表 (M65a)。★畳むのは波だけ (占有グリッド・距離場・残光は導出値)。
+// 空きスロット (active==0) もそのまま畳む — 表は kMaxWaves 本の固定長で、
+// 「どのスロットが空いているか」が Emit の割当 (最小 index) を決める sim 状態
 uint64_t HashAcousticWaves(const AcousticField& field, DumpCtx* d)
 {
     uint64_t h = kFnvOffset;
@@ -321,7 +317,7 @@ uint64_t HashAcousticWaves(const AcousticField& field, DumpCtx* d)
         FoldU64(h, d, "Acoustic", "maxRing", w.maxRing);
         FoldU64(h, d, "Acoustic", "ticksPerRing", w.ticksPerRing);
         FoldU64(h, d, "Acoustic", "phase", w.phase);
-        // float は**ビットパターン**で畳む (spec 11.3)。ダンプは既存の行の形 (n=1#…) のまま
+        // float はビットパターンで畳む (spec 11.3)。ダンプは既存の行の形 (n=1#…) のまま
         FoldFloats(h, d, "Acoustic", "amplitude", &w.amplitude, 1u);
         FoldU64(h, d, "Acoustic", "tone", w.tone);
         FoldU64(h, d, "Acoustic", "bornTick", w.bornTick);
@@ -332,8 +328,7 @@ uint64_t HashAcousticWaves(const AcousticField& field, DumpCtx* d)
 
 // XPBD 変形体の池 (M60'b)。HashCpuParticles と同じ形 — 池ごとに owner と種別を畳み、
 // 粒子 SoA と距離拘束 (rest は塑性で変わる状態) を生バイトで畳む。
-// 要素数も明示的に畳む: 空配列の並びだけでは「粒子 0 + 拘束 1」と「粒子 1 + 拘束 0」の
-// 境界が曖昧になるため
+// 要素数も明示的に畳む (空配列の並びだけでは「粒子 0 + 拘束 1」と「粒子 1 + 拘束 0」が区別できない)
 uint64_t HashXpbdPools(const XpbdBackend& xpbd, DumpCtx* d)
 {
     uint64_t h = kFnvOffset;
@@ -577,7 +572,7 @@ uint64_t HashDisturbanceState(const DisturbanceState& state, DumpCtx* d)
     return h;
 }
 
-// M51g: ゲームフロー状態 (決定台帳 5)。RNG の直後・パーティクルの前に畳み込む。
+// ゲームフロー状態 (M51g)。RNG の直後・パーティクルの前に畳み込む。
 // PersistStore は std::map = キー昇順走査 (挿入順に依存しない — selftest が固定)
 uint64_t HashGameFlow(uint64_t h, const TimeControl* time, const PersistStore* persist, DumpCtx* d)
 {
@@ -615,8 +610,7 @@ uint64_t HashGameFlow(uint64_t h, const TimeControl* time, const PersistStore* p
     return h;
 }
 
-// M70c: UI の対話状態。ゲームフローの直後・パーティクルの前 (Scene が持つ小さな sim 状態
-// という点で TimeControl と同格なので隣に置く)。EntityID は index/generation の 2 語で畳む
+// UI の対話状態 (M70c)。ゲームフローの直後・パーティクルの前。EntityID は index/generation の 2 語で畳む
 uint64_t HashUiInteraction(uint64_t h, const UIInteractionState* ui, DumpCtx* d)
 {
     if (ui == nullptr) {
@@ -633,9 +627,7 @@ uint64_t HashUiInteraction(uint64_t h, const UIInteractionState* ui, DumpCtx* d)
     foldEntity("clicked", "clicked.generation", ui->clicked);
     foldEntity("focused", "focused.generation", ui->focused);
     FoldU64(h, d, "UIInteraction", "adoptedAuthored", ui->adoptedAuthored);
-    // M75b: ウィジェットのための状態。float は生バイトで畳む (HashCpuParticles の emitAccum と同じ) —
-    // ドラッグ量の基準がずれると M75f 以降の Slider / ScrollRect の値が割れるが、それより前に
-    // ここで割れてくれれば --hash-diff が「どの欄か」まで名指しできる
+    // ウィジェットのための状態 (M75b)。float は生バイトで畳む (HashCpuParticles の emitAccum と同じ)
     foldEntity("changed", "changed.generation", ui->changed);
     FoldBytes(h, d, "UIInteraction", "pressSurfX", &ui->pressSurfX, sizeof(float));
     FoldBytes(h, d, "UIInteraction", "pressSurfY", &ui->pressSurfY, sizeof(float));
@@ -932,8 +924,8 @@ bool ReadHashDump(const std::wstring& path, HashDump& out)
 HashDumpDiff DiffHashDumps(const HashDump& a, const HashDump& b, int maxReport,
                            std::vector<std::string>* outReport)
 {
-    // M72g: outReport がある = Timeline からの対話的な差分。割れているのは「意図して分岐した
-    // 2 レーン」なので、詳細行は ERROR (赤) ではなく INFO で出す。CLI (--hash-diff) は従来どおり赤
+    // outReport がある = Timeline からの対話的な差分 (M72g)。意図して分岐した 2 レーンなので、
+    // 詳細行は ERROR ではなく INFO で出す。CLI (--hash-diff) は従来どおり ERROR
     const LogLevel detail = outReport != nullptr ? LogLevel::Info : LogLevel::Error;
 #define MYE_HD_DETAIL(...) ::mye::logging::WriteSrc(detail, __FILE__, __LINE__, __VA_ARGS__)
     HashDumpDiff r;

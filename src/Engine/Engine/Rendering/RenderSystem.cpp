@@ -100,13 +100,12 @@ float ElapsedMs(std::chrono::steady_clock::time_point from, std::chrono::steady_
     return std::chrono::duration<float, std::milli>(to - from).count();
 }
 
-// ---- M65d: `--acoustic-dump N` の読み戻し検査 ----
+// 背景: docs/history/engine-core.md「RenderSystem.cpp — 影の行列と描画専用の合成」
 //
-// ★「転送が正しい」を数値で主張できる唯一の手段。GPU から読み戻したバイト列を
-//   **CPU 側の残光配列とバイト単位で**突き合わせる — RowPitch と DepthPitch を取り違えると Z がずれた絵になり、
-//   しかも絵は普通に出るので目視では絶対に見つからない。
-// 併せて「残光が閉セルに入っていないこと」も数える。閉セルは波が絶対に訪れないので、
-// ここが 0 でなければ伝播か転送のどちらかが壁を越えている。
+// ---- M65d: `--acoustic-dump N` の読み戻し検査 ----
+// GPU から読み戻したバイト列を CPU 側の残光配列とバイト単位で突き合わせる
+// (RowPitch / DepthPitch の取り違えは絵が普通に出るので目視では見つからない)。
+// 併せて「残光が閉セルに入っていないこと」も数える (0 でなければ伝播か転送が壁を越えている)
 void DumpAcousticVolume(GraphicsDevice& device, const AcousticVolumePass& pass,
                         const AcousticField& field)
 {
@@ -175,9 +174,9 @@ void DumpAcousticVolume(GraphicsDevice& device, const AcousticVolumePass& pass,
         MYE_LOG_INFO("[acoustic-dump] no solid cell is lit (壁の向こうは完全にゼロ)");
     }
 
-    // ---- 2026-09-12「描画だけ円」: 残光の byte と解析的な波面のモデル値を同じセルで並べる ----
-    // シェーダ (acoustic_common.hlsli AcousticFront) と同じ式を CPU で引き、原点から +x へ
-    // 1 セルずつ「残光 / 円」を出す。両者が大きくずれたら減衰モデルか半径の取り方が違う
+    // ---- 「描画だけ円」: 残光の byte と解析的な波面のモデル値を同じセルで並べる ----
+    // シェーダ (acoustic_common.hlsli の AcousticFront) と同じ式を CPU で引き、原点から +x へ
+    // 1 セルずつ「残光 / 円」を出す。大きくずれたら減衰モデルか半径の取り方が違う
     const float keepRaw = field.GlowKeepPerTick();
     const float keep = (keepRaw > 0.0f && keepRaw < 1.0f) ? keepRaw : acoustic::kGlowDecayPerTick;
     const AcousticField::FrontWave* fws = field.FrontWaves();
@@ -224,9 +223,8 @@ void DumpAcousticVolume(GraphicsDevice& device, const AcousticVolumePass& pass,
             row += buf;
         }
         MYE_LOG_INFO("[acoustic-dump]   +x: glow/circle per cell (- = no line of sight):%s", row.c_str());
-        // 原点の層と、床の画素がサンプルする層 (y = 0 + 法線押し出し) を上から見た見通しビットの
-        // 地図 (# = 円を描く / . = 残光だけ / X = 壁)。自由空間で # の縁が凸でなければ
-        // 見通し判定の閾値が低すぎる
+        // 原点の層と、床の画素がサンプルする層を上から見た見通しビットの地図
+        // (# = 円を描く / . = 残光だけ / X = 壁)。自由空間で # の縁が凸でなければ見通し判定の閾値が低すぎる
         int32_t fx = 0, fy = oy, fz = 0;
         (void)acoustic::WorldToCell(g, fw.ox, 0.75f * g.cellSize, fw.oz, fx, fy, fz);
         const int32_t layers[2] = { oy, fy };
@@ -262,9 +260,7 @@ void DumpAcousticVolume(GraphicsDevice& device, const AcousticVolumePass& pass,
 }
 
 
-// 前 tick → 現 tick のワールド行列を成分 lerp する (M36b 描画補間)。
-// 平行移動は厳密 lerp、回転 3x3 は成分 lerp — 1/60s の姿勢差では非直交化は不可視。
-// render-only なので float 誤差は sim/hash に無関係
+// 前 tick → 現 tick のワールド行列を成分 lerp する (M36b 描画補間)。render-only
 XMFLOAT4X4 LerpWorld(const XMFLOAT4X4& a, const XMFLOAT4X4& b, float t)
 {
     XMFLOAT4X4 o;
@@ -277,18 +273,9 @@ XMFLOAT4X4 LerpWorld(const XMFLOAT4X4& a, const XMFLOAT4X4& b, float t)
     return o;
 }
 
-// 車輪の見た目 (M60i)。**描画専用の合成で、ワールドハッシュは 1 バイトも増えない**。
-// ソルバは車輪の LocalTransform を書かない (書くとハッシュ対象が増える) ので、
-// 転がり・切れ角・サスの伸縮は出力フィールドを読んでここで絵にするしかない
-// — ラグドールのボーンパレット (M60g1) とまったく同じ「決定論の面積を広げない」判断。
-//
-// エンティティの**ローカル空間**で ①車軸 (ローカル X) まわりに転がし ②切れ角ぶん
-// ローカル Y まわりに回し ③サスの伸びぶんローカル -Y へ下げる、の順に掛ける。
-// 車輪の取り付け点は「サスの上端」なので、③が無いと車輪が宙に浮いて見える。
-//
-// ★ローカル空間 = **スケールが掛かる前**。したがって非一様スケールの車輪は回すと歪む
-//   (v1 の制限。車輪の寸法は Wheel の radius が正本なので、メッシュ側に焼くのが本筋)。
-// ★**子エンティティへは伝播しない** — 車輪メッシュは車輪エンティティ自身に置くこと。
+// 車輪の見た目 (M60i)。描画専用の合成 (ソルバは車輪の LocalTransform を書かない = ハッシュ対象を増やさない)。
+// ローカル空間で ①車軸 (X) まわりに転がし ②切れ角ぶん Y まわりに回し ③サスの伸びぶん -Y へ下げる。
+// 制限: 非一様スケールの車輪は回すと歪む。子エンティティへは伝播しない (メッシュは車輪エンティティ自身に置く)
 XMFLOAT4X4 ApplyWheelVisual(const XMFLOAT4X4& world, const WheelComponent& wc)
 {
     const XMMATRIX m = XMMatrixRotationX(wc.rotationAngle) * XMMatrixRotationY(wc.steerAngle)
@@ -341,11 +328,8 @@ XMFLOAT4X4 ComputeDirectionalLightVP(const XMFLOAT3& lightDir, const XMFLOAT3& s
 }
 
 // スポットライトの view-proj (M54c、行ベクトル規約 world*view*proj)。戻り値は非転置。
-// 円錐をちょうど包む透視 1 面。fov は外角の 2 倍 + 余白 —
-// ★余白が要る理由: 3x3 PCF はタイル境界の外へタップを伸ばす。円錐の縁が
-//   ぴったり枠に接していると、縁だけ「タイル外 = 影なし」に落ちて輪郭が硬くなる。
-// near は 0.05 固定 (これ以上手前は減衰式でもほぼ寄与しない)、far は減衰半径。
-// far を range に合わせるのは深度精度のため — シーン全体に合わせると近傍が潰れる。
+// 円錐を包む透視 1 面。fov = 外角の 2 倍 + 余白 (3x3 PCF がタイル境界の外へタップを伸ばすぶん)。
+// near は 0.05 固定、far は減衰半径 (深度精度のため)
 XMFLOAT4X4 ComputeSpotLightVP(const XMFLOAT3& position, const XMFLOAT3& direction, float cosOuter,
                               float range)
 {
@@ -369,9 +353,8 @@ XMFLOAT4X4 ComputeSpotLightVP(const XMFLOAT3& position, const XMFLOAT3& directio
 }
 
 // D3D cubemap 面順 (+X,-X,+Y,-Y,+Z,-Z) の forward/up 基底 (M54d)。
-// **EnvMapBaker.cpp の kFaces と同一表を意図的に複製している** — あちらは IBL ベイクの
-// 匿名 namespace にあり、公開すると「環境マップの都合」がシャドウ側の依存になる。
-// HLSL 側 common.hlsli の CubeFaceIndex もこの順番。3 者がずれると絵は出るが合わない
+// ★EnvMapBaker.cpp の kFaces (意図的な複製) と common.hlsli の CubeFaceIndex も同じ順。
+//   3 者がずれると絵は出るが合わない
 struct CubeFaceBasis {
     XMFLOAT3 forward;
     XMFLOAT3 up;
@@ -386,11 +369,8 @@ constexpr CubeFaceBasis kCubeFaces[6] = {
 };
 
 // 点光源 1 面ぶんの lightViewProj (M54d)。face は kCubeFaces の添字。
-// ★fov はちょうど 90 度ではなく「タイル境界に PCF 用の余白を marginTexels 取る」ぶんだけ
-//   広い。CubeFaceIndex はちょうど 90 度で面を切り替えるので、90 度で焼くと境界画素の
-//   3x3 タップがタイルの外へ出る → SampleShadowAtlas の clamp が働いて自分の深度でなく
-//   縁の深度を舐め、面の継ぎ目に沿って影の線が走る。tan(fov/2) を 1+2m/S にすると
-//   90 度境界がタイル内側 m テクセルへ寄る (実測 S=1024 / m=2 で継ぎ目が消える)
+// ★fov は 90 度より PCF 用の余白 (kMarginTexels) ぶん広い: tan(fov/2) = 1 + 2m/S。
+//   ちょうど 90 度で焼くと、面の継ぎ目に沿って影の線が走る
 XMFLOAT4X4 ComputePointLightFaceVP(const XMFLOAT3& position, int face, float range, int tileSize)
 {
     const CubeFaceBasis& b = kCubeFaces[(face < 0 || face > 5) ? 0 : face];
@@ -408,11 +388,10 @@ XMFLOAT4X4 ComputePointLightFaceVP(const XMFLOAT3& position, int face, float ran
     return out;
 }
 
-// CSM のカスケード VP 列 (M38d)。カメラの部分フラスタム 8 隅をライトビューへ射影して
-// フィットした ortho を作る。practical split (λ=0.5)、影距離は kShadowMaxDist まで。
-// テクセルスナップで安定化。ライト方向のキャスター (フラスタム外) を拾うため
-// 近平面はシーン AABB のライト空間 z まで引き戻す。
-// 非 perspective (エディタ Ortho ビュー) は従来のシーン全体フィットを全カスケードに複製。
+// CSM のカスケード VP 列 (M38d)。カメラの部分フラスタム 8 隅をライトビューへ射影してフィットした ortho を作る。
+// practical split (λ=0.5)、影距離は kShadowMaxDist まで。テクセルスナップで安定化し、
+// 近平面はシーン AABB のライト空間 z まで引き戻す (フラスタム外のキャスターを拾う)。
+// 非 perspective (エディタ Ortho ビュー) はシーン全体フィットを全カスケードに複製
 constexpr float kShadowMaxDist = 60.0f;
 
 void ComputeCascadeVPs(const XMFLOAT3& lightDir, const XMFLOAT3& sceneMin,
@@ -420,8 +399,7 @@ void ComputeCascadeVPs(const XMFLOAT3& lightDir, const XMFLOAT3& sceneMin,
                        XMFLOAT4X4* outVPs, float* outSplits, int count)
 {
     const XMMATRIX camView = XMLoadFloat4x4(&view.view);
-    // M55b: カスケードのフィットは非ジッタ側で行う。ジッタ付きだとカメラフラスタムの
-    // 8 隅がサブピクセル分毎フレーム動き、テクセルスナップで殺したはずの影の揺れが戻る
+    // M55b: ★フィットは非ジッタ側で行う (ジッタ付きだとテクセルスナップで殺した影の揺れが戻る)
     const XMMATRIX camProj = XMLoadFloat4x4(&view.projNoJitter);
     XMFLOAT4X4 pj;
     XMStoreFloat4x4(&pj, camProj);
@@ -599,7 +577,7 @@ void CollectEnvironment(World& world, RenderView& view)
             view.skyTop = { sb->topColor.x, sb->topColor.y, sb->topColor.z };
             view.skyHorizon = { sb->horizonColor.x, sb->horizonColor.y, sb->horizonColor.z };
             view.skyBottom = { sb->bottomColor.x, sb->bottomColor.y, sb->bottomColor.z };
-            // 2026-09-14: 星空と環境光の切り離し (純パススルー。丸めは SkyboxPass / IBL の判定側)
+            // 星空と環境光の切り離し (純パススルー。丸めは SkyboxPass / IBL の判定側)
             view.skyStarDensity = sb->starDensity;
             view.skyStarBrightness = sb->starBrightness;
             view.skyStarTwinkle = sb->starTwinkle;
@@ -790,12 +768,9 @@ bool RenderSystem::Render(World& world, GraphicsDevice& device, IRenderPath& pat
 
     queue_.Sort();
     path.Render(device, f.view, queue_, f.lights, resources, shaders);
-    // M55d: 画面速度 (GBuffer RT4) はパスが所有する — 描いた後でないと SRV が無い。
-    // TAA (ポスプロ) がこの後で読む。Forward は null = TAA は自然に不成立になる
+    // M55d: 画面速度 (GBuffer RT4) はパスが所有する (描いた後でないと SRV が無い)。Forward は null = TAA 不成立
     f.view.velocitySRV = path.VelocitySRV();
-    // M56c: HZB の GPU 時間を写す。Forward は既定の 0 を返すので、パスを切り替えると
-    // 行が消えるのではなく 0.000 ms になる (「計っていない」と「速い」の区別は
-    // ProfilerWindow が hzbDebugMip で行を出し分けることで付けている)
+    // M56c: HZB の GPU 時間を写す。Forward は 0 を返す
     hzbGpuMs_ = path.HzbGpuMs();
     ssrGpuMs_ = path.SsrGpuMs(); // M56d (同上)
     gbufferGpuMs_ = path.GbufferGpuMs();             // M90a (同上)
@@ -848,9 +823,8 @@ void RenderSystem::BeginView(GraphicsDevice& device, ShaderManager& shaders, con
     view.depthSRV = target.depthSRV;       // M42a: null なら深度読み系効果は自然無効
     view.dsvReadOnly = target.dsvReadOnly;
 
-    // シーン + パーティクルを HDR 中間 (R16F, color のみ) へ描き、最後にトーンマップ解決で
-    // target.rtv へ書く。depth は target.dsv を共有するため、解決後にエディタが重ねる
-    // ギズモ/線 (rt_.DSV() 利用) の深度テストはそのまま成立する。
+    // シーン + パーティクルを HDR 中間 (R16F, color のみ) へ描き、最後にトーンマップ解決で target.rtv へ書く。
+    // depth は target.dsv を共有する (解決後にエディタが重ねるギズモ/線の深度テストが成立する)
     if (!postFx_.IsReady()) {
         postFx_.Init(device, shaders);
     }
@@ -880,9 +854,8 @@ void RenderSystem::ResolveCamera(World& world, const CameraOverride* cameraOverr
     if (cameraOverride) {
         view.view = cameraOverride->view;
         if (cameraOverride->hasProj) {
-            // M55b: 呼び出し側 (SceneView) が既に組んである行列をそのまま使う。
-            // ここで組み直すと Ortho トグルが描画へ届かず、ギズモ/ピッキングの行列
-            // (SceneViewWindow::lastProj_) と食い違ったままになる
+            // M55b: 呼び出し側 (SceneView) が組んだ行列をそのまま使う
+            // (組み直すと Ortho トグルが届かず、ギズモ/ピッキングの行列と食い違う)
             view.proj = cameraOverride->proj;
         } else {
             const XMMATRIX p = XMMatrixPerspectiveFovLH(
@@ -961,15 +934,11 @@ void RenderSystem::DecideTaaAndFroxel(World& world, IRenderPath& path, const Fra
     bool& froxelOn = f.froxelOn;
     FroxelSettings& effectiveFroxel = f.effectiveFroxel;
     // ---- M55b: カメラジッタの一元化 ----
-    // 射影の組み立ては上の 2 経路 (CameraOverride / シーンカメラ) に分かれているが、
-    // ジッタを載せるのは **ここ 1 箇所だけ**。projNoJitter が「ジッタ前」の正本で、
-    // 再投影 (prevVP_ の保存 / モーションブラー / RT テンポラル)、シャドウのカスケード
-    // フィット、視錐台カリング、太陽の画面位置はすべてそちらを読む
-    // (混ぜると「カメラが毎フレーム半ピクセル動いた」ことになり履歴が毎回外れる)。
-    // viewKey==0 (AssetPreview) は履歴も TAA も持たないので常に非ジッタ。
+    // ★ジッタを載せるのはここ 1 箇所だけ。projNoJitter が「ジッタ前」の正本で、再投影・カスケードの
+    //   フィット・視錐台カリング・太陽の画面位置はすべてそちらを読む (混ぜると履歴が毎回外れる)。
+    // viewKey==0 (AssetPreview) は常に非ジッタ
     view.projNoJitter = view.proj;
-    // ワールド追従 UI 用: 補間済みカメラのジッタ無し view×proj を公開 (UIRenderer が
-    // この Render の直後に読む)。ジッタ入りを渡すと UI が毎フレーム半ピクセル揺れる
+    // ワールド追従 UI 用: 補間済みカメラのジッタ無し view×proj を公開 (UIRenderer がこの Render の直後に読む)
     lastCamValid = cameraFound;
     if (cameraFound) {
         XMStoreFloat4x4(&lastViewProjNoJitter,
@@ -978,11 +947,9 @@ void RenderSystem::DecideTaaAndFroxel(World& world, IRenderPath& path, const Fra
     view.viewKey = target.viewKey; // M55d: TAA の履歴スロット
     view.viewFrameIndex = (target.viewKey < 4) ? viewSerial_[target.viewKey] : 0u;
     // ---- M55d: TAA の有効判定 ----
-    // ★ジッタと TAA は**必ず同じ条件**で on/off する。TAA 抜きでジッタだけ載せると
-    //   画面が毎フレーム半ピクセル揺れるだけになるので、「velocity を書かないパス
-    //   (Forward)」「HDR 配管なし」「AssetPreview」はジッタごと落とす。
-    // 設定の出所はポスプロと同じ規則 (グローバル設定 → シーンカメラの CameraPostFx で上書き)
-    // だが、判定はマージ (Resolve 直前) より前に要るのでここで先に引く
+    // ★ジッタと TAA は必ず同じ条件で on/off する (Forward / HDR 配管なし / AssetPreview はジッタごと落とす)。
+    // 設定の出所はポスプロと同じ規則 (グローバル設定 → シーンカメラの CameraPostFx で上書き)。
+    // 判定はマージ (Resolve 直前) より前に要るので、ここで先に引く
     {
         bool taaOn = postFxSettings.taaOn != 0;
         if (!cameraOverride && !camEntity.IsNull()) {
@@ -996,11 +963,8 @@ void RenderSystem::DecideTaaAndFroxel(World& world, IRenderPath& path, const Fra
             ? 1 : 0;
     }
     // ---- M57c: フロクセルの有効判定とパラメータ ----
-    // 設定の出所は TAA / ポスプロと同じ規則 (グローバル設定 → シーンカメラの
-    // CameraPostFx があればそちらが勝つ)。**判定だけここで先に引く** — 実際の
-    // ディスパッチはシャドウアトラスと環境の収集が終わったあと (path.Render の直前)。
-    // ★SceneView のエディタカメラ (CameraOverride) には CameraPostFx が効かない
-    //   規約なので、そちらは --froxel / Rendering メニューのグローバル設定だけで動く
+    // 設定の出所は TAA と同じ規則。判定だけここで先に引く (ディスパッチは path.Render の直前)。
+    // SceneView のエディタカメラ (CameraOverride) には CameraPostFx が効かない = グローバル設定だけで動く
     froxelOn = enableFroxel;
     effectiveFroxel = froxelSettings;
     if (!cameraOverride && !camEntity.IsNull()) {
@@ -1040,8 +1004,7 @@ void RenderSystem::CollectLights(World& world, FrameContext& f)
     const bool cullEnabled = f.cullEnabled;
     if (cullEnabled) {
         XMFLOAT4X4 vp;
-        // M55b: カリングは非ジッタ側。サブピクセルで可視判定が反転すると
-        // 境界の物体がフレーム毎に出入りして TAA の履歴に穴が空く
+        // M55b: カリングは非ジッタ側 (境界の物体がフレーム毎に出入りすると TAA の履歴に穴が空く)
         XMStoreFloat4x4(&vp, XMLoadFloat4x4(&view.view) * XMLoadFloat4x4(&view.projNoJitter));
         frustum = BuildFrustum(vp);
     }
@@ -1087,9 +1050,7 @@ void RenderSystem::CollectLights(World& world, FrameContext& f)
     view.cullFrustum = f.frustumDrop ? &f.cullFrustum : nullptr; // CPU / GPU パーティクル・VFX が描画だけを落とす判定に使う
 
     // ---- ライト (Directional/Point/Spot) ----
-    // M54b: ここは候補を集めるだけで、カリング / 決定論ソート / 上限 kMaxLights の適用は
-    // LightSelection.cpp の純関数が行う (M54c のシャドウアトラスが「影を投げるライトの列」の
-    // frame 間安定性を要求するため、順序を決める場所を 1 箇所に閉じた)。
+    // M54b: ここは候補を集めるだけ。カリング / 決定論ソート / 上限 kMaxLights は LightSelection.cpp の純関数
     {
         const ComponentTypeId req[] = { LightComponent::sTypeId, WorldMatrixComponent::sTypeId };
         bool ambientSet = false;
@@ -1121,7 +1082,7 @@ void RenderSystem::CollectLights(World& world, FrameContext& f)
                 g.cosOuter = std::cos(XMConvertToRadians(l->spotOuterDeg));
                 if (!ambientSet) {
                     // アンビエントは最初のライトの値を全体に使う (M38a: リニアへ)。
-                    // ★選別後の先頭ではなく**走査順の先頭** — 選別の順に替えると ambient の出どころが変わり絵が動く
+                    // ★選別後の先頭ではなく走査順の先頭 — 選別の順に替えると ambient の出どころが変わり絵が動く
                     lights.ambient = SrgbToLinear(l->ambient);
                     ambientSet = true;
                 }
@@ -1133,8 +1094,7 @@ void RenderSystem::CollectLights(World& world, FrameContext& f)
         for (int i = 0; i < lightSelection.count; ++i) {
             lights.lights[i] = lightSelection.lights[i].light;
         }
-        // カリングで意図せずライトが消えていないかを目視するための 1 行。
-        // 毎フレーム出すとログが埋まるので、初めて見る組み合わせのときだけ出す
+        // カリングでライトが消えていないかを目視するための 1 行 (初めて見る組み合わせのときだけ出す)
         {
             auto pack = [](int v) { return static_cast<uint64_t>((std::min)((std::max)(v, 0), 0xFFFF)); };
             const uint64_t key = pack(lightSelection.count) | (pack(lightSelection.culled) << 16)
@@ -1178,7 +1138,7 @@ void RenderSystem::CollectDrawables(World& world, RenderResources& resources, co
     XMFLOAT3& sceneMax = f.sceneMax;
     bool& hasScene = f.hasScene;
     // ---- M55c: 「前フレームに実際に描いた world 行列」のストアを今フレームへ進める ----
-    // viewKey==0 (AssetPreview) は履歴を持たない = velocity は常に 0 に落ちる。
+    // viewKey==0 (AssetPreview) は履歴を持たない = velocity は常に 0。
     // viewSerial_ はこの Render の末尾で +1 されるので、ここでの値が「今フレームの通番」
     const uint32_t prevRenderKey = (target.viewKey > 0 && target.viewKey < 4) ? target.viewKey : 0u;
     PrevRenderWorldStore* prevRender = (prevRenderKey != 0) ? &prevRender_[prevRenderKey] : nullptr;
@@ -1233,13 +1193,8 @@ void RenderSystem::CollectDrawables(World& world, RenderResources& resources, co
     const bool rtAnyLane =
         rtDebugMode != rtdebug::kOff || enableRtGi || enableRtShadow || enableRtRefl; // M46b/f/g/h
     // ---- 地形 (M58c): メッシュとは別レーンで収集する ----
-    // TerrainComponent は kComponentNoHash = 描画専用。ここで作るのは
-    // 「可視チャンクの描画指示」だけで sim には 1 バイトも触れない。
-    // ★カメラが無いフレーム (cullEnabled==false) は収集しない — 視錐台がゼロ行列のままで
-    //   CullChunks に渡しても意味のある結果にならない (メッシュ側がカリングを
-    //   丸ごと飛ばしているのと同じ扱い)。
-    // ★assetsRoot が空 = AssetPreviewCache の専用 RenderSystem。サムネイルに地形を
-    //   混ぜないための元栓はここ 1 箇所 (「配線の 2 箇所目」で毎回漏れるところ)
+    // TerrainComponent は kComponentNoHash = 描画専用。カメラが無いフレームは収集しない。
+    // ★assetsRoot が空 = AssetPreviewCache の RenderSystem。サムネイルに地形を混ぜない元栓はここ 1 箇所
     terrainList_.items.clear();
     if (cullEnabled && !assetsRoot.empty()) {
         terrainSystem_.Collect(world, resources.meshes, resources.textures, assetsRoot,
@@ -1258,21 +1213,16 @@ void RenderSystem::CollectDrawables(World& world, RenderResources& resources, co
                 : 0.0f;
             terrainList_.items.push_back(it);
         }
-        // 近い順 (early-z が効く順)。比較規則の正本は TerrainPass.h の
-        // TerrainDrawOrderLess (規則 7 のタイブレークつき。TerrainSelfTest が検査する)
+        // 近い順 (early-z が効く順)。比較規則の正本は TerrainPass.h の TerrainDrawOrderLess
         std::sort(terrainList_.items.begin(), terrainList_.items.end(),
                   TerrainDrawOrderLess);
     }
     view.terrain = &terrainList_;
 
     // ---- デカール (M56a): メッシュとは別レーンで収集する (地形と同じ流儀) ----
-    // DecalComponent は kComponentNoHash = 描画専用。ここで作るのは「投影ボックス 1 個
-    // ぶんの描画指示」だけで sim には 1 バイトも触れない。
-    // 投影ボックス (単位立方体 [-0.5,0.5]^3 を world で変換した箱) が視錐台の外なら落とす。
-    // 箱の外の受け面は PS の OBB 判定が捨てるので、落としても絵は変わらない。
-    // ★AssetPreviewCache の専用 RenderSystem 用の元栓は要らない — プレビュー世界には
-    //   デカールが 1 個も居ないので、下の収集が空リストを作り view.decals が
-    //   「空 = 何もしない」に落ちる (地形は共有ワールドを見るので元栓が要った)
+    // DecalComponent は kComponentNoHash = 描画専用。投影ボックス (単位立方体 [-0.5,0.5]^3 を world で変換) が
+    // 視錐台の外なら落とす (箱の外の受け面は PS の OBB 判定が捨てるので絵は変わらない)。
+    // AssetPreview 用の元栓は要らない (プレビュー世界にデカールは居ない)
     decalList_.items.clear();
     int decalsCulled = 0;
     {
@@ -1311,9 +1261,8 @@ void RenderSystem::CollectDrawables(World& world, RenderResources& resources, co
                 it.texture = d->texture;
                 it.sortOrder = d->sortOrder;
                 it.sortKey = e.index; // 決定論キー (アーキタイプの並び順に依存しない)
-                // M56b: 強度は [0,1] に丸めてから渡す。**そのままハードウェアの
-                // ブレンド係数になる**ので、1 を超えると dst 側の係数 (1-src) が負に
-                // なって法線が反転する (Inspector のスライダは止めるがスクリプト経由は素通り)
+                // M56b: ★強度は [0,1] に丸めてから渡す。そのままハードウェアのブレンド係数になるので、
+                //   1 を超えると法線が反転する (スクリプト経由の値は素通りで来る)
                 it.normalTexture = d->normalTex;
                 it.normalStrength = DecalStrength01(d->normalStrength);
                 it.roughness = DecalStrength01(d->roughness);
@@ -1322,7 +1271,6 @@ void RenderSystem::CollectDrawables(World& world, RenderResources& resources, co
             }
         });
         // 比較規則の正本は RenderTypes.h の DecalDrawOrderLess
-        // (規則 7 のタイブレークつき。DecalSelfTest が検査する)
         std::sort(decalList_.items.begin(), decalList_.items.end(), DecalDrawOrderLess);
     }
     if (decalsCulled != 0) {
@@ -1498,8 +1446,7 @@ void RenderSystem::CollectDrawables(World& world, RenderResources& resources, co
     world.ForEachArchetype(req, [&](Archetype& arch) {
         const int mi = arch.FindTypeIndex(MeshRendererComponent::sTypeId);
         const int wi = arch.FindTypeIndex(WorldMatrixComponent::sTypeId);
-        // M60i: 車輪の見た目回転。**アーキタイプごとに 1 回引くだけ**なので、
-        // 車輪を持たないシーンは 1 命令も余計に走らない (存在ゲートと同じ効き)
+        // M60i: 車輪の見た目回転 (アーキタイプごとに 1 回引くだけ)
         const int whi = arch.FindTypeIndex(WheelComponent::sTypeId);
         // M80f: root proxy。dsi/fpi はそのエンティティ自身が Destructible/FracturePiece を
         // 持つ速い経路。`_cap` はどちらも持たない直子なので hi 経由で親 (Frag<i>) の
@@ -1549,8 +1496,7 @@ void RenderSystem::CollectDrawables(World& world, RenderResources& resources, co
                 }
             }
             if (whi >= 0) {
-                // 補間**後**に掛ける。補間の対象は sim が書いたワールド行列だけで、
-                // 出力フィールドから作る見た目はその上に載る
+                // 補間後に掛ける (補間の対象は sim が書いたワールド行列だけ)
                 worldMat = ApplyWheelVisual(
                     worldMat, *static_cast<const WheelComponent*>(arch.GetPtr(whi, row)));
             }
@@ -1683,10 +1629,8 @@ void RenderSystem::CollectDrawables(World& world, RenderResources& resources, co
         }
         // RT の適用範囲 (個別設定 → タグ規則 → 既定 OFF)。RT が off のフレームは引かない
         const RtScope rtScope = rtAnyLane ? ResolveRtScope(world, c.e, rtTagRules) : RtScope{};
-        // M46b: レイトレ用の収集はフラスタムカリングしない (画面外の物体も
-        // 反射や GI には効くため)。v1 制限: スキンメッシュ (CPU 頂点がバインドポーズ
-        // のままなので姿勢が反映できない) と半透明は BVH に入れない。
-        // 適用範囲が OFF の物も入れない (= 反射に映らず RT の影も落とさない)
+        // M46b: レイトレ用の収集はフラスタムカリングしない (画面外の物体も反射や GI に効く)。
+        // スキンメッシュと半透明、適用範囲が OFF の物は BVH に入れない (= 反射に映らず RT の影も落とさない)
         if (rtAnyLane && rtScope.inScene.on
             && world.GetComponent<SkinnedMeshComponent>(c.e) == nullptr) {
             const Material* rtMat = resources.materials.Get(c.material);
@@ -1757,10 +1701,8 @@ void RenderSystem::CollectDrawables(World& world, RenderResources& resources, co
         item.lod = c.lod;
         // RT が off のフレームは 1 固定 = G-Buffer が適用範囲の導入前とビット一致
         item.rtReceiver = (!rtAnyLane || rtScope.receiver.on) ? 1.0f : 0.0f;
-        // M55c: velocity 用に「前フレームに実際に描いた行列」を載せる。履歴が無い
-        // (初回 / リサイズ / 前フレームは視錐台の外だった / 生成直後) ときは現在値と
-        // 同値を入れる = 画面速度が厳密に 0 = カメラ再投影のみへ縮退する。
-        // Lookup は Record より先 (同じスロットを読んでから上書きする)
+        // M55c: velocity 用に「前フレームに実際に描いた行列」を載せる。履歴が無ければ現在値 (= 画面速度 0)。
+        // ★Lookup は Record より先 (同じスロットを読んでから上書きする)
         item.prevWorld = c.world;
         if (prevRender != nullptr && !outsideFrustum) {
             if (const XMFLOAT4X4* pr = prevRender->Lookup(c.e)) {
@@ -2137,10 +2079,8 @@ void RenderSystem::AllocateShadowAtlas(World& world, GraphicsDevice& device, Sha
     const XMFLOAT3& sceneMin = frame.sceneMin;
     const XMFLOAT3& sceneMax = frame.sceneMax;
     const bool hasScene = frame.hasScene;
-    // 枠は「M54b の決定論キーで並んだライト順に前詰め」= シーンが変わらなければ
-    // frame をまたいでも同じライトが同じ枠に落ちる (割当が揺れると影がポップする)。
-    // ★点光源は 6 枚を**連番**で取る — シェーダは shadowTile + 面番号で引くので、
-    //   途中に他のライトの枠が挟まると隣の深度を読んでしまう
+    // 枠は「M54b の決定論キーで並んだライト順に前詰め」(割当が揺れると影がポップする)。
+    // ★点光源は 6 枚を連番で取る (シェーダは shadowTile + 面番号で引く)
     view.shadowAtlasSRV = nullptr;
     view.shadowTileCount = 0;
     shadowAtlasFaceCulled_ = 0;
@@ -2164,9 +2104,7 @@ void RenderSystem::AllocateShadowAtlas(World& world, GraphicsDevice& device, Sha
             if (!shadowAtlas_.IsReady() && !shadowAtlas_.Init(device, shaders)) {
                 break;
             }
-            // ★入り切らないライトは break ではなく skip。6 枚要る点光源が入らなくても
-            //   後ろに並ぶ 1 枚のスポットはまだ入る。選別順に前詰めという規則は
-            //   保たれるので、割当は決定論のまま
+            // 入り切らないライトは break ではなく skip (後ろに並ぶ 1 枚のスポットはまだ入る)
             if (tileCount + faces > shadowAtlas_.TileCapacity()) {
                 continue;
             }
@@ -2177,8 +2115,7 @@ void RenderSystem::AllocateShadowAtlas(World& world, GraphicsDevice& device, Sha
                 tile.lightViewProj = (faces == 6)
                     ? ComputePointLightFaceVP(g.position, f, g.range, shadowAtlas_.TileSize())
                     : ComputeSpotLightVP(g.position, g.direction, g.cosOuter, g.range);
-                // 定数バイアスはラスタライザ側 (傾斜依存) を主役にしているので極小。
-                // 0 にすると自己遮蔽の縞が出る距離帯が残る (実測で詰めた値)
+                // 定数バイアスは極小 (主役はラスタライザ側の傾斜依存バイアス)。0 にすると自己遮蔽の縞が残る
                 tile.depthBias = 0.00015f;
                 tileFrustums[base + f] = BuildFrustum(tile.lightViewProj);
                 tileTouchesScene[base + f] = WorldAabbInFrustum(tileFrustums[base + f], sceneMin, sceneMax);
@@ -2276,10 +2213,7 @@ void RenderSystem::AllocateShadowAtlas(World& world, GraphicsDevice& device, Sha
             view.shadowTileCount = tileCount;
         }
         shadowAtlasFaceCulled_ = culledFaces;
-        // M54d: 割当の実測をログへ。ヘッドレス撮影では ProfilerWindow が見えないので、
-        // 「6 面が連番で取れたか / 面カリングが効いたか」はここでしか確認できない。
-        // M54b のライト選別ログと同じ「出たことのある組み合わせを 1 回ずつ」方式
-        // (SceneView と GameView で結果が食い違うと毎フレーム 2 行出続けるため)
+        // M54d: 割当をログへ (ヘッドレス撮影で確認できる唯一の口)。出たことのある組み合わせを 1 回ずつ
         if (tileCount > 0) {
             auto pack = [](int v) { return static_cast<uint64_t>(v & 0xFFFF); };
             const uint64_t key = pack(tileCount) | (pack(culledFaces) << 16)
@@ -2317,31 +2251,27 @@ void RenderSystem::PrepareEnvironment(World& world, GraphicsDevice& device, Shad
     view.occlusionBoxCollect = (cullDebug && view.occlusionEnabled != 0) ? 1 : 0; // --cull-debug: 隠れた物の枠も集める
     view.occlusionStatsWait = occlusionStatsWait ? 1 : 0;
     view.ssrEnabled = enableSsr ? 1 : 0;               // M56d (Deferred のみ消費)
-    // M56f: 焼いたプローブ束をそのまま指す (Deferred のみ消費)。ベイクした所有者が
-    // このポインタを立てるまで null = 1 命令も増えない。**トグルを設けていない**のは、
-    // 「焼いていない = 無い」で十分だから (焼く操作そのものが明示 opt-in)
+    // M56f: 焼いたプローブ束をそのまま指す (Deferred のみ消費)。トグルは無い (焼いていない = 無い)
     view.probes = reflectionProbes;
     // M40d: シーンカメラの CameraPostFx から SSAO パラメータ (override = エディタ視界は既定)
     if (!cameraOverride && !camEntity.IsNull()) {
         if (const auto* pfx = world.GetComponent<CameraPostFxComponent>(camEntity)) {
             view.ssaoRadius = pfx->ssaoRadius;
             view.ssaoIntensity = pfx->ssaoIntensity;
-            // M56d: SSR はグローバル設定をシーンカメラが上書きする (TAA と同じ規則)。
-            // SceneView (cameraOverride あり) はグローバル設定のまま = エディタ視界は不変
+            // M56d: SSR はグローバル設定をシーンカメラが上書きする (SceneView はグローバル設定のまま)
             view.ssrEnabled = pfx->ssrOn ? 1 : 0;
             view.ssrMaxRoughness = pfx->ssrMaxRoughness;
             view.ssrIntensity = pfx->ssrIntensity;
         }
     }
     CollectEnvironment(world, view); // M29d: Skybox/Fog を view に反映
-    // M38a: 環境の authored 色をリニアへ (CollectEnvironment 自体は純パススルーのまま =
-    // selftest 不変)。スカイ/フォグは HDR 中間に描かれ、トーンマップ後の OETF と対になる
+    // M38a: 環境の authored 色をリニアへ (CollectEnvironment 自体は純パススルーのまま)
     view.skyTop = SrgbToLinear(view.skyTop);
     view.skyHorizon = SrgbToLinear(view.skyHorizon);
     view.skyBottom = SrgbToLinear(view.skyBottom);
     view.fogColor = SrgbToLinear(view.fogColor);
     // M43a: 太陽 = 最初の平行光 (CSM の dirIdx と同じ規則)。色はリニア・強度込み。
-    // 平行光が無いシーンではインスキャッタ無効化 (黒い太陽へ lerp して暗転する事故を防ぐ)
+    // 平行光が無いシーンではインスキャッタを無効化する (黒い太陽へ lerp して暗転しない)
     {
         int sunIdx = -1;
         for (int i = 0; i < lights.count; ++i) {
@@ -2384,11 +2314,9 @@ void RenderSystem::PrepareEnvironment(World& world, GraphicsDevice& device, Shad
         }
         view.skyMode = ResolveSkyMode(view.skyMode, hasTexture, isCube);
     }
-    // M38c: スカイがあるなら IBL 環境マップを取得 (初回のみ GPU ベイク、以後キャッシュ)。
-    // gradient も同じベイクに通す — シェーダ側は「IBL on/off」の 2 択で済む。
-    // ベイクは RT/シェーダ状態を触るが、この後の path.Render が全て再設定するので安全
-    // 2026-09-14: Skybox.lighting = 0 なら焼かない = IBL の SRV が null のまま = 各パスは定数アンビエントへ
-    //   落ちる (ForwardPath / DeferredPath / SsrPass の判定はどれも「3 枚そろったら IBL」の 1 本)
+    // M38c: スカイがあるなら IBL 環境マップを取得 (初回のみ GPU ベイク、以後キャッシュ。gradient も同じベイク)。
+    // ベイクは RT/シェーダ状態を触るが、この後の path.Render が全て再設定する。
+    // Skybox.lighting = 0 なら焼かない = IBL の SRV が null のまま = 各パスは定数アンビエントへ落ちる
     const bool skyLights = (view.skyLighting != 0);
     if ((view.skyMode == 1 || view.skyMode == 2) && view.skyCubemap != nullptr && skyLights) {
         const bool isPano = (view.skyMode == 2);
@@ -2407,8 +2335,7 @@ void RenderSystem::PrepareEnvironment(World& world, GraphicsDevice& device, Shad
         view.iblSpecMips = em.specMips;
     }
     // M44d: 前フレームの viewProj / カメラ位置 (viewKey 毎)。初フレーム/リサイズは invalid。
-    // モーションブラー (ポスプロ) と RT のテンポラル再投影 (M46d) の共通の出所なので、
-    // path.Render より前で埋める
+    // モーションブラーと RT のテンポラル再投影の共通の出所なので、path.Render より前で埋める
     if (target.viewKey > 0 && target.viewKey < 4) {
         const PrevViewProj& p = prevVP_[target.viewKey];
         if (p.valid && p.w == target.width && p.h == target.height) {
@@ -2424,18 +2351,15 @@ void RenderSystem::UpdateRtScene(GraphicsDevice& device, ShaderManager& shaders,
                                  const FrameTarget& target, FrameContext& f)
 {
     RenderView& view = f.view;
-    // M46b: レイトレ用シーン (BLAS 連結 + TLAS + インスタンス) を GPU へ。
-    // デバッグ表示・GI 合成・RT 影のどれも off なら収集自体が空なので、
-    // この節はまるごと従来経路と同じになる
+    // M46b: レイトレ用シーン (BLAS 連結 + TLAS + インスタンス) を GPU へ。RT が全部 off なら収集自体が空
     if ((rtDebugMode != rtdebug::kOff || enableRtGi || enableRtShadow || enableRtRefl)
         && !rtInstances_.empty()) {
         if (!rtPasses_.IsReady()) {
             rtPasses_.Init(device, shaders);
         }
         rtScene_.Init(device);
-        // M67f: クラス上書き (--rt-class-override / チューニング UI) は**インスタンスを
-        // 組むこの 1 か所**で効かせる。デバッグ 13 (一次ヒットのクラス色) も同じ
-        // RtInstance を読むので、上書きした瞬間に画面全体が 1 色になるのが期待どおり
+        // M67f: クラス上書き (--rt-class-override / チューニング UI) はインスタンスを組むこの 1 か所で効かせる
+        // (デバッグ 13 も同じ RtInstance を読むので、上書きすると画面全体が 1 色になる)
         rtScene_.Update(rtInstances_, resources, rtReflRestirParams.classOverride);
         if (rtPasses_.IsReady() && rtScene_.Bindings().IsValid()) {
             view.rtDebugMode = rtDebugMode;
@@ -2455,34 +2379,22 @@ void RenderSystem::UpdateRtScene(GraphicsDevice& device, ShaderManager& shaders,
             view.rtFreezeSeed = rtFreezeSeed ? 1 : 0;
             // M46f: 最終画像への合成 (ライトパスの拡散環境項を GI で置換)
             view.rtGiEnabled = enableRtGi ? 1 : 0;
-            // M46g: 平行光のシャドウ係数を CSM でなくレイトレの可視率で作る。
-            // 「Shadows」トグルは影全体の元栓なので、off なら RT 影も出さない
+            // M46g: 平行光のシャドウ係数をレイトレの可視率で作る (「Shadows」トグルが off なら RT 影も出さない)
             view.rtShadowEnabled = (enableRtShadow && enableShadows) ? 1 : 0;
             // M46h: スペキュラ環境項をレイトレ反射で置換
             view.rtReflEnabled = enableRtRefl ? 1 : 0;
-            // M67d: ReSTIR。デバッグ 12 (reservoir の M) / 14 (反射像側のクラス) は
-            // reservoir そのものを映すので、トグルが off でも強制的に立てる。
-            // ★条件の出所は RtRestirEffective() 1 本 (M67h) — エディタのチューニング UI も
-            //   同じ関数で有効/無効を決める
+            // M67d: ReSTIR。条件の出所は RtRestirEffective() 1 本 (デバッグ 12 / 14 はトグル off でも立てる)
             view.rtReflRestir = RtRestirEffective() ? 1 : 0;
             view.rtReflRestirParams = rtReflRestirParams;
-            // 合成は split-sum なので環境 BRDF LUT (t7) が要る。IBL は「スカイがある」
-            // ことが条件だが LUT 自体はスカイに依らない純関数なので、スカイ無しの
-            // シーンでも反射のためにベイクしておく。irradiance/prefiltered は
-            // null のままなので pf.iblEnabled は false に留まる = IBL は有効化されない
+            // 合成は split-sum なので環境 BRDF LUT (t7) が要る。スカイ無しのシーンでも LUT だけは焼く
+            // (irradiance/prefiltered は null のまま = IBL は有効化されない)
             if (enableRtRefl && view.iblBrdfLut == nullptr) {
                 view.iblBrdfLut = envBaker_.GetBrdfLut(device, shaders);
             }
         }
     }
-    // M56d: SSR も split-sum なので環境 BRDF LUT が要る。RT 反射 (すぐ上) と同じ理屈で、
-    // **スカイの無いシーンでも LUT だけは焼く** — LUT はスカイに依らない純関数で、
-    // irradiance / prefiltered は null のままなので pf.iblEnabled は false に留まる。
-    // ★これを忘れると LUT が null → SampleLevel が 0 を返す → 環境 BRDF が 0 →
-    //   **SSR を on にしても絵が 1 ピクセルも変わらない** (--render-demo にはスカイが無い)
-    // M56f: 反射プローブも split-sum で合成する = 同じ理由で LUT が要る。
-    // ★これを忘れると「プローブを焼いたのに絵が 1 画素も変わらない」になる
-    //   (--render-demo にはスカイが無いので LUT が誰にも焼かれない)
+    // M56d / M56f: SSR と反射プローブも split-sum なので、スカイの無いシーンでも LUT だけは焼く。
+    // ★忘れると LUT が null → 環境 BRDF が 0 → on にしても絵が 1 画素も変わらない
     if ((view.ssrEnabled != 0 || (view.probes != nullptr && view.probes->count > 0))
         && view.iblBrdfLut == nullptr) {
         view.iblBrdfLut = envBaker_.GetBrdfLut(device, shaders);
@@ -2497,8 +2409,8 @@ void RenderSystem::UpdateFroxel(GraphicsDevice& device, ShaderManager& shaders, 
     SceneLightData& lights = f.lights;
     FroxelSettings& effectiveFroxel = f.effectiveFroxel;
     // M96: 場だけのモード。カメラ (または Scene View のグローバル設定) のフロクセルが off でも、霧を出す autoFroxel の
-    // Volume があればフロクセルを回し、Volume の霧だけを足す。ユーザー設定は書き換えず、このフレームの実効値だけ決める。
-    // Volume の束 (view.disturbanceVolumes) は Decide より後に作られるので、判定はここ
+    // Volume があれば回して Volume の霧だけを足す (ユーザー設定は書き換えず、このフレームの実効値だけ決める)。
+    // ★Volume の束 (view.disturbanceVolumes) は Decide より後に作られるので、判定はここ
     const bool fieldOnly = !f.froxelOn && f.cameraFound && view.disturbanceVolumes != nullptr
         && view.disturbanceVolumes->wantsAutoFroxel;
     if (fieldOnly) {
@@ -2512,24 +2424,18 @@ void RenderSystem::UpdateFroxel(GraphicsDevice& device, ShaderManager& shaders, 
                      static_cast<unsigned>(target.viewKey));
     }
     const bool froxelOn = f.froxelOn || fieldOnly;
-    // ★置き場所はここしかない: 上流に CollectEnvironment (高度フォグのパラメータ) と
-    //   シャドウアトラス (SampleShadowAtlas の入力) が要り、下流の path.Render より
-    //   前でないと消費側 (光パス) が積分結果を読めない。
-    // ★**積分が走らなかったフレームは SRV が null のまま** =
-    //   光パス側のゲートで ApplyFog へ落ちる (正射影ビュー / シェーダ未ロードなど)
+    // ★置き場所はここ: CollectEnvironment とシャドウアトラスの後、path.Render の前。
+    // 積分が走らなかったフレームは SRV が null のまま = 光パス側のゲートで ApplyFog へ落ちる
     if (froxelOn && (froxelPass_.IsReady() || froxelPass_.Init(device, shaders))) {
         view.froxelSRV = froxelPass_.Render(device, shaders, view, lights, effectiveFroxel);
         view.froxelNearZ = froxelPass_.GridNearZ();
         view.froxelFarZ = froxelPass_.GridFarZ();
         view.froxelSlices = froxelPass_.GridSliceCount();
         // 「そのビューの N 回目の描画」= 決定的撮影モードでは frame 番号と一致する
-        // (viewSerial_ はこの Render の末尾で +1 される = ここでの値が今フレームの通番)
         const uint32_t serial = (target.viewKey < 4) ? viewSerial_[target.viewKey] : 0u;
         if (froxelDumpFrame >= 0 && static_cast<uint32_t>(froxelDumpFrame) == serial) {
             froxelPass_.DebugDumpAB(device, shaders, view, lights, effectiveFroxel);
-            // DebugDumpAB は検査のために注入をもう 2 回走らせてボリュームを塗り替える。
-            // その状態の scatter_ を積分し直さないまま光パスへ渡すと「ダンプした
-            // フレームだけ絵が違う」になるので、確定した設定でもう一度回して戻す
+            // DebugDumpAB は注入をもう 2 回走らせてボリュームを塗り替えるので、確定した設定でもう一度回して戻す
             view.froxelSRV = froxelPass_.Render(device, shaders, view, lights, effectiveFroxel);
         }
     }
@@ -2624,8 +2530,7 @@ void RenderSystem::UpdateDisturbanceVolumes(World& world, GraphicsDevice& device
 void RenderSystem::UpdateAcousticVolume(GraphicsDevice& device, const FrameTarget& target, FrameContext& f)
 {
     RenderView& view = f.view;
-    // ★三重のゲート: ポインタが null / ボリュームが無い / 一度も光っていない、の
-    //   どれかなら SRV は null のまま = 既存の絵は 1 ビットも動かない
+    // 三重のゲート: ポインタが null / ボリュームが無い / 一度も光っていない、のどれかなら SRV は null のまま
     acousticSupplied_ = false;
     if (acousticField != nullptr && acousticField->HasVolume() && acousticField->VisualActive()) {
         const AcousticGridDesc& ag = acousticField->Grid();
@@ -2643,22 +2548,18 @@ void RenderSystem::UpdateAcousticVolume(GraphicsDevice& device, const FrameTarge
                 view.acousticGridMin[1] = ag.minY;
                 view.acousticGridMin[2] = ag.minZ;
                 // 1 / (dim * cellSize) = ワールド差分をテクスチャ座標 [0,1] へ写す係数。
-                // ★**dim を掛けるのが要点** — cellSize だけで割るとセル単位の座標になる
+                // ★dim を掛けるのが要点 — cellSize だけで割るとセル単位の座標になる
                 view.acousticInvSize[0] = 1.0f / (static_cast<float>(ag.dimX) * ag.cellSize);
                 view.acousticInvSize[1] = 1.0f / (static_cast<float>(ag.dimY) * ag.cellSize);
                 view.acousticInvSize[2] = 1.0f / (static_cast<float>(ag.dimZ) * ag.cellSize);
-                // M65h: ボリューム側の明るさ (glowIntensity) と全体係数の積。
-                // 既定はどちらも 1.0 = 既存の絵と 1 ビットも変わらない
+                // M65h: ボリューム側の明るさ (glowIntensity) と全体係数の積
                 view.acousticIntensity = acousticIntensity * acousticField->GlowIntensity();
-                // 強い残光に面の色を混ぜる割合。既定 0 = 既存の絵と 1 ビットも変わらない
+                // 強い残光に面の色を混ぜる割合 (既定 0)
                 view.acousticAlbedoMix = acousticField->GlowAlbedoMix();
-                // 閉セルは波が絶対に訪れない = 壁面の残光は開セル側にしかない。
-                // 法線方向へ 0.75 セル押し出して開セル側を引くのが
-                // 「壁に当たった面だけが光る」の正体 (計画 判断 5)
+                // 壁面の残光は開セル側にしかないので、法線方向へ 0.75 セル押し出して開セル側を引く
                 view.acousticNormalPush = 0.75f * ag.cellSize;
                 acousticSupplied_ = true;
-                // 2026-09-12「描画だけ円」: 見通しビットと波の表。マスクの転送に失敗したら
-                // SRV が null のまま = 従来 (残光だけ) の絵に静かに戻る
+                // 「描画だけ円」: 見通しビットと波の表。マスクの転送に失敗したら SRV が null = 残光だけの絵に戻る
                 const std::vector<uint32_t>& front = acousticField->FrontMask();
                 if (acousticFront && acousticField->FrontActive()
                     && static_cast<int64_t>(front.size()) == ag.CellCount()
@@ -2723,23 +2624,19 @@ void RenderSystem::DrawParticlesAndVfx(World& world, GraphicsDevice& device, Sha
             sprite2dPass_.Render(device, shaders, resources.textures, resources.materials, sprites, view.view, view.proj, view.dsv);
         }
     }
-    // VFX (M29c): Sprite/Trail/TextMesh をメッシュ (不透明+透明) の後・パーティクルの前に
-    // 重ねる。HDR 中間へ描かれ postfx を通る。RT はパスがバインドしたまま
+    // VFX (M29c): Sprite/Trail/TextMesh をメッシュの後・パーティクルの前に重ねる (HDR 中間へ描く)
     if (vfx) {
         vfx->Render(world, device, shaders, resources, view);
     }
 
-    // M63d: パーティクルへライトを渡す。**パスの外で描かれる**ので forward_lit /
-    // deferred_light が使う CB には相乗りできず、RenderView 経由が唯一の口になる。
-    // ★ここで初めて配線するのは、パーティクル (と VFX) より前を 1 行も変えないため。
-    //   非所有ポインタなので lights の寿命 (この関数のローカル) より長生きしない
+    // M63d: パーティクルへライトを渡す (パスの外で描かれるので RenderView 経由が唯一の口)。
+    // 非所有ポインタ = lights の寿命 (この関数のローカル) より長生きさせない
     view.lights = &lights;
 
     // パーティクルは常に Forward 後段 (どのレンダリングパスでも共通)。HDR 中間へ加算される
     distortionActive = false;
     if (particles) {
-        // M42d: blendMode=2 (distortion) のエミッタが存在するときだけ歪みバッファを
-        // クリアして配線する (HDR 経路限定。バッファ未使用フレームのクリアコストを避ける)
+        // M42d: blendMode=2 (distortion) のエミッタが存在するときだけ歪みバッファをクリアして配線する (HDR 経路限定)
         if (hdr != nullptr && hdr->distort.IsValid()) {
             const ComponentTypeId req2[] = { ParticleEmitterComponent::sTypeId };
             bool hasDistortion = false;
@@ -2761,17 +2658,15 @@ void RenderSystem::DrawParticlesAndVfx(World& world, GraphicsDevice& device, Sha
                 distortionActive = true;
             }
         }
-        // M42a: パーティクル系は深度書込みしない (WriteMask=ZERO) ので read-only DSV に
-        // 差し替える。これで深度 SRV (view.depthSRV) との同時バインドが合法になり、
-        // ソフトパーティクル (M42b) 等が深度を読める。read-only ビューが無ければ従来どおり
+        // M42a: パーティクル系は深度を書かないので read-only DSV に差し替える
+        // (深度 SRV との同時バインドが合法になり、ソフトパーティクル等が深度を読める)
         if (view.dsvReadOnly != nullptr) {
             device.Context()->OMSetRenderTargets(1, &view.rtv, view.dsvReadOnly);
         }
         particles->Render(device, view, shaders, resources);
 
-        // M42e: GPU 深度衝突へシーンカメラの深度を供給する。次 tick の sim が使う =
-        // 衝突相手は前フレームの深度 (仕様)。SceneView エディタカメラ (cameraOverride) は
-        // 衝突源にしない — ゲームカメラの見た目だけが物理感を持つ
+        // M42e: GPU 深度衝突へシーンカメラの深度を供給する (衝突相手は前フレームの深度)。
+        // SceneView のエディタカメラは衝突源にしない
         if (!cameraOverride && view.depthSRV != nullptr) {
             particles->Gpu().SetSceneDepth(view.depthSRV, view.view, view.proj, view.width,
                                            view.height, view.nearZ, view.farZ);
@@ -2893,26 +2788,19 @@ void RenderSystem::ResolvePost(World& world, GraphicsDevice& device, ShaderManag
         if (!cameraOverride && feel.flashActive) {
             ApplyFeelPostFxPulse(effective, feel);
         }
-        // M44d: 前フレーム viewProj は path.Render 前に充填済み (view.prevViewProj)。
-        // SceneView (cameraOverride) はエディタ操作中のスミアが UX を阻害するため強制 off
+        // M44d: 前フレーム viewProj は path.Render 前に充填済み。SceneView はモーションブラーを強制 off
         if (cameraOverride) {
             effective.motionBlurIntensity = 0.0f;
         }
-        // M57d: フォグ三重計上の 3 つめを降ろす。ゴッドレイ (postfx_godray_mask/blur) は
-        // 「遮蔽マスクが空だけ」の**スクリーンスペース近似**で、フロクセルはその上位互換
-        // (深度を持つ全ての遮蔽物 + 局所ライト + シャドウアトラス) にあたる。
-        // 両方走らせると太陽まわりの散乱を 2 回足すことになるので、フロクセルが
-        // 実際に絵へ出たフレームだけ自動で降ろす。**ユーザー設定は書き換えない** —
-        // ここで潰すのは「このフレームで使う実効値」だけなので、froxel を切れば戻る
-        // ★条件に path.AppliesFroxel() が要る — 積分結果を読まないパスで SRV の有無だけで
-        //   判定すると「ゴッドレイだけ消えて霧が増えない」になる
+        // M57d: フロクセルが実際に絵へ出たフレームだけ、ゴッドレイを自動で降ろす (散乱の二重計上を避ける)。
+        // 潰すのはこのフレームの実効値だけで、ユーザー設定は書き換えない。
+        // ★条件に path.AppliesFroxel() が要る (SRV の有無だけだと「ゴッドレイだけ消えて霧が増えない」になる)
         // 場だけのモードはフロクセルに太陽の散乱が無い (Volume の霧だけ) ので降ろさない
         if (view.froxelSRV != nullptr && path.AppliesFroxel() && !view.froxelFieldOnly) {
             effective.godrayIntensity = 0.0f;
         }
-        // M44a: LUT の SRV 解決 (MaterialLibrary の GUID→パス解決と同じ流儀)。
-        // 未ロードなら遅延ロード — LUT はデータなので srgb=false (デコード禁止)。
-        // 解決できなければ lutSRV=null のまま = Resolve 側で強制 off
+        // M44a: LUT の SRV 解決。未ロードなら遅延ロード (★LUT はデータなので srgb=false)。
+        // 解決できなければ lutSRV=null = Resolve 側で強制 off
         if (effective.lutIntensity > 0.0f && !effective.lutTexture.IsNull()) {
             Texture* lut = resources.textures.Get(effective.lutTexture);
             if (!lut) {
@@ -3099,8 +2987,8 @@ void RenderSystem::ResolvePost(World& world, GraphicsDevice& device, ShaderManag
     }
     // M44d: 次フレームのモーションブラー用に viewProj を保存 (viewKey=0 = AssetPreview は対象外)。
     // M46d: カメラ位置と描画通番も同じ場所で更新する (再投影とテンポラル履歴の連続性判定)。
-    // ★M55b: ここに保存するのは **非ジッタ側** (projNoJitter)。この 1 箇所を
-    // RtPasses (M46d) と PostProcess::RunMotionBlur (M44d) の **両方** が読むので、
+    // ★M55b: ここに保存するのは 非ジッタ側 (projNoJitter)。この 1 箇所を
+    // RtPasses (M46d) と PostProcess::RunMotionBlur (M44d) の 両方 が読むので、
     // ジッタ付きを入れると RT テンポラルとモーションブラーが同時に壊れる
     if (target.viewKey > 0 && target.viewKey < 4) {
         PrevViewProj& p = prevVP_[target.viewKey];

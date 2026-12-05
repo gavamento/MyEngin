@@ -57,11 +57,9 @@ struct ScriptAudioEvent;
 struct EffectSpawnRequest;
 struct DebugLineCmd;
 
-// 固定 tick 1 回分の実行に必要な参照束 (M52d、決定台帳 2)。
-//
-// 通常 tick / タイムトラベル再シム (M52e) / ロールバック再シム (M52i) が
-// **同一の RunOneTick** を通るための入り口。経路ごとに tick を書き直すと
-// 「再シムのときだけ挙動が違う」種類のバグが必ず入るので、ここは 1 本に保つこと。
+// 固定 tick 1 回分の実行に必要な参照束 (M52d)。
+// 背景: docs/history/engine-core.md「TickRunner.cpp — フェーズの置き場所の理由」
+// ★通常 tick / タイムトラベル再シム / ロールバック再シムは同一の RunOneTick を通す (経路ごとに書き直さない)
 //
 // null を許すもの = その経路では走らせないもの:
 //   app               … エディタ更新 (再シムでは呼ばない。simulateScripts は呼び出し側が決める)
@@ -76,7 +74,7 @@ struct TickServices {
 
     // 入力 (M51d / M52g)
     InputActions* inputActions = nullptr;
-    // **kMaxPlayers 本のレーン配列**の先頭 (1 本ではない)。消費するのは ctx->playerCount 本で、
+    // kMaxPlayers 本のレーン配列の先頭 (1 本ではない)。消費するのは ctx->playerCount 本で、
     // 残りは Evaluate が毎 tick ゼロへ落とす
     InputSnapshot* prevTickInput = nullptr;
 
@@ -104,29 +102,20 @@ struct TickServices {
     FractureSystem* fractureSystem = nullptr;
     std::vector<ShapeImpulse>* shapeImpulses = nullptr;
     XpbdBackend* xpbd = nullptr; // M60'b: 変形体の粒子池 (PhysicsSystem::Update へ渡す)
-    // M65a: 音響の場 (ECS 外 sim 状態の 3 例目)。フェーズ 3.4 で Sync/Advance する。
-    // null = 音響を回さない (World 単体の selftest 経路)
-    AcousticField* acoustic = nullptr;
-    // M65f: 敵の思考 (流れ場 + 共通 FSM)。フェーズ 3.4 の音響伝播の**直後**に回す —
-    // 物理 (3.6) より前なので、書いた moveInput が同じ tick で効く。
-    // null = AI を回さない (World 単体の selftest 経路)
-    AgentSystem* agentSystem = nullptr;
-    // M82b: ナビメッシュ (.mnav の読み込みと輪郭の描画)。フェーズ 3.4 の後・アニメの前に Update する。
-    // null = 回さない (World 単体の selftest 経路)
-    NavSystem* navSystem = nullptr;
-    // M94u: 2D グリッド A* (GridAgent2D)。ナビメッシュの直後に Update する。状態はコンポーネントだけ
-    // (SimRefs / SimSources には入らない)。タイルは tilemap の実体から引く。null = 回さない
+    AcousticField* acoustic = nullptr; // M65a: 音響の場 (ECS 外 sim 状態)。null = 音響を回さない
+    AgentSystem* agentSystem = nullptr; // M65f: 敵の思考 (フェーズ 3.4 の伝播の直後)。null = AI を回さない
+    NavSystem* navSystem = nullptr; // M82b: ナビメッシュ (3.4 の後・アニメの前)。null = 回さない
+    // M94u: 2D グリッド A* (ナビメッシュの直後)。状態はコンポーネントだけ (SimRefs / SimSources に入らない)。
+    // タイルは tilemap の実体から引く。null = 回さない
     GridNavSystem* gridNav = nullptr;
-    // M83: AI の知覚。フェーズ 3.4 (音響) の後・3.4b (ナビメッシュ) の前に Update する。
-    // 状態は AIPerception コンポーネントにあるので、スナップショットとハッシュの束 (SimRefs / SimSources) には入らない。
-    // null = 回さない (World 単体の selftest 経路)
+    // M83: AI の知覚 (3.4 の後・3.4b の前)。状態は AIPerception コンポーネントにあるので SimRefs / SimSources に入らない。
+    // null = 回さない
     PerceptionSystem* perception = nullptr;
-    // M85: ビヘイビアツリー。フェーズ 3.4a2 (知覚の後・3.4b ナビメッシュの前) に Update する。
-    // 実行状態は SimSnapshot の BT 節とワールドハッシュ (SimRefs / SimSources) に入る = SimRefs.behaviorTree と同じ実体を渡すこと。
-    // null = 回さない (World 単体の selftest 経路)
+    // M85: ビヘイビアツリー (3.4a2 = 知覚の後・3.4b の前)。null = 回さない
+    // ★実行状態はスナップショットとワールドハッシュに入る。SimRefs.behaviorTree と同じ実体を渡すこと
     BehaviorTreeSystem* behaviorTree = nullptr;
-    // M94k: タイルの書き換えと破壊エフェクト。破壊エフェクトを tick 末のエフェクト生成へ渡し、構造変更の後に死んだ持ち主の項を捨てる。
-    // 実体は SimRefs.tilemap / PhysicsSystem の静的形状の供給口と同じものを渡すこと。null = 回さない (World 単体の selftest 経路)
+    // M94k: タイルの書き換えと破壊エフェクト。null = 回さない
+    // ★SimRefs.tilemap / PhysicsSystem の静的形状の供給口と同じ実体を渡すこと
     TilemapSystem* tilemap = nullptr;
     TransformSystem* transformSystem = nullptr;
     CollisionSystem* collisionSystem = nullptr;
@@ -173,19 +162,14 @@ struct TickServices {
     ReplayRecorder* recorder = nullptr;
     ReplayPlayer* player = nullptr;
 
-    // ネットのロックステップ中 (M52h)。record/verify と**同じ決定論の境界**を要求する:
-    // C# レーンは巻き戻せず 2 台で同じ列を回す保証も無いので停止し、LoadGame は禁止する
-    // (LoadScene は許可 — record/verify と同じ扱い)。
-    // ★オーディオは止めない。record/verify で止めているのは「1 フレームに 64 tick 回る」
-    //   早送り実行だからで、決定論のためではない (音は tick 末のハッシュより後の出力レーン)。
-    //   ネットは実時間で回るので、ここを止めると理由なく無音になる
+    // ネットのロックステップ中 (M52h)。C# レーンを停止し、LoadGame を禁止する (LoadScene は許可)。
+    // ★オーディオは止めない (音はハッシュより後の出力レーン。ネットは実時間で回る)
     bool netLockstep = false;
 
-    // 再シム中 (M52e タイムトラベルのシーク / M52i ロールバック) は true。
-    // **過去に一度起きたことをもう一度なぞっている**状態なので、外へ出す側 (オーディオ /
-    // セーブ書出) と巻き戻せない側 (C# レーン) を record/verify と同じ条件で抑止する。
-    // ★入力側 (LoadGame / LoadScene) は抑止しない — 抑止すると元の tick 列と違う世界に
-    //   なって必ずハッシュが割れる。「読むもの」と「書き出すもの」を混同しないこと
+    // 再シム中 (M52e のシーク / M52i のロールバック) は true。外へ出す側 (オーディオ / セーブ書出) と
+    // 巻き戻せない側 (C# レーン) を抑止する。
+    // ★入力側 (LoadGame / LoadScene) は抑止しない — 抑止すると元の tick 列と違う世界になり、
+    //   必ずハッシュが割れる
     bool resim = false;
 
     // 観測点 (呼び出し側のフレーム処理が読む)
@@ -196,7 +180,7 @@ struct TickServices {
 
 // ネットのロックステップ境界 (TickServices::netLockstep) を立てる条件の正本。
 // EngineLoop (P2P / 専用サーバのクライアント) と HeadlessSim (専用サーバのセッション) が
-// **同じ関数**から導く。片方だけ立て忘れると、LoadGame / LoadPersist が立て忘れた側でだけ
+// 同じ関数から導く。片方だけ立て忘れると、LoadGame / LoadPersist が立て忘れた側でだけ
 // ディスクのセーブを sim へ読み込み、2 者のワールドが割れる。
 // netRole: NetRole の生値 (EngineConfig::netRole と同じ。0 = ネットのセッションなし)
 constexpr bool NetLockstepBoundary(int netRole)
@@ -234,14 +218,13 @@ inline bool IsNetSessionGates(const TickGates& g)
 
 // tick 1 回 (フェーズ 3 → 3.5 → 3.6 → 4 → 5 → 7 → tick 末の出力レーン) を回し、
 // 最後に ctx.tickIndex を 1 進める。
-// ★ctx.inputs[0..playerCount) は**呼び出し側が確定させてから**渡すこと — ライブ入力 /
-//   合成入力 / .rep の記録入力 / タイムトラベルのリング入力を RunOneTick 側で
-//   区別しないための取り決め (決定台帳 5)。
+// ★ctx.inputs[0..playerCount) は呼び出し側が確定させてから渡す
+//   (ライブ / 合成 / .rep / リングの入力を RunOneTick 側で区別しない)
 void RunOneTick(TickServices& ts);
 
 // エンジン側 (シーン文書の外) に持ち越している sim 状態を捨てる: 前 tick の接触ペア / パーティクル /
 // 変形体 / 音響 / UI・手触り・先行入力・かき乱し / AI・ナビ・BT・タイル / トレイル / 警告抑制のキャッシュ。
-// **世界を作り直した直後**に呼ぶ — スクリプトの LoadScene (tick 末) と、エディタの Play 開始
+// 世界を作り直した直後に呼ぶ — スクリプトの LoadScene (tick 末) と、エディタの Play 開始
 // (EngineContext::simSessionResetRequested) が同じ 1 本を通る。片方だけに足すと、足し忘れた側でだけ
 // 前の世界の状態が残る。
 // スクリプトの Start 済み記録 / コンピュートバッファ / 音 / RNG / tick 番号は含めない (契機ごとに扱いが違う)

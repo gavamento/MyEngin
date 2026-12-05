@@ -1641,145 +1641,95 @@ struct RopeComponent {
 };
 
 // ---- 音響伝播 (M65a、計画 hushed-rippling-beacon) ----
-// 音のボクセル場を張る箱。**シーンにこれが 1 個も無ければ音響システムは何もしない**
-// (存在ゲート)。既存シーンのハッシュと golden が 1 ビットも動かない根拠は、この
-// 「1 コンポーネントが場そのものの有無を決める」形に集約されている。
-//
-// グリッドは常に軸平行 — 原点はこのエンティティのワールド位置で、**回転は無視する**。
-// 消費は「entity.index 最小の active な 1 個」(Skybox / Fog / PhysicsEnvironment と同じ規約)。
-// 2 個目以降は黙って無視され警告が出る。
-//
-// フィールドは **hash 対象** — グリッドの形が変われば波の到達セルが変わる = sim 入力そのもの。
+// 背景と実測: docs/history/shaders-core-platform.md「Components.h — 音響コンポーネント」
+// 共通の規約: どれも opt-in (無ければその機能は働かない)。Volume / Audio の消費は
+// entity.index 最小の active な 1 個。「sim 状態」= エンジンが書く値 (Inspector は読み取り専用)
+
+// 音のボクセル場を張る箱 (存在ゲート)。グリッドは軸平行で回転は無視。hash 対象
 struct AcousticVolumeComponent {
-    // ★**セル数は整数で持ち、範囲 (half extent) を dim*cellSize/2 の導出値にする**。
-    //   逆にすると float -> int の丸めがグリッド形状そのものになり、丸めが 1 変わるだけで
-    //   波の到達セルが全部ずれる (AcousticGrid.h の設計コメント)
-    int32_t dimX = 64, dimY = 16, dimZ = 64;
-    float cellSize = 0.5f; // [m]。伝播速度 = cellSize * 60 / ticksPerRing
-    // 航法グリッドの間引き比 (M65f)。2 = 音響 2 セルを航法 1 セルへ畳む
-    int32_t navCellRatio = 2;
-    // このマスクに載るレイヤーのコライダーだけが音を遮る (Raycast の mask と同じ意味)
-    uint32_t blockLayerMask = 0xFFFFFFFFu;
+    int32_t dimX = 64, dimY = 16, dimZ = 64; // セル数。範囲は dim*cellSize/2 の導出値
+    float cellSize = 0.5f;                   // [m]。伝播速度 = cellSize * 60 / ticksPerRing
+    int32_t navCellRatio = 2;                // 航法グリッドの間引き比 (音響 N セル → 航法 1 セル)
+    uint32_t blockLayerMask = 0xFFFFFFFFu;   // 音を遮るコライダーのレイヤー (Raycast の mask と同じ)
     bool enabled = true;
-    // ---- 残光の見た目 (M65h 追補) ----
-    // ★どちらも**描画レーンにしか効かない** (AcousticField が Sync で鏡へ写し、
-    //   減衰と合成だけが読む)。ただしコンポーネントの生バイトはハッシュ/snapshot に載る。
-    // 残光の減衰率 [/tick]。0 または範囲外 (>= 1.0) = 既定 kGlowDecayPerTick (0.995)。
-    // 1 に近いほど長く残る。企画 §3-5「残光がどれだけ残るかが難易度そのもの」の調整口。
-    // ★uint8 の切り捨てにより、いくら 1 に近づけても最長 ~4.25 秒 (AcousticGrid.h の注記)
+    // ---- 残光の見た目 (M65h 追補)。描画にしか効かないが、生バイトはハッシュに載る ----
+    // 減衰率 [/tick]。0 または >= 1.0 = 既定 0.995。uint8 の切り捨てで最長 ~4.25 秒
     float glowKeepPerTick = 0.0f;
-    // ライティングへ合成する残光の明るさ。0 = 転送はするが絵に出ない (企画 §12 全体照明の対)
-    float glowIntensity = 1.0f;
-    // 強い (近い / 新しい) 残光にだけ面の albedo を混ぜる割合 [0,1]。0 = 距離色 (青〜白) だけ
-    // (lerp の重みが厳密に 0)。弱い (遠い / 古い) 残光は常に距離色のまま —
-    // 企画 §3-4「材質は踏むか光を置くまで分からない」を遠くでは崩さないため。
-    // 加算の距離色だけだと暗闇では面の色が一切出ず、床材の境目が読めなかった (三校)
-    float glowAlbedoMix = 0.0f;
-    // 残光を何 tick に 1 回減らすか (2026-09-13、三校)。0 / 1 = 毎 tick (間引かない)。
-    // N にすると残光の寿命がそのまま N 倍になる = 上の「最長 ~4.25 秒」を超えられる唯一の口
-    // (glowKeepPerTick は既定 0.995 の時点で 200 未満のセルが既に 1 tick 1 段 = 伸ばす余地が無い)。
-    // ★常用ではなく**一時的に書き換える**想定 (データ取得の大音波が描いた施設を数秒だけ長く残す)。
-    //   間引きの位相は tick 番号で決まる (TickRunner)。上限 16 は Sync が丸める
+    float glowIntensity = 1.0f; // ライティングへ合成する明るさ
+    float glowAlbedoMix = 0.0f; // 強い残光にだけ面の albedo を混ぜる割合 [0,1]
+    // N tick に 1 回だけ減衰 (0 / 1 = 毎 tick、上限 16)。~4.25 秒を超える唯一の口。位相は tick 番号
     int32_t glowDecayEveryTicks = 0;
     static inline ComponentTypeId sTypeId = kInvalidComponentType;
 };
 
-// 音を出す口 (M65b/c で消費)。**無ければ音を出さない** (opt-in、TypeId =46)。
-// pending* を書くと次の音響フェーズで波が 1 本生まれ、エンジンが pending* を 0 へ戻す。
-// スクリプトからは v11 の SetComponentField で書ける (ABI 追加ゼロ)。
+// 音を出す口 (TypeId =46)。pending* を書くと次の音響フェーズで波が 1 本生まれ、
+// エンジンが pending* を 0 へ戻す
 struct AcousticEmitterComponent {
-    float pendingLoudness = 0.0f; // > 0 で発音。消費した tick にエンジンが 0 へ戻す
+    float pendingLoudness = 0.0f; // > 0 で発音
     float pendingRadiusM = 0.0f;  // 到達距離 [m]。maxRing = radiusM / cellSize (切り捨て)
-    int32_t pendingTone = 0;      // 音色 0..3 (描画の色づけと敵の反応の区別)
-    int32_t ticksPerRing = 1;     // 波面の分周。大きいほど波がゆっくり広がる
-    bool autoFootstep = false;    // CharacterController の移動距離から足音を自動生成 (M65c)
+    int32_t pendingTone = 0;      // 音色 0..3 (描画の色と敵の反応の区別)
+    int32_t ticksPerRing = 1;     // 波面の分周。大きいほどゆっくり広がる
+    bool autoFootstep = false;    // CharacterController の移動距離から足音を自動生成
     float stepDistanceM = 0.8f;   // 足音 1 歩ぶんの移動距離 [m]
-    float travelAccum = 0.0f;     // 歩幅の累積。**sim 状態** (エンジンが書く)
+    float travelAccum = 0.0f;     // 歩幅の累積。sim 状態
     int32_t cooldownTicks = 0;    // 連続発音の下限間隔 (0 = 制限なし)
-    int32_t cooldown = 0;         // 残り tick。**sim 状態** (エンジンが書く)
-    // 足音の振幅係数 (M65h 追補、企画 §3-2)。自動足音の振幅と到達距離の両方に乗算される —
-    // 「走り = 大きく遠く / しゃがみ = 小さく近く」を床材と独立に表現する口。
-    // ★0 以下は既定 1.0 として扱う (消音したいなら autoFootstep を切る)。
-    //   振幅に効く = 聴者の判定に効く = **sim 入力**なので、書き換えは .rep に影響する
+    int32_t cooldown = 0;         // 残り tick。sim 状態
+    // 足音の振幅と到達距離に乗算。0 以下 = 1.0。★聴者の判定に効く = sim 入力 (.rep に影響)
     float footstepGain = 1.0f;
     static inline ComponentTypeId sTypeId = kInvalidComponentType;
 };
 
-// 音を聞く耳 (M65b が書き、M65f が読む)。**無ければ何も聞かない** (opt-in、TypeId =47)。
-//
-// ★**PlayerInputComponent と全く同じ「エンジンが毎 tick 書く鏡」**。
-//   kFieldNoSerialize を付けるとハッシュ対象から外れて**配線の被覆が消える**ので
-//   絶対に付けないこと (CLAUDE.md の入力レーンの罠と同じ形)。ここがハッシュに載ることが、
-//   「波がいつ・どこから届いたか」を replay_verify が機械検査できる唯一の根拠。
+// 音を聞く耳 (TypeId =47)。エンジンが毎 tick 書く鏡 (PlayerInputComponent と同型)。
+// ★kFieldNoSerialize を付けない — ハッシュから外れ、波の到達を replay_verify が検査できなくなる
 struct AcousticListenerComponent {
     float threshold = 0.02f; // この強度未満の到達は無視する (作者が設定する唯一の値)
-    // ---- 以下はエンジンが書く (Inspector では読み取り専用) ----
+    // ---- 以下は sim 状態 ----
     uint64_t lastHeardTick = 0; // 0 = まだ一度も聞いていない
-    // 音源の**推定位置**。親方向を遡って得るので、角を曲がった音は「曲がり角の側」を指す
-    // (企画 6-3 の「敵は音のした場所へ向かう」がそのまま角の回り込みになる)
-    DirectX::XMFLOAT3 lastHeardPos = { 0.0f, 0.0f, 0.0f };
+    DirectX::XMFLOAT3 lastHeardPos = { 0.0f, 0.0f, 0.0f }; // 推定位置 (角を曲がった音は曲がり角の側)
     float lastLoudness = 0.0f;
-    EntityID lastSourceEntity = kNullEntity; // 自分の音を自分で聞かないための除外にも使う
+    EntityID lastSourceEntity = kNullEntity; // 自分の音の除外にも使う
     int32_t lastTone = 0;
-    // ---- 聞かない音 (2026-09-13、三校)。作者 (スクリプト) が書く設定値 = sim 入力 ----
-    // ★届いた後で反応を打ち消すのではなく**配らない**。配ってから打ち消すと、同じ tick に届いた
-    //   別の音 (「大きいほうが勝つ」で負けたプレイヤーの足音など) を握り潰したまま消えてしまう
-    bool hearAgents = true;              // false = AgentBrain を持つ実体が出した波を聞かない (敵同士の声)
-    EntityID ignoreSource = kNullEntity; // この実体が出した波を聞かない (慣れた音源 1 つ)
+    // ---- 聞かない音 (スクリプトが書く = sim 入力)。届いてから打ち消さず、配らない ----
+    bool hearAgents = true;              // false = AgentBrain 持ちが出した波を聞かない
+    EntityID ignoreSource = kNullEntity; // この実体が出した波を聞かない
     static inline ComponentTypeId sTypeId = kInvalidComponentType;
 };
 
-// 光に寄る目 (M65f)。**無ければ光を見ない** (opt-in、TypeId =48)。
-// ★光源は既存の LightComponent をそのまま使う — 新しい「光」概念は作らない。
-//   LightComponent は既にハッシュ対象なので、光の設置がそのまま sim 入力になる。
+// 光に寄る目 (M65f、TypeId =48)。光源は既存の LightComponent (hash 対象 = 光の設置が sim 入力)
 struct LightSeekerComponent {
-    float attractRadius = 12.0f; // この距離までの光を見る
-    float minIntensity = 0.05f;  // これ未満の光は見えない (設置途中の弱い光の閾値)
-    // ---- 以下はエンジンが書く (Inspector では読み取り専用) ----
+    float attractRadius = 12.0f; // この距離までの光を見る [m]
+    float minIntensity = 0.05f;  // これ未満の光は見えない
+    // ---- 以下は sim 状態 ----
     EntityID nearestLight = kNullEntity;
     DirectX::XMFLOAT3 nearestPos = { 0.0f, 0.0f, 0.0f };
     float nearestStrength = 0.0f;
     static inline ComponentTypeId sTypeId = kInvalidComponentType;
 };
 
-// 敵の共通思考 (M65f)。**無ければ動かない** (opt-in、TypeId =49)。
-// 状態機械は 5 状態固定で、変わるのは (a) どのセンサーが載っているか
-// (AcousticListener / LightSeeker) と (b) 下の閾値・時定数だけ。
-// ★**性格づけ = このコンポーネントのフィールド値**。遷移表を .json 資産にしないのは
-//   状態数が固定で、資産化すると版・ローダ・エディタ窓が全部ついてくるのに得るものが
-//   無いから (計画 判断 7)。3 種目の敵が要求されたら AnimatorController の型で再検討する。
+// 敵の共通思考 (M65f、TypeId =49)。5 状態固定。性格づけ = 載っているセンサーとこのフィールド値
 struct AgentBrainComponent {
-    int32_t state = 0;      // 0=巡回 1=警戒 2=探索 3=追跡 4=帰還。**sim 状態**
-    int32_t stateTicks = 0; // 現在状態に入ってからの tick。**sim 状態**
+    int32_t state = 0;      // 0=巡回 1=警戒 2=探索 3=追跡 4=帰還。sim 状態
+    int32_t stateTicks = 0; // 現在状態に入ってからの tick。sim 状態
     DirectX::XMFLOAT3 home = { 0.0f, 0.0f, 0.0f };   // 帰還先 (初回 Update で現在地を焼く)
-    DirectX::XMFLOAT3 target = { 0.0f, 0.0f, 0.0f }; // 今向かっている場所。**sim 状態**
-    int32_t alertTicks = 30;     // 警戒 (波を止める) 時間 = 企画 6-3 の「波が止まる」
-    int32_t searchTicks = 180;   // 探索を続ける時間
+    DirectX::XMFLOAT3 target = { 0.0f, 0.0f, 0.0f }; // sim 状態
+    int32_t alertTicks = 30;     // 警戒 (自分の波を止める) 時間
+    int32_t searchTicks = 180;
     int32_t loseTicks = 120;     // 追跡を諦めるまでの無音時間
-    int32_t memoryTicks = 600;   // 調べ終えた場所を覚えている時間 (企画 6-4)
-    float walkSpeed = 1.2f;      // 巡回/探索の速度 [m/s]
-    float runSpeed = 3.0f;       // 追跡の速度 [m/s]
-    int32_t emitEveryTicks = 45; // 自分が音を出す間隔。警戒中は出さない (企画 6-3)
+    int32_t memoryTicks = 600;   // 調べ終えた場所を覚えている時間
+    float walkSpeed = 1.2f;      // [m/s] 巡回 / 探索
+    float runSpeed = 3.0f;       // [m/s] 追跡
+    int32_t emitEveryTicks = 45; // 自分が音を出す間隔。警戒中は出さない
     float emitLoudness = 0.35f;
-    int32_t emitPhase = 0; // 発音の位相カウンタ。**sim 状態**
+    int32_t emitPhase = 0; // sim 状態
     static inline ComponentTypeId sTypeId = kInvalidComponentType;
 };
 
-// 音響伝播を実際の音へ差し込む調整卓 (M68a、計画 m68-acoustic-audio)。
-// **無ければ音響は音に一切効かない** (opt-in、TypeId =50)。
-//
-// ★**kComponentNoHash**。ここが決めるのは「どう聞こえるか」だけで、波にも敵にも
-//   1 バイトも影響しない = 決定論レーンの外 (AudioListener/AudioSource と同じ扱い)。
-//   だから実行中にスライダを動かしても .rep は 1 ビットも変わらない — 調整値を耳で
-//   詰めるのにビルドもリプレイの録り直しも要らない、という運用がここから来ている。
-// ★消費は「entity.index 最小の active な 1 個」(AcousticVolume と同じ規約)。
+// 音響伝播を実際の音へ差し込む調整卓 (M68a、TypeId =50)。kComponentNoHash =
+// 実行中に動かしても .rep は変わらない
 struct AcousticAudioComponent {
     bool enabled = true;
     // ---- リスナー場 ----
-    // 96 セル = 48m。デモの最長経路 (部屋 A の隅 → 部屋 B の奥 ≈ 40m) を包む値。
-    // ★リング数を削ってもコストはほぼ変わらない (箱はグリッドでクリップされるので、
-    //   既定ボリュームでは常にグリッド全体)。**上限を超えた音は Occluded に落ちて
-    //   段差が出る**ので、包めるなら包んでおくほうがよい
+    // 96 セル = 48m。★上限を超えた音は Occluded に落ちて段差が出る (削ってもコストは変わらない)
     int32_t probeMaxRing = 96;
     // ---- 遮蔽・回折 ----
     float bendFullM = 8.0f;    // 回り込みがこの長さで LPF が床に着く
@@ -1789,38 +1739,21 @@ struct AcousticAudioComponent {
     int32_t smoothTicks = 6;    // gain/lpf/位置の半減期 [tick]。0 = スナップ
     // ---- 部屋の残響 (M68b) ----
     float roomProbeM = 6.0f;    // 開放度を測る半径 [m]
-    // ★M68b で 0.2 → 0.30 (spec 変更履歴 #10 / S23)。デモの間取りを実測した値
-    //   (roomProbeM = 6): 横廊下 東端 0.287 / 中央 0.357 / 西端 0.496、縦廊下 0.404・0.529、
-    //   部屋 A 隅 0.468 / 中央 0.668、部屋 B 戸口 0.607 / 中央 0.800。
-    // ★★**この指標は「部屋の隅」と「廊下の端」を区別できない** — 廊下の西端 (0.50) が
-    //   部屋 A の隅 (0.47) より開いて見える。局所の自由体積を測っているだけで、
-    //   「囲まれ方の形」は見ていないから (v1 の割り切り)。だから下端は「廊下の**中央付近**が
-    //   0 に落ちる」ところへ置く: 0.2 では廊下西端も縦廊下も部屋 A と同じ響きになり、
-    //   0.30 なら 廊下 0.00〜0.24 / 部屋 A 0.26〜0.83 / 部屋 B 0.67〜1.00 と割れる
+    // ★開放度は局所の自由体積で、「部屋の隅」と「廊下の端」を区別できない (v1 の割り切り)
     float openSmall = 0.30f;    // 開放度 → 補間パラメータ t の下端
-    // ★M68b で 0.6 → 0.8 (spec 変更履歴 #7)。デモの部屋 A (8x6m) の実測が 0.33〜0.62 で、
-    //   0.6 だと部屋 A が上端に張り付いて部屋 B (もっと広い) と響きが区別できなかった
     float openLarge = 0.8f;     // 同 上端
-    // ★残響の平滑化は gain/lpf と**別の半減期**にしてある。reverb APO のパラメータ更新は
-    //   |Δt| > 0.01 でしか撃たない設計 = 頻度を抑えたい意図なので、6 tick では速すぎる
-    int32_t roomSmoothTicks = 18;
+    int32_t roomSmoothTicks = 18; // 残響の半減期 [tick]
     int32_t reverbSmall = 3;    // 狭い側のプリセット index (SmallRoom)
     int32_t reverbLarge = 6;    // 広い側 (Hall = MEDIUMHALL)
     float detourWet = 0.25f;    // Detour / Occluded に足すリバーブ送り
     // ---- 鳴る波 (M68b) ----
     float waveVolume = 1.0f;    // 波の振幅 → 音量の係数
-    float minWaveVolume = 0.10f; // これ未満は鳴らさない (呼吸 0.07 は鳴らず carpet 0.12 は鳴る)
-    // 聴感カーブ: 鳴らす音量 = (振幅 × waveVolume)^waveVolumeExp。1 = 線形 (従来どおり)。
-    // ★波の振幅は sim の値 (敵の耳にはこれが届く) で、歩き 1.0 / しゃがみ 0.6 のような差は
-    //   線形音量だと約 -4 dB にしか聞こえない。2.0 なら同じ差が -9 dB になり「忍び足が静か」が
-    //   耳で分かる。足切り (minWaveVolume) は**カーブ前の線形振幅**で判定する (意味が「波が
-    //   小さすぎる」だから)。sim には 1 ビットも影響しない (NoHash の音レーン)
-    float waveVolumeExp = 1.0f;
+    float minWaveVolume = 0.10f; // これ未満は鳴らさない。カーブ前の線形振幅で判定
+    float waveVolumeExp = 1.0f;  // 聴感カーブ: 音量 = (振幅 × waveVolume)^waveVolumeExp
     float waveReverbSend = 0.35f;
-    // ★0 = Logarithmic 既定。**逆二乗 (2) を振幅に掛けてはいけない** — EnergyAt は
-    //   エネルギーで、XAudio2 の volume は振幅 (= √エネルギー)。10m で -52dB = 無音になる
+    // ★0 = Logarithmic。逆二乗 (2) は使わない — EnergyAt はエネルギー、volume は振幅なので無音になる
     int32_t waveRolloff = 0;
-    // tone 0..3 → .sound.json の名前 (または生クリップの stem)。空 = その音色は鳴らさない
+    // tone 0..3 → .sound.json の名前 (または生クリップの stem)。空 = 鳴らさない
     char toneSound0[64] = {};
     char toneSound1[64] = {};
     char toneSound2[64] = {};
@@ -1828,16 +1761,9 @@ struct AcousticAudioComponent {
     static inline ComponentTypeId sTypeId = kInvalidComponentType;
 };
 
-// 発音元ごとの「波の音」(ImpactSynth 計画、TypeId =51)。**kComponentNoHash** —
-// 決めるのは「その波がどう聞こえるか」だけで、波にも敵にも 1 バイトも影響しない
-// (AcousticAudio と同じ音レーン)。だからスクリプトが SetComponentField で毎 tick 書いても
-// .rep は変わらない (瓶が「割れた / 割れない」で音だけ変える、がこれで書ける)。
-//
-// 選択規則 (AcousticAudio.cpp の ResolveWaveShotSound。**1 本だけ**):
-//   付けた   = この発音元の波は sound の .sound.json / .impact.json で鳴る。空文字 = 無音
-//   付けない = 床材 (PhysMat.acousticSound) → AcousticAudio の tone マップ、の順
-// 足音は付けない (床材で決まる)。石 / 瓶 / 敵の声 / データコアのように「床材ではない音」を
-// 出す発音元に付ける
+// 発音元ごとの「波の音」(TypeId =51)。kComponentNoHash。
+// 付けた = sound で鳴る (空 = 無音) / 付けない = 床材 → AcousticAudio の tone マップ。
+// 選択規則の正本は AcousticAudio.cpp の ResolveWaveShotSound。足音には付けない (床材で決まる)
 struct WaveSoundComponent {
     char sound[64] = {}; // .sound.json / .impact.json の名前キー。空 = 無音
     static inline ComponentTypeId sTypeId = kInvalidComponentType;

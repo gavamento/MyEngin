@@ -1,10 +1,7 @@
 // M46g: RT 影。G-Buffer の可視点から太陽 (最初の平行光) へ影レイを 1 本撃ち、
 // 可視率 (1 = 照らされる / 0 = 影) をフル解像度の R8 に書く。
-// シャドウマップと違い「テクセル解像度」「深度バイアス」「カスケード分割」が無いので、
-// アクネ / ピーターパン / カスケード境界の継ぎ目が原理的に発生しない。
-//
-// 太陽は点ではなく視半径 0.265° の円盤なので、レイ方向はその円錐内から 1 本選ぶ
-// (= 距離に応じて半影が広がる)。残る 1spp のノイズは rt_shadow_filter.cs.hlsl で均す。
+// 太陽は視半径 0.265° の円盤なので、レイ方向はその円錐内から 1 本選ぶ (距離に応じて半影が広がる)。
+// 残る 1spp のノイズは rt_shadow_filter.cs.hlsl で均す
 
 #include "rt_common.hlsli"
 
@@ -39,8 +36,8 @@ void CSMain(uint3 tid : SV_DispatchThreadID)
         gShOut[tid.xy] = 1.0f;
         return;
     }
-    // 影を落とすのは最初の平行光だけ (ラスタ CSM と同じ規約。common.hlsli::ApplyLighting は
-    // dirShadow を全ての平行光へ一律に掛けるので、置き換えても挙動が一致する)
+    // 影を落とすのは最初の平行光だけ (ラスタ CSM と同じ規約。
+    // ApplyLighting は dirShadow を全平行光へ一律に掛ける)
     int sun = -1;
     for (int i = 0; i < gRtLightCount; ++i) {
         if (sun < 0 && gRtLights[i].type == 0) {
@@ -60,7 +57,7 @@ void CSMain(uint3 tid : SV_DispatchThreadID)
     }
     uint3 seed = uint3(tid.x, tid.y, gShFrameIndex * 16u + 7u); // GI と別の乱数列
     const float3 dir = RtSampleCone(toL, gShCosThetaMax, RtNextRand2(seed));
-    // 原点の誤差は「ワールド座標の絶対値」と「カメラからの距離」の両方に比例して増える
+    // 原点の誤差は「ワールド座標の絶対値」と「カメラからの距離」の両方に比例する
     const float dist = max(length(P - gShCameraPos), length(P));
     const float eps = max(gShEpsMin, gShEpsRel * dist);
     gShOut[tid.xy] = RtTraceAnyHit(P + N * eps, dir, 1e16f) ? 0.0f : 1.0f;

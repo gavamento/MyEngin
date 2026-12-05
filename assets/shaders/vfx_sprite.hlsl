@@ -1,9 +1,8 @@
 // VFX (M29c): Sprite / Trail / TextMesh のワールド空間クアッド描画。
 // 頂点は CPU 構築済みのワールド座標。色 * テクスチャを出力 (アルファブレンド、深度書き込み無し)。
 // Sprite は画像 or 白、Trail は白、TextMesh はフォントアトラス (rgb=1, a=カバレッジ) をバインド。
-// フォグ (M32c / M57追補): VFX クアッドは「深度を持つ alpha 合成のサーフェス」= 透明メッシュと
-// まったく同じ分類なので、forward_lit.hlsl と同じ共有の ApplyFog (ハイトフォグ + 太陽
-// インスキャッタ込み) とフロクセルを通す。式を別に持つと、同じシーンでメッシュと VFX の霧の濃さが食い違う。
+// フォグ (M32c / M57追補): VFX クアッドは透明メッシュと同じ「深度を持つ alpha 合成のサーフェス」なので、
+// forward_lit.hlsl と同じ共有の ApplyFog とフロクセルを通す (式を別に持たない)
 
 #include "common.hlsli"        // M57追補: ApplyFog (register 宣言ゼロなので衝突しない)
 #include "froxel_common.hlsli" // M57追補: 受け持ちの分け方と合成 (同上)
@@ -50,12 +49,9 @@ struct VSOut
     float4 pos : SV_POSITION;
     float2 uv : TEXCOORD0;
     float4 color : COLOR;
-    // M57追補: フォグ用の補間子は **posW + viewZ**。
-    //   ・posW  … ApplyFog / FroxelFogOrigin が要る (どちらもワールド座標で受ける)。
-    //     距離は PS で毎ピクセル計算する (forward_lit と同じ) — 大きなクアッドの
-    //     角と中心で霧の量が変わるのが正しく、VS で測った距離の線形補間ではそうならない
-    //   ・viewZ … フロクセルのスライス座標。透視投影では clip.w = ビュー空間 z。
-    //     **PS の SV_Position.w は 1/w に化けている**ので別の補間子で運ぶ必要がある
+    // M57追補: フォグ用の補間子は posW + viewZ。
+    //   ・posW  … ApplyFog / FroxelFogOrigin 用。距離は PS で毎ピクセル計算する (forward_lit と同じ)
+    //   ・viewZ … フロクセルのスライス座標 (= clip.w)。★PS の SV_Position.w は 1/w なので別の補間子で運ぶ
     float3 posW  : TEXCOORD1;
     float  viewZ : TEXCOORD2;
 };
@@ -74,9 +70,8 @@ VSOut VSMain(VSIn i)
 Texture2D    gTex           : register(t0);
 Texture3D    gFroxelVolume  : register(t1); // M57追補 (rgb=積算内向き散乱 / a=透過率)
 SamplerState gSamp          : register(s0); // バッチごとに LINEAR / POINT が入れ替わる
-// ★フロクセル専用に s1 を取る。**s0 を流用してはいけない** — 内蔵 8x8 ビットマップフォントの
-//   TextMesh バッチでは s0 が POINT に化けるので、そのバッチだけボリュームが最近傍サンプルに
-//   なりブロックノイズが出る。オブジェクトは増やしていない (samplerLinear_ の相乗り)
+// ★フロクセル専用に s1 を取る。s0 を流用しない (内蔵ビットマップフォントの TextMesh バッチでは s0 が POINT に
+//   化け、ボリュームが最近傍サンプルになる)。オブジェクトは増やしていない (samplerLinear_ の相乗り)
 SamplerState gFroxelSampler : register(s1);
 
 float4 PSMain(VSOut i) : SV_TARGET
@@ -84,20 +79,15 @@ float4 PSMain(VSOut i) : SV_TARGET
     float4 col = i.color * gTex.Sample(gSamp, i.uv);
     // M96: 地面の霧。外側の大気 (下の解析フォグ / フロクセル) より先に掛ける
     col.rgb = GroundFogComposite(col.rgb, i.posW, i.pos.xy);
-    // ---- 大気散乱 (M29d + M43a、M57追補 でフロクセルと分担) ----
-    // VFX クアッドは「深度を持つ alpha 合成のサーフェス」= 透明メッシュと同じ分類なので、
-    // forward_lit.hlsl と同じ形。gFroxelEnabled==0 なら else 側 = ApplyFog だけ
+    // ---- 大気散乱 (M29d + M43a、M57追補 でフロクセルと分担)。forward_lit.hlsl と同じ形 ----
     if (gFroxelEnabled != 0)
     {
-        // 解析フォグの起点を「視線がグリッドを出る点」まで押し出す = 受け持ちが 1m も
-        // 重ならない (グリッド内なら posW と厳密に一致して ApplyFog が恒等になる)
+        // 解析フォグの起点を「視線がグリッドを出る点」まで押し出す (グリッド内なら ApplyFog が恒等)
         col.rgb = ApplyFog(col.rgb, gFogColor, gFogMode, gFogDensity, gFogStart, gFogEnd,
                            FroxelFogOriginFor((float)gFroxelEnabled, gCameraPos, i.posW, i.viewZ, gFroxelFarZ), i.posW,
                            gFogHeightFalloff, gFogBaseHeight, gSunDirection, gSunColor,
                            gFogInscatterIntensity, gFogInscatterPower);
-        // 加算経路が無い (ブレンドは SRC_ALPHA/INV_SRC_ALPHA の 1 種だけ) ので alpha 版で足りる。
-        // src.rgb が「その場の放射輝度」なので scene·T + inscatter — ブレンドの SRC_ALPHA が
-        // 後で a を掛ける形が、透明メッシュとまったく同じになる
+        // 加算経路が無い (ブレンドは SRC_ALPHA/INV_SRC_ALPHA の 1 種だけ) ので alpha 版 (scene·T + inscatter)
         col.rgb = FroxelComposite(gFroxelVolume, gFroxelSampler, i.pos.xy, gFroxelScreenSize,
                                   i.viewZ, gFroxelSlices, gFroxelNearZ, gFroxelFarZ, col.rgb);
     }

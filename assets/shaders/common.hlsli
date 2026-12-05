@@ -1,28 +1,23 @@
 // 共通ライティングヘルパ。
-// このファイルの変更は include 依存グラフ経由で全依存シェーダを再コンパイルさせる (spec 8.1)
+// このファイルの変更は include 依存グラフ経由で全依存シェーダを再コンパイルさせる (spec 8.1)。
+// 背景: docs/history/shaders-core-platform.md「common.hlsli — …」の各節
+// ★register 宣言を 1 つも持たない (純関数 + 構造体だけ)。テクスチャと配列は引数で受け取る =
+//   独自のスロット割当を持つ postfx / particle / cs_5_0 からも include できる
 
 // ---- 深度ユーティリティ (M55a) ----
-// 透視投影の非線形深度 [0,1] → ビュー空間 z。逆行列を要求せず near/far だけで解けるので、
-// 深度 SRV さえあればどのパスからでも呼べる (DoF / ソフトパーティクル / SSR / GPU 粒子の深度衝突)。
-// 分母の 1e-4 クランプは d==1 かつ near==0 のゼロ除算よけ。
-// **CPU ミラー: PostFxMath.h::LinearizeDepth — 変更時は両方更新** (RenderSelfTest が検証)。
-// ★このファイルは register 宣言を 1 つも持たない (純関数 + 構造体だけ) ので、
-//   postfx / particle 系のように独自のスロット割当を持つシェーダからも安全に include できる。
-//   cs_5_0 でも通る — 未使用の PerturbNormal (ddx/ddy) は検証前に落とされるため。
+// 透視投影の非線形深度 [0,1] → ビュー空間 z (near/far だけで解く)。1e-4 はゼロ除算よけ。
+// CPU ミラー: PostFxMath.h::LinearizeDepth — 変更時は両方更新 (RenderSelfTest が検証)
 float LinearizeDepth(float d, float nearZ, float farZ)
 {
     return nearZ * farZ / max(farZ - d * (farZ - nearZ), 1e-4f);
 }
 
 // ---- 画面速度 (M55c: GBuffer RT4 = velocity) ----
-// **velocity = 今フレームの UV − 前フレームの UV**。読む側は prevUv = uv - velocity。
-// curClip は**ジッタ込み**の proj で作られている (ラスタライズと同じ行列でないとピクセル
-// 中心とずれる) ので、NDC にしてからジッタを引き戻す。prevClip 側の行列は
-// RenderView::prevViewProj = **非ジッタ**なので何も引かない — ここを揃えないと
-// 「静止物が毎フレーム半ピクセル動く」velocity になり TAA が履歴を外す。
+// velocity = 今フレームの UV − 前フレームの UV。読む側は prevUv = uv - velocity。
+// ★curClip はジッタ込みの proj なので NDC でジッタを引き戻す。prevClip (RenderView::prevViewProj) は
+//   非ジッタなので何も引かない — 揃えないと静止物が毎フレーム半ピクセル動き、TAA が履歴を外す。
 // w<=0 (カメラ背面) は 0 を返す = 消費側はカメラ再投影のみへ縮退する。
-// **CPU ミラー: PostFxMath.h の mye::velocity::FromClip — 変更時は両方更新**
-// (RenderSelfTest の TestVelocityUv が検証)。
+// CPU ミラー: PostFxMath.h の mye::velocity::FromClip — 変更時は両方更新 (RenderSelfTest が検証)
 float2 ComputeVelocityUv(float4 curClip, float4 prevClip, float2 jitterNdc)
 {
     if (curClip.w <= 1e-6f || prevClip.w <= 1e-6f) {
@@ -40,8 +35,7 @@ float3 ApplyDirectionalLight(float3 albedo, float3 normal, float3 lightDir, floa
     return albedo * (ambient + lightColor * intensity * ndl);
 }
 
-// C++ の kMaxLights (RenderTypes.h) / rt_common.hlsli の MYE_RT_MAX_LIGHTS と同値。
-// tools\check_rules.ps1 の規則 9 が 3 者の一致を静的に検査する (M55a で登録)
+// C++ の kMaxLights (RenderTypes.h) / rt_common.hlsli の MYE_RT_MAX_LIGHTS と同値 (規則 9 が照合)
 #define MAX_LIGHTS 16
 
 // シェーディングモデル (BRDF の種類)。**C++ 正本は Renderer/Device/ShadingModel.h**
@@ -68,12 +62,10 @@ int DecodeShadingModelW(float w)
 }
 
 // 自己発光強度を G-Buffer (R8G8B8A8 の b チャンネル) へ詰めるときの正規化上限 (M46i)。
-// **C++ 側の kEmissiveMaxIntensity (RenderTypes.h) と必ず一致させること** —
-// tools\check_rules.ps1 の規則 9 が静的に検査する
+// C++ の kEmissiveMaxIntensity (RenderTypes.h) と同値 (規則 9 が照合)
 #define MYE_EMISSIVE_MAX 8
 
-// 自己発光強度 → G-Buffer の b チャンネル (0..1)。0 はちょうど 0 に落ちる
-// (発光を使わないマテリアルは b が厳密に 0 = 加算項もちょうど 0)
+// 自己発光強度 → G-Buffer の b チャンネル (0..1)。0 は厳密に 0 (加算項もちょうど 0)
 float EncodeEmissive(float intensity)
 {
     return saturate(intensity / (float)MYE_EMISSIVE_MAX);
@@ -101,12 +93,11 @@ struct Light
 };
 
 // ---- 局所ライトのシャドウアトラス (M54c) ----
-// C++ の kMaxShadowTiles (RenderTypes.h) と同値。
-// tools\check_rules.ps1 の規則 9 が一致を静的に検査する
+// C++ の kMaxShadowTiles (RenderTypes.h) と同値 (規則 9 が照合)
 #define MYE_MAX_SHADOW_TILES 16
 
 // アトラスのタイル 1 枚 (C++ の DeferredPath::ShadowTileCB と 96 バイトで一致)。
-// SRV スロットを 1 本しか取れない (統合契約 予約 2) ので StructuredBuffer ではなく CB に置く
+// SRV スロットを 1 本しか取れないので StructuredBuffer ではなく CB に置く
 struct ShadowTile
 {
     float4x4 lightViewProj; // transpose(lightView * lightProj)
@@ -114,13 +105,9 @@ struct ShadowTile
     float4   params;        // x = 定数深度バイアス (NDC) / yzw = 予約 (M54d)
 };
 
-// 点光源のキューブ 6 面のうち dir がどの面へ落ちるか (M54d)。
-// 面順は **D3D の cubemap 面順 (+X,-X,+Y,-Y,+Z,-Z)** — C++ 側 RenderSystem.cpp の
-// kCubeFaces / EnvMapBaker.cpp の kFaces と同一表。3 者がずれると「影が隣の面から来る」
-// という、絵は出るのに合わないだけの静かな壊れ方をする。
-// ★絶対値最大の軸を選ぶ = ちょうど 90 度の境界で切れる。面 VP 側は 90 度より僅かに
-//   広く (タイル境界に PCF 用の余白を 2 テクセル) 焼いてあるので、境界画素の 3x3 タップが
-//   タイル外へ出てクランプされることがない (RenderSystem.cpp の ComputePointLightFaceVP)。
+// 点光源のキューブ 6 面のうち dir がどの面へ落ちるか (M54d)。絶対値最大の軸を選ぶ。
+// ★面順は D3D の cubemap 面順 (+X,-X,+Y,-Y,+Z,-Z)。C++ の RenderSystem.cpp の kCubeFaces /
+//   EnvMapBaker.cpp の kFaces と同一表 — ずれると「影が隣の面から来る」形で静かに壊れる
 int CubeFaceIndex(float3 dir)
 {
     const float3 a = abs(dir);
@@ -133,21 +120,17 @@ int CubeFaceIndex(float3 dir)
     return dir.z >= 0.0f ? 4 : 5;
 }
 
-// ライト 1 本のアトラス内タイル index (M54d)。スポットは先頭タイルそのまま、点光源は
-// 6 面のうち表面がどの面から見えるかで先頭 + 面番号。**ResolveLocalShadows とフロクセル注入
-// (froxel_inject.cs.hlsl) が同じ式を使うためにここへ置いてある** — 呼び出し側でインライン展開すると
-// 面順の定義が散る。
+// ライト 1 本のアトラス内タイル index (M54d)。スポット = 先頭タイル / 点光源 = 先頭 + 面番号。
+// ResolveLocalShadows とフロクセル注入 (froxel_inject.cs.hlsl) が同じ式を使う
 int ShadowTileIndexForLight(Light L, float3 posW)
 {
     return (L.shadowFaces == 6) ? (L.shadowTile + CubeFaceIndex(posW - L.position)) : L.shadowTile;
 }
 
 // アトラスの 1 タイルを 3x3 PCF で引く (M54c)。戻り値 1=影なし / 0=完全に影。
-// ★タイル外へのタップ漏れを clamp で殺している — アトラスは 1 枚のテクスチャなので、
-//   サンプラのアドレスモードでは「隣のライトの深度」を拾うのを防げない。
-//   タイル内側 1.5 テクセルへ寄せると、3x3 の中心が枠のきわに来ても隣を舐めない。
-// ★w <= 0 (ライトの背後) を先に弾く。透視射影は w で割るので、これを通すと
-//   背面の点が前面へ折り返して「ライトの真後ろだけ影が抜ける」形で壊れる。
+// ★タップをタイル内側 1.5 テクセルへ clamp する (アトラスは 1 枚なので、サンプラのアドレスモードでは
+//   隣のライトの深度を拾うのを防げない)
+// ★w <= 0 (ライトの背後) を先に弾く。通すと背面の点が前面へ折り返して影が抜ける
 float SampleShadowAtlas(Texture2D atlas, SamplerComparisonState samp, ShadowTile tile,
                         float3 posW, float atlasTexel)
 {
@@ -174,16 +157,9 @@ float SampleShadowAtlas(Texture2D atlas, SamplerComparisonState samp, ShadowTile
     return sum / 9.0f;
 }
 
-// ライト配列ぶんの局所シャドウ係数をまとめて解決する (M54e)。
-// **光パス 4 経路 (deferred_light / forward_lit / forward_lit_instanced / forward_skinned)
-//   が呼ぶ**。経路ごとにループを書くと「1 箇所だけ面選択を忘れる」「1 箇所だけ enabled を
-//   見ない」が起きてもコンパイルは通り、絵の食い違いにしか現れない (= Forward と Deferred の
-//   一致という ADR-007 の主張が静かに壊れる) ので 1 本にしてある。
-// enabled == 0 のときは全要素が厳密に 1.0 = ApplyLighting の乗算が恒等になる
-// (局所影 off の出力は、影を持たない経路とビット単位で一致する)。
-//
-// ★tiles を値渡しの配列で受けるのは ApplyLighting の lights[MAX_LIGHTS] と同じ流儀。
-//   HLSL の関数は必ずインライン展開されるので、cbuffer 配列の動的添字にそのまま落ちる。
+// ライト配列ぶんの局所シャドウ係数をまとめて解決する (M54e)。光パス 4 経路 (deferred_light /
+// forward_lit / forward_lit_instanced / forward_skinned) が呼ぶ正本 — 経路ごとにループを書かない。
+// enabled == 0 なら全要素が厳密に 1.0 = ApplyLighting の乗算が恒等 (影なし経路とビット一致)
 void ResolveLocalShadows(Texture2D atlas, SamplerComparisonState samp,
                          ShadowTile tiles[MYE_MAX_SHADOW_TILES], Light lights[MAX_LIGHTS],
                          int count, int enabled, float3 posW, float atlasTexel,
@@ -197,7 +173,7 @@ void ResolveLocalShadows(Texture2D atlas, SamplerComparisonState samp,
     }
     for (int li = 0; li < count; ++li) {
         if (lights[li].shadowFaces > 0) {
-            // M54d: 点光源は 6 面ぶんのタイルを連番で持つので、表面の向きで面を選ぶ
+            // 点光源は 6 面ぶんのタイルを連番で持つので、表面の向きで面を選ぶ (M54d)
             const int ti = ShadowTileIndexForLight(lights[li], posW);
             localShadow[li] = SampleShadowAtlas(atlas, samp, tiles[ti], posW, atlasTexel);
         }
@@ -206,10 +182,8 @@ void ResolveLocalShadows(Texture2D atlas, SamplerComparisonState samp,
 
 // CSM のカスケード選択付き PCF (M38d)。カスケード 0 (最詳細) から順に posW を射影し、
 // 最初にマップ範囲へ収まったスライスで 3x3 比較平均。どれにも入らなければ 1 (影なし)。
-// 範囲ベース選択なので view 深度の受け渡しが不要 (splits はデバッグ用に CB へ残す)。
-// **カスケード数は C++ の ShadowPass::kCascades と一致必須** — 下の vps[3] の配列長は
-// tools\check_rules.ps1 の規則 9 が機械照合する (M55a で登録)。ただし vp0/vp1/vp2 の
-// 引数本数までは照合できないので、増やすときはこの 3 本と呼び出し側も手で直すこと。
+// ★カスケード数は C++ の ShadowPass::kCascades と一致必須。vps[3] の配列長は規則 9 が照合するが、
+//   vp0/vp1/vp2 の引数本数は照合できない — 増やすときはこの 3 本と呼び出し側も手で直す
 float SampleShadowCSM(Texture2DArray shadowMap, SamplerComparisonState samp, float4x4 vp0,
                       float4x4 vp1, float4x4 vp2, int count, float3 posW, float texelSize)
 {
@@ -244,9 +218,8 @@ float SampleShadowCSM(Texture2DArray shadowMap, SamplerComparisonState samp, flo
 
 // ノーマルマップの摂動 (M17.3)。Christian Schüler の微分ベース TBN
 // ("Normal Mapping Without Precomputed Tangents") — 頂点タンジェント不要。
-// 画面空間の posW/uv 微分から接空間基底を再構成する。gHasNormal が uniform なので
-// 呼び出しを uniform 分岐内に置けば ddx/ddy の勾配計算は安全。
-// tsN: 接空間法線 ([-1,1] にデコード済み)。戻り値: 摂動済みワールド法線 (正規化)。
+// ★ddx/ddy を使うので、呼び出しは uniform 分岐 (gHasNormal) の中に置く。
+// tsN: 接空間法線 ([-1,1] にデコード済み)。戻り値: 摂動済みワールド法線 (正規化)
 float3 PerturbNormal(float3 N, float3 posW, float2 uv, float3 tsN)
 {
     const float3 dp1 = ddx(posW);
@@ -300,16 +273,9 @@ float GeometrySmith(float ndv, float ndl, float rough)
 }
 
 // ライト 1 個の「表面 → 光源の向き」と「影を除いた減衰」(M63d)。
-//
-// **正本はここ 1 本** (ApplyLighting とパーティクルのライティング particle_light.hlsli が呼ぶ)。
-// 距離減衰の分母やスポットの二乗フォールオフを呼び出し側へ書き写すと、片方だけ直したときに
-// 「メッシュと粒子で光の届き方が違う」が静かに起きる。
-//
-// ★**影を含めない**のが分割線。平行光は dirShadow を**代入**、局所光は localShadow[i] を
-//   **乗算**するという非対称は ApplyLighting の演算列そのもので、ここへ畳むと
-//   平行光に `1.0f *` が 1 つ増えて最下位ビットが動きうる (= golden が全部動く)。
-//   影の解決手段 (CSM / アトラス / レイトレ) が呼び出し側でばらばらなのとも整合する。
-// ★戻り値ではなく out 引数 2 本なのは、ApplyLighting の代入順序 (= ビット) を保つため。
+// 正本はここ 1 本 (ApplyLighting と particle_light.hlsli が呼ぶ)。減衰の式を呼び出し側へ書き写さない。
+// ★影を含めない / out 引数 2 本、のどちらも ApplyLighting の演算列 (= ビット) を保つため。
+//   ここへ影を畳むと平行光に `1.0f *` が 1 つ増えて golden が全部動きうる
 void LightSample(Light L, float3 posW, out float3 toLightDir, out float atten)
 {
     if (L.type == 0) // Directional
@@ -335,14 +301,12 @@ void LightSample(Light L, float3 posW, out float3 toLightDir, out float atten)
 }
 
 // 全ライトを Cook-Torrance で積算して最終色を返す (Forward / Deferred 共通)。
-// posW はワールド座標、cameraPos は視点。dirShadow は平行光 (type 0) のシャドウ係数 (1=影なし)。
-// M38c: 環境項は iblEnabled != 0 なら split-sum IBL (irradiance + prefiltered + BRDF LUT)、
-// 無効なら定数アンビエント。IBL テクスチャは呼び出しシェーダのスロットから引数で渡す
-// (forward=t3-5/s2、deferred=t5-7/s0 — スロットが異なるため)。
-// ao (M38e): 環境項に掛ける遮蔽係数 (1=遮蔽なし。SSAO は Deferred のみ、Forward は 1 を渡す)
-// localShadow (M54c): 局所ライト (点/スポット) 1 本ごとの影係数 (1=影なし)。ライト配列と同添字。
-//   ★テクスチャ引数をここへ持ち込まないための設計。呼び出し側が ResolveLocalShadows
-//     (SampleShadowAtlas) で先に解決して配列で渡す。未割当のライトは厳密に 1.0 なので乗算は恒等。
+// dirShadow: 平行光 (type 0) のシャドウ係数 (1=影なし)。
+// 環境項 (M38c): iblEnabled != 0 なら split-sum IBL、無効なら定数アンビエント。IBL テクスチャは
+//   呼び出しシェーダのスロットから引数で渡す (forward=t3-5/s2、deferred=t5-7/s0)。
+// ao (M38e): 環境項に掛ける遮蔽係数 (1=遮蔽なし。SSAO は Deferred のみ、Forward は 1 を渡す)。
+// localShadow (M54c): 局所ライト 1 本ごとの影係数 (1=影なし)。ライト配列と同添字。
+//   呼び出し側が ResolveLocalShadows で先に解決して渡す。未割当のライトは厳密に 1.0
 float3 ApplyLighting(float3 albedo, float3 normal, float3 posW, float3 cameraPos, float metallic,
                      float roughness, float3 ambient, Light lights[MAX_LIGHTS], int count,
                      float dirShadow, float localShadow[MAX_LIGHTS], int iblEnabled,
@@ -359,18 +323,16 @@ float3 ApplyLighting(float3 albedo, float3 normal, float3 posW, float3 cameraPos
     {
         const Light L = lights[i];
         float3 toLightDir; // 表面 → 光源
-        float atten;       // ★どちらも LightSample が out で埋める (初期値は持たせない)
+        float atten;       // どちらも LightSample が out で埋める
         LightSample(L, posW, toLightDir, atten);
-        // 影は LightSample の外。**平行光は代入・局所光は乗算**という非対称をここに残すのが
-        // ビット保存の条件で、`atten *= (type==0 ? dirShadow : localShadow[i])` の 1 本に
-        // まとめると平行光が `1.0f * dirShadow` になり最下位ビットが動きうる
+        // ★平行光は代入・局所光は乗算、の非対称を崩さない (1 本にまとめると平行光の最下位ビットが動きうる)
         if (L.type == 0)
         {
             atten = dirShadow;
         }
         else
         {
-            atten *= localShadow[i]; // M54c: シャドウアトラス (未割当のライトは厳密に 1.0)
+            atten *= localShadow[i]; // 未割当のライトは厳密に 1.0
         }
         const float3 Ldir = toLightDir;
         const float3 H = normalize(V + Ldir);
@@ -382,7 +344,7 @@ float3 ApplyLighting(float3 albedo, float3 normal, float3 posW, float3 cameraPos
         const float3 F = FresnelSchlick(saturate(dot(H, V)), F0);
         const float3 specular = (NDF * G * F) / max(4.0f * ndv * ndl, 1e-4f);
         const float3 kd = (1.0f - F) * (1.0f - metallic); // 金属は拡散なし
-        // 拡散は 1/PI を省く (既存コンテンツの明るさを維持。ライト強度の再調整を避ける)。
+        // 拡散は 1/PI を省く (既存コンテンツの明るさを維持する規約)
         Lo += (kd * albedo + specular) * radiance * ndl;
     }
     // 環境項 (M38c): IBL (split-sum) または定数アンビエント
@@ -405,8 +367,8 @@ float3 ApplyLighting(float3 albedo, float3 normal, float3 posW, float3 cameraPos
     return ambientTerm * ao + Lo; // SSAO は環境項のみ減衰 (直接光には掛けない)
 }
 
-// 局所ライトの影を持たない呼び出し用のオーバーロード (M54c)。現状の呼び出しは forward_terrain.hlsl だけ。
-// **1.0 の乗算は IEEE で厳密なので、この経路の出力は局所影が全部 1.0 の場合とビット単位で一致する**
+// 局所ライトの影を持たない呼び出し用のオーバーロード (M54c)。呼ぶのは forward_terrain.hlsl だけ。
+// 1.0 の乗算は IEEE で厳密 = 局所影が全部 1.0 の場合とビット一致
 float3 ApplyLighting(float3 albedo, float3 normal, float3 posW, float3 cameraPos, float metallic,
                      float roughness, float3 ambient, Light lights[MAX_LIGHTS], int count,
                      float dirShadow, int iblEnabled, float iblSpecMips, TextureCube iblIrradiance,
@@ -559,25 +521,15 @@ float RtReflWeight(float roughness, float fadeStart, float maxRough)
 }
 
 // ---- ローカル反射プローブ (M56f) ----
-// 「この場所から見た景色」を焼いた cubemap (ProbeBaker) を、グローバルな env の**代わりに**
-// スペキュラ環境項へ差し込む。ApplyLightingHybrid が RT 反射に対してやっている
-// 「同次元の放射輝度を差し替える」規約と同じで、重み 0 でちょうど何も起きない。
+// 焼いた cubemap (ProbeBaker) を、グローバルな env の代わりにスペキュラ環境項へ差し込む。
+// 重み 0 でちょうど何も起きない (ApplyLightingHybrid の RT 反射と同じ「同次元の放射輝度を差し替える」規約)。
+// ★光パス (deferred_light) と SSR (ssr_trace) の 2 経路が同じ値を要求するので式はここ 1 本。
+//   片方だけ式を持つと、SSR とプローブを同時に on にした画素だけが同じ光を二重に数える
 //
-// ★**ここに置いてある理由**: 光パス (deferred_light) と SSR (ssr_trace) の **2 経路**が
-//   同じ値を要求する。光パスは「グローバル env との差分」を足し、SSR は「自分が引く
-//   基準値」に使う — 片方だけ式を持つと、SSR とプローブを同時に on にした画素だけが
-//   同じ光を二重に数える (絵は普通に出るので気付けない)。
-// ★このファイルは register 宣言を持たない契約なので、テクスチャとプローブ配列は
-//   ResolveLocalShadows と同じく**引数で受け取る** (HLSL の関数は必ず展開されるので、
-//   cbuffer 配列の動的添字にそのまま落ちる)。
-//
-// C++ 側の kMaxReflectionProbes (RenderTypes.h) と同値。
-// tools\check_rules.ps1 の規則 9 が一致を静的に検査する
+// C++ の kMaxReflectionProbes (RenderTypes.h) と同値 (規則 9 が照合)
 #define MYE_MAX_REFLECTION_PROBES 8
 
-// プローブ 1 個 (C++ の ReflectionProbeGpu と 48 バイトで一致)。
-// ★箱は**軸平行** (v1)。回転を持たせると視差補正が箱のローカル空間への往復になり、
-//   CPU ミラー (RenderTypes.h) との一致を保つ手間が跳ね上がる
+// プローブ 1 個 (C++ の ReflectionProbeGpu と 48 バイトで一致)。箱は軸平行 (v1)
 struct ReflProbe
 {
     float4 centerIntensity; // xyz = キャプチャ位置 (視差補正の原点) / w = 強度
@@ -586,8 +538,7 @@ struct ReflProbe
 };
 
 // 影響の重み。箱の外 = 0 / 内側へブレンド距離ぶん入ると 1。
-// **CPU ミラー: RenderTypes.h の ReflProbeWeight — 変更時は両方更新**
-// (ProbeBakerSelfTest が検証)
+// CPU ミラー: RenderTypes.h の ReflProbeWeight — 変更時は両方更新 (ProbeBakerSelfTest が検証)
 float ReflProbeWeight(ReflProbe p, float3 posW)
 {
     const float3 d = min(posW - p.boxMin.xyz, p.boxMax.xyz - posW);
@@ -598,18 +549,15 @@ float ReflProbeWeight(ReflProbe p, float3 posW)
     return saturate(m / max(p.boxMin.w, 1e-4f));
 }
 
-// 視差補正 (ボックス投影)。反射ベクトルを箱の内壁まで延ばし、**プローブの撮影位置から
-// 見た向き**へ直す。これをしないと、箱の中を歩いたときに映り込みが動かない
-// (無限遠のキューブマップと同じ挙動になる)。
-// **CPU ミラー: RenderTypes.h の ReflProbeDir**
+// 視差補正 (ボックス投影)。反射ベクトルを箱の内壁まで延ばし、プローブの撮影位置から見た向きへ直す。
+// CPU ミラー: RenderTypes.h の ReflProbeDir
 float3 ReflProbeDir(ReflProbe p, float3 posW, float3 R)
 {
     if (p.boxMax.w < 0.5f) {
         return R; // 無限遠プローブ (視差補正なし)
     }
-    // ★0 除算よけ。R の成分がちょうど 0 のとき (軸に平行な反射) は
-    //   (面 - posW)/0 が numerator の符号次第で ±inf / NaN になる。NaN が 1 つ混ざると
-    //   min の結果ごと壊れて「その画素だけ黒い」形で出るので、符号を保ったまま床を張る
+    // ★0 除算よけ。R の成分がちょうど 0 だと ±inf / NaN が min を壊して「その画素だけ黒い」になるので、
+    //   符号を保ったまま床を張る
     const float3 sgn = (R >= 0.0f) ? float3(1.0f, 1.0f, 1.0f) : float3(-1.0f, -1.0f, -1.0f);
     const float3 safeR = sgn * max(abs(R), 1e-6f);
     const float3 tmax = max((p.boxMax.xyz - posW) / safeR, (p.boxMin.xyz - posW) / safeR);
@@ -620,9 +568,9 @@ float3 ReflProbeDir(ReflProbe p, float3 posW, float3 R)
     return normalize((posW + R * t) - p.centerIntensity.xyz);
 }
 
-// 一番効いているプローブ 1 個を選ぶ (v1 は**混ぜない**)。戻り値 -1 = どれにも入っていない。
-// ★同点は添字が小さい方。収集側が EntityID で決定論に並べているので、選択も決定論になる。
-// **CPU ミラー: RenderTypes.h の ReflProbeSelect**
+// 一番効いているプローブ 1 個を選ぶ (v1 は混ぜない)。戻り値 -1 = どれにも入っていない。
+// 同点は添字が小さい方 (収集側が EntityID 順に並べているので決定論)。
+// CPU ミラー: RenderTypes.h の ReflProbeSelect
 int ReflProbeSelect(ReflProbe list[MYE_MAX_REFLECTION_PROBES], int count, float3 posW,
                     out float weight)
 {
@@ -638,7 +586,7 @@ int ReflProbeSelect(ReflProbe list[MYE_MAX_REFLECTION_PROBES], int count, float3
     return best;
 }
 
-// プローブのスペキュラ放射輝度 (IBL の prefiltered と**同次元**)。weight は影響の重み。
+// プローブのスペキュラ放射輝度 (IBL の prefiltered と同次元)。weight は影響の重み。
 // cubes の配列添字はプローブの添字そのもの (ベイカが同じ順で 6 面ずつ詰める)
 float3 ReflProbeRadiance(TextureCubeArray cubes, SamplerState samp,
                          ReflProbe list[MYE_MAX_REFLECTION_PROBES], int count, float3 posW,
@@ -655,19 +603,14 @@ float3 ReflProbeRadiance(TextureCubeArray cubes, SamplerState samp,
         * p.centerIntensity.w;
 }
 
-// M46f/M46h: ハイブリッド合成版。**環境項だけ**をレイトレの結果で置き換える。
-//   拡散 = rt_gi.cs.hlsl の出力 (albedo を掛けない demodulated 入射放射輝度、M46c の規約)。
-//          IBL irradiance / 定数アンビエントとちょうど同じ位置に代入できる。
-//   鏡面 = rt_refl.cs.hlsl の出力 (IBL のプリフィルタ済み放射輝度と同次元、M46h の規約)。
-//          roughness で IBL へ smoothstep フォールバックする — 同次元なので段差が出ない。
+// M46f/M46h: ハイブリッド合成版。環境項だけをレイトレの結果で置き換える。
+//   拡散 = rt_gi.cs.hlsl の出力 (albedo を掛けない demodulated 入射放射輝度)
+//   鏡面 = rt_refl.cs.hlsl の出力 (IBL のプリフィルタ済み放射輝度と同次元)。roughness で IBL へ戻す
 // どちらも独立に on/off でき、両方 0 なら呼ばれない (呼び出し側が ApplyLighting を使う)。
-//
-// 直接光は式を複製せず ApplyLighting を「環境項ゼロ」(ambient=0 / iblEnabled=0) で呼んで
-// Lo だけを取り出す — こうしておくと Forward と Deferred のライティングが永久に一致する。
-// ao はレイトレ由来の項には掛けない (可視性はレイが持っている = 二重遮蔽になるため)。
-// IBL 由来の環境項は ApplyLighting と同じく ao で減衰させる。
-// M54c: localShadow は直接光の側なので、そのまま ApplyLighting へ素通しする
-// (レイトレ経路でも局所ライトの影はラスタのアトラスが担当する — RT 影は平行光だけ)。
+// ★直接光は式を複製せず ApplyLighting を「環境項ゼロ」で呼んで Lo だけを取り出す
+//   (Forward と Deferred のライティングを一致させ続けるため)。
+// ao はレイトレ由来の項には掛けない (二重遮蔽になる)。IBL 由来の環境項には掛ける。
+// localShadow は直接光の側なので ApplyLighting へ素通しする (RT 影は平行光だけ)
 float3 ApplyLightingHybrid(float3 albedo, float3 normal, float3 posW, float3 cameraPos,
                            float metallic, float roughness, float3 ambient,
                            Light lights[MAX_LIGHTS], int count, float dirShadow,
@@ -710,8 +653,7 @@ float3 ApplyLightingHybrid(float3 albedo, float3 normal, float3 posW, float3 cam
         hasSpec = true;
     }
     if (reflEnabled != 0) {
-        // 粗い面ほど IBL 側へ戻す (撃たなかった画素の反射バッファは 0 なので、
-        // 重みが 0 になるしきい値と rt_refl.cs.hlsl のカットオフは同じ値を使う)
+        // 粗い面ほど IBL 側へ戻す。重みが 0 になるしきい値は rt_refl.cs.hlsl のカットオフと同じ値
         specRadiance =
             lerp(specRadiance, refl, RtReflWeight(roughness, reflFadeStart, reflMaxRough));
         hasSpec = true;
@@ -760,14 +702,11 @@ float3 ApplyLightingHybridModel(int model, float3 albedo, float3 normal, float3 
 }
 
 // ---- 距離フォグの係数だけを返す版 (M57追補) ----
-// **ApplyFog は色を返すので粒子には使えない** — 粒子は additive なら「減光 (1-f 倍)」、
-// alpha なら「フォグ色へ lerp」と合成の仕方が分かれるので、必要なのは色ではなく係数 f。
-// CPU バックエンド (particle_render.hlsl) と GPU バックエンド (particle_render_gpu.hlsl) が
-// **この 1 本を共有する** — 片方だけ直すと「同じシーンで CPU 粒子と GPU 粒子の霧が違う」
-// という、絵でしか気づけない形で割れる。
-// ★下の ApplyFog は同じ係数の式を自前で持っていて、この関数を呼んでいない — 全 lit シェーダが
-//   通る関数で、1 ULP でも動くと golden が全部動く。畳むなら golden の差分を確かめること。
-// **C++ ミラー: ParticleCurves.h::ParticleFogFactor** (変更時は両方更新)
+// 粒子用 (additive = 減光 / alpha = フォグ色へ lerp、と合成が分かれるので色ではなく係数が要る)。
+// CPU バックエンド (particle_render.hlsl) と GPU バックエンド (particle_render_gpu.hlsl) が共有する正本。
+// ★下の ApplyFog は同じ式を自前で持ち、この関数を呼んでいない。畳むと全 lit シェーダの golden が
+//   動きうるので、畳むなら差分を確かめること。
+// C++ ミラー: ParticleCurves.h::ParticleFogFactor (変更時は両方更新)
 float FogFactor(int fogMode, float density, float fogStart, float fogEnd, float dist)
 {
     if (fogMode < 0) { return 0.0f; }
@@ -779,11 +718,9 @@ float FogFactor(int fogMode, float density, float fogStart, float fogEnd, float 
 
 // ---- 距離フォグ (M29d) + ハイトフォグ/太陽インスキャッタ (M43a) ----
 // mode: -1=無効 / 0=linear (start..end) / 1=exp (1-e^-ρd) / 2=exp2 (1-e^-(ρd)²)。
-// lit 済みの色をフォグ色へ補間する。
-// M43a: heightFalloff>0 のとき高度 exp 減衰密度 ρ(y)=e^{-k(y-base)} の視線積分を
-// 「実効距離」として距離に置換。inscatterIntensity>0 のとき視線が太陽 (光の進行方向
-// sunDir の逆) へ向くほどフォグ色を太陽色へ寄せる。
-// **既定 (heightFalloff==0 && inscatterIntensity==0) は距離フォグだけの式 (M29d) とビット同一**。
+// heightFalloff>0: 高度 exp 減衰密度 ρ(y)=e^{-k(y-base)} の視線積分を実効距離として距離に置換。
+// inscatterIntensity>0: 視線が太陽 (sunDir の逆) へ向くほどフォグ色を太陽色へ寄せる。
+// 既定 (heightFalloff==0 && inscatterIntensity==0) は距離フォグだけの式とビット同一。
 // C++ ミラー: PostFxMath.h (HeightFogEffectiveDistance / SunInscatterFactor) — 変更時は両方更新
 float3 ApplyFog(float3 color, float3 fogColor, int fogMode, float density, float fogStart,
                 float fogEnd, float3 cameraPos, float3 posW, float heightFalloff,

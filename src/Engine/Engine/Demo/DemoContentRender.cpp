@@ -33,9 +33,7 @@ void RegisterRtShowcaseContent(EngineContext& ctx)
     res.meshes.Cube();
     res.meshes.Sphere();
 
-    // マテリアルはこのシーン専用 (既定デモの mat_* とは名前を分ける)。
-    // 二次ヒットのシェーディングはマテリアル定数のみ = テクスチャ非対応 (M46 v1 制限) なので、
-    // ショーケースは意図的に全て無地にしてある — ラスタとレイトレで同じ色が出る
+    // このシーン専用のマテリアル。全て無地 (二次ヒットのシェーディングはテクスチャ非対応 = M46 v1 制限)
     auto makeMat = [&](const char* name, float r, float g, float b, float metallic,
                        float roughness, float emissive) {
         Material m;
@@ -50,12 +48,10 @@ void RegisterRtShowcaseContent(EngineContext& ctx)
     makeMat("rt_white", 0.80f, 0.79f, 0.76f, 0.0f, 0.85f, 0.0f);
     makeMat("rt_red", 0.75f, 0.15f, 0.12f, 0.0f, 0.85f, 0.0f);
     makeMat("rt_green", 0.18f, 0.65f, 0.20f, 0.0f, 0.85f, 0.0f);
-    // 発光パネル。ラスタでは gbMaterial.b 経由でこの面自体が明るく描かれ、
-    // レイトレでは RtMaterial.emissive としてバウンス先の光源になる (同じ強度から両方が出る)
+    // 発光パネル (ラスタの発光とレイトレの光源が同じ強度から出る)
     makeMat("rt_lamp", 1.00f, 0.95f, 0.85f, 0.0f, 1.0f, 6.0f);
     makeMat("rt_mirror", 0.95f, 0.93f, 0.88f, 1.0f, 0.05f, 0.0f);
-    // 粗さは 0.18 にしてある: roughness 0.3〜0.6 の帯は 1spp の GGX ローブが
-    // 小さな発光パネルを引く分散が大きく、v1 のデノイザではファイアフライが残るため (M46h v1 制限)
+    // 粗さ 0.18: 0.3〜0.6 の帯は v1 のデノイザではファイアフライが残る (M46h v1 制限)
     makeMat("rt_brushed", 0.72f, 0.45f, 0.20f, 1.0f, 0.18f, 0.0f);
 }
 
@@ -97,8 +93,7 @@ void BuildRtShowcaseScene(EngineContext& ctx)
         return go;
     };
 
-    // カメラは箱の内側に置く (前面の壁はカメラの背後なので視界を塞がない)。
-    // 箱を閉じておくことで、拡散 GI のバウンスが外へ逃げずコーネル箱らしい色移りが出る
+    // カメラは箱の内側 (箱を閉じておくと拡散 GI のバウンスが外へ逃げない)
     GameObject camera = s.CreateGameObject("Main Camera");
     {
         auto* cam = camera.AddComponent<CameraComponent>();
@@ -107,8 +102,7 @@ void BuildRtShowcaseScene(EngineContext& ctx)
     camera.SetLocalPosition(0.0f, 4.2f, -4.3f);
     camera.SetLocalRotationEuler(4.0f, 0.0f, 0.0f); // わずかに見下ろして床を画に入れる
 
-    // ---- 箱 (内寸 10 x 8 x 14、壁厚 0.4)。奥行きを取ってあるのは、
-    //      被写体をカメラから離して画角に収めるため ----
+    // ---- 箱 (内寸 10 x 8 x 14、壁厚 0.4) ----
     box("Floor", 0.0f, -0.2f, 2.0f, 10.8f, 0.4f, 14.4f, matWhite);
     box("Ceiling", 0.0f, 8.2f, 2.0f, 10.8f, 0.4f, 14.4f, matWhite);
     box("WallBack", 0.0f, 4.0f, 9.2f, 10.8f, 8.8f, 0.4f, matWhite);
@@ -125,10 +119,8 @@ void BuildRtShowcaseScene(EngineContext& ctx)
     box("TallBox", 2.2f, 2.2f, 6.2f, 2.2f, 4.4f, 2.2f, matWhite, 20.0f);
     box("ShortBox", -3.0f, 0.9f, 1.4f, 1.8f, 1.8f, 1.8f, matWhite, -18.0f);
 
-    // 2 個目の発光体は **ファイルマテリアル** (.mat.json の "emissive" フィールド) から引く。
-    // これで「JSON → MaterialLibrary → ラスタ + レイトレ」の経路がショーケースを起動するだけで
-    // 通る (エディタで .mat.json を書き換えればホットリロードで光り方が変わるのも確認できる)。
-    // ファイルが無ければ静かに省略する — このシーンの成立に必須ではない
+    // 2 個目の発光体はファイルマテリアル (.mat.json の "emissive") から引く =
+    // 「JSON → MaterialLibrary → ラスタ + レイトレ」の経路を通す。ファイルが無ければ省略
     {
         const AssetID matFile = MaterialLibrary::HashForPath(
             ctx.assetsRoot + L"\\materials\\demo_emissive.mat.json");
@@ -146,11 +138,9 @@ void RegisterRenderShowcaseContent(EngineContext& ctx)
     res.meshes.Cube();
     res.meshes.Sphere();
 
-    // 名前は **rdemo_ 接頭辞**。既定デモ (mat_*) / RT (rt_*) / parts / flow / mp_ / duel_ の
-    // どれとも衝突させない — 材質は全ショーケース分が無条件登録されるので、名前が被ると
-    // 「後勝ちで別のシーンの色に化ける」が静かに起きる
-    // M67: 末尾の reflClass は「この材質の面が反射に**映るとき**の再利用の厳しさ」。
-    // 省略時は 4 (中立) = 従来と同じ扱いなので、既存の呼び出しは書き換えない
+    // ★名前は rdemo_ 接頭辞。材質は全ショーケース分が無条件登録されるので、他のシーンと名前が被ると
+    //   後勝ちで別のシーンの色に化ける。
+    // M67: 末尾の reflClass = この材質の面が反射に映るときの再利用の厳しさ (省略時 4 = 中立)
     auto makeMat = [&](const char* name, float r, float g, float b, float metallic,
                        float roughness, float emissive,
                        int reflClass = kRtReflClassDefault) {
@@ -165,19 +155,16 @@ void RegisterRenderShowcaseContent(EngineContext& ctx)
         return res.materials.Register(name, m);
     };
     makeMat("rdemo_ground", 0.34f, 0.35f, 0.38f, 0.0f, 0.90f, 0.0f);
-    // 柱は小物 (Prop) — 反射像の中で最も面積を占めるので、ここが積極再利用で崩れないかが
-    // ReSTIR の A/B の主戦場になる
+    // 柱は小物 (Prop) — 反射像の中で最も面積を占める
     makeMat("rdemo_pillar_a", 0.72f, 0.70f, 0.66f, 0.0f, 0.75f, 0.0f, kRtReflClassProp);
     makeMat("rdemo_pillar_b", 0.60f, 0.34f, 0.28f, 0.0f, 0.65f, 0.0f, kRtReflClassProp);
     makeMat("rdemo_pillar_c", 0.28f, 0.42f, 0.56f, 0.0f, 0.55f, 0.0f, kRtReflClassProp);
-    // 反射床パッチ。M56d (SSR) と M56f (反射プローブ) の被写体そのものなので、
-    // **粗さは 0.1 以下**にしておく (SSR は粗さでフェードするため、粗いと画に出ない)
+    // 反射床パッチ (M56d SSR / M56f 反射プローブの被写体)。★粗さは 0.1 以下 (粗いと SSR が画に出ない)
     makeMat("rdemo_mirror", 0.85f, 0.87f, 0.90f, 0.90f, 0.10f, 0.0f);
     // 回転体は唯一の動く被写体 = 主役 (Hero)。ゴーストが出るなら真っ先にここに出る
     makeMat("rdemo_spin", 0.95f, 0.58f, 0.14f, 0.0f, 0.45f, 0.0f, kRtReflClassHero);
     makeMat("rdemo_far", 0.42f, 0.45f, 0.52f, 0.0f, 0.85f, 0.0f);
-    // ライト位置の目印。**発光だけ**でライティングには寄与しない (エンジンに面光源は無い) —
-    // 「どこにスポット/点光源があるか」が絵の上で分かると M54c/M54d の A/B が読みやすい
+    // ライト位置の目印。発光だけでライティングには寄与しない
     makeMat("rdemo_lamp_warm", 1.00f, 0.82f, 0.55f, 0.0f, 1.0f, 5.0f);
     makeMat("rdemo_lamp_cool", 0.70f, 0.85f, 1.00f, 0.0f, 1.0f, 5.0f);
 }
@@ -221,9 +208,7 @@ void BuildRenderShowcaseScene(EngineContext& ctx)
         return go;
     };
 
-    // ---- カメラ ----
-    // shot_verify は 960x540 (16:9) で撮る。この位置/画角で「柱の群れ + 反射パッチ +
-    // 地平線 + 遠景」が 1 枚に収まる。俯角 14° は「床を広く見せつつ空も残す」下限
+    // ---- カメラ (960x540 で柱の群れ + 反射パッチ + 地平線 + 遠景が 1 枚に収まる位置) ----
     GameObject camera = s.CreateGameObject("Main Camera");
     {
         auto* cam = camera.AddComponent<CameraComponent>();
@@ -233,10 +218,8 @@ void BuildRenderShowcaseScene(EngineContext& ctx)
     camera.SetLocalRotationEuler(13.0f, 0.0f, 0.0f);
 
     // ---- 太陽 (平行光) ----
-    // **必ず残す** — CSM (M54c 以降が拡張する既存のシャドウパス) の被覆がここでしか取れない。
-    // 強度は既定の 1.0 から落としてある: 平行光が支配的だと局所ライトの寄与が絵に出ず、
-    // M54c/M54d の A/B が「差が見えない」で終わってしまう。アンビエントも同じ理由で低め
-    // (アンビエントは **最初のライト**のものが全体に使われるので、Sun を最初に作る)
+    // ★必ず残す (CSM の被覆がここでしか取れない)。強度とアンビエントは局所ライトが絵に出るよう低め。
+    // ★アンビエントは最初のライトのものが全体に使われるので、Sun を最初に作る
     GameObject sun = s.CreateGameObject("Sun");
     {
         auto* l = sun.AddComponent<LightComponent>();
@@ -246,21 +229,15 @@ void BuildRenderShowcaseScene(EngineContext& ctx)
     }
     sun.SetLocalRotationEuler(46.0f, -34.0f, 0.0f);
 
-    // ---- 床 200x200 ----
-    // 大スケールにしてあるのは CSM のカスケード分割 (カメラフィット、kShadowMaxDist=60) を
-    // 実際に働かせるため。M58 の地形もこのスケール感になる
+    // ---- 床 200x200 (CSM のカスケード分割を実際に働かせる大きさ) ----
     box("Ground", 0.0f, -0.5f, 0.0f, 200.0f, 1.0f, 200.0f, matGround);
 
-    // ---- 反射床パッチ (M56d SSR / M56f 反射プローブの被写体) ----
-    // 床とほぼ同じ高さに薄く敷く。柱がこの上に立つので「柱が映り込む」絵になる
+    // ---- 反射床パッチ (床とほぼ同じ高さに薄く敷く。柱が映り込む) ----
     box("MirrorPatch", 0.0f, 0.05f, 8.0f, 18.0f, 0.1f, 12.0f, matMirror);
 
     // ---- 柱 20 本 ----
-    // ★座標は**固定表**。rand() はもちろん、trig を使った「それらしいばらつき」も入れない
-    //   (規則 2)。並びの意図は 3 つ:
-    //     ・スポット 2 本の光錐に入る柱を作る            (M54c の透視シャドウが画に出る)
-    //     ・点光源 2 個を囲む柱を作る                    (M54d のキューブ 6 面の影が交差する)
-    //     ・反射パッチの上/縁に立つ柱を作る              (M56d の SSR が画に出る)
+    // ★座標は固定表。rand() も trig を使ったばらつきも入れない (規則 2)。
+    //   並び: スポットの光錐に入る柱 / 点光源を囲む柱 / 反射パッチの上と縁に立つ柱
     struct Pillar {
         float x;
         float z;
@@ -288,9 +265,7 @@ void BuildRenderShowcaseScene(EngineContext& ctx)
     }
 
     // ---- スポットライト 2 本 (M54c: 透視 1 面のシャドウ) ----
-    // 光の向きはエンティティのローカル +Z (RenderSystem がワールド行列の第 3 行を使う)。
-    // **柱を斜めから照らす**向きに置いてある — 真上から当てると影が柱の足元に潰れて、
-    // シャドウが入ったかどうかが絵で判別できない
+    // 光の向きはエンティティのローカル +Z。柱を斜めから照らす (真上だと影が足元に潰れて判別できない)
     auto spot = [&](const char* name, float px, float py, float pz, float pitchDeg, float yawDeg,
                     float r, float g, float b, float intensity, AssetID markerMat) {
         GameObject go = s.CreateGameObject(name);
@@ -320,8 +295,7 @@ void BuildRenderShowcaseScene(EngineContext& ctx)
          AssetID{ HashStr("rdemo_lamp_cool") });
 
     // ---- 点光源 2 個 (M54d: キューブ 6 面のシャドウ) ----
-    // **柱の間**に低く置く。全方位に影を落とすので、周囲の柱の影が床の上で交差する =
-    // 6 面ぶんのアトラスが正しく張られたかが 1 枚の絵で分かる
+    // 柱の間に低く置く (周囲の柱の影が床の上で交差する = 6 面ぶんのアトラスが絵で分かる)
     auto point = [&](const char* name, float px, float py, float pz, float r, float g, float b,
                      float intensity, float range, AssetID markerMat) {
         GameObject go = s.CreateGameObject(name);
@@ -346,16 +320,9 @@ void BuildRenderShowcaseScene(EngineContext& ctx)
           AssetID{ HashStr("rdemo_lamp_cool") });
 
     // ---- デカール 2 枚 (M56a / M56b) ----
-    // ★**golden に載せるために置いている。** 1 枚も置かないと「デカールが壊れても
-    //   demo_render_deferred は緑のまま」= 回帰の被覆がゼロになる (M54a でこのシーンを
-    //   作った理由そのもの)。置いた代償として demo_render_deferred / demo_render_taa の
-    //   2 枚が M56a で動く (demo_render_forward が**動かない**ことが v1 の Forward 非対応の証明)。
-    // ★albedo テクスチャは付けない (null = 白 = color がそのまま出る)。AssetRef はシーン
-    //   JSON へ 64bit の AssetID をそのまま書く仕様で、テクスチャの AssetID は正規化絶対
-    //   パスのハッシュ = チェックアウト依存になる (M51j で踏んだ穴)。**このシーンは
-    //   コードから毎回組み直す生成物 (cache\render_showcase.scene.json は gitignore) なので
-    //   それでも構わない** — 実際 M56b では法線マップをファイルから読んでいる。
-    // 向きは **ローカル +Z が投影方向** (LightComponent と同じ規約)。
+    // デカールの唯一の golden 被覆 (Deferred のみ。v1 は Forward 非対応)。
+    // albedo テクスチャは付けない (null = 白 = color がそのまま出る)。
+    // 向きはローカル +Z が投影方向 (LightComponent と同じ規約)
     auto decal = [&](const char* name, float px, float py, float pz, float pitchDeg, float yawDeg,
                      float sx, float sy, float sz, float r, float g, float b, float a,
                      float angleFadeDeg, int32_t sortOrder) {
@@ -369,46 +336,28 @@ void BuildRenderShowcaseScene(EngineContext& ctx)
         d->sortOrder = sortOrder;
         return go;
     };
-    // 1 枚目: 床へ真下投影 (pitch 90 = ローカル +Z が世界の -Y)。箱は
-    // x ∈ [-12,-4] / z ∈ [-9,-3] / y ∈ [-1,3] で、Pillar_01 (x=-9 z=-6 高さ 2.4) を
-    // すっぽり含む位置にしてある。**床と柱の天面には乗り、柱の側面には乗らない**
-    // (側面は法線が投影方向と直角 = 角度フェード 0) — スクリーンスペースの貼り絵ではなく
-    // 面へ投影していることが 1 枚の絵で分かる
+    // 1 枚目: 床へ真下投影 (pitch 90)。箱は Pillar_01 をすっぽり含む。
+    // 床と柱の天面には乗り、柱の側面には乗らない (角度フェード 0)
     GameObject decalGround = decal("DecalGround", -8.0f, 1.0f, -6.0f, 90.0f, 0.0f, 8.0f, 6.0f,
                                    4.0f, 0.95f, 0.42f, 0.12f, 0.85f, 90.0f, 0);
-    // ---- M56b: この 1 枚だけ法線 / roughness も上描きする ----
-    // ★**2 枚のうち 1 枚だけ**にしてあるのが要点。DecalPillar は強度 0 のまま =
-    //   「M56b を足しても albedo だけのデカールは 1 ビットも動かない」が同じ 1 枚の絵で
-    //   検証できる (img-diff の差分が DecalGround の footprint に閉じるはず)。
-    // ★法線マップは既にリポジトリに居る assets\textures\demo_normal.png (256^2、
-    //   平坦 128,128,255 に凹凸)。**リニアで読む** (法線マップに sRGB を掛けると凹凸が歪む)。
-    //   平坦な床と柱の天面に貼るので、法線を書き換えないと絵が 1 画素も変わらない
-    //   (投影方向 = -Y = 受け面の法線そのものなので、法線マップ無しの「平坦なデカール」は
-    //   定義上なにもしない) — つまり**このテクスチャが無いと M56b の被覆が作れない**。
-    //   assetsRoot にファイルが無い環境では null が返り、平坦 = 恒等に落ちる。
+    // ---- M56b: この 1 枚だけ法線 / roughness も上描きする (DecalPillar は強度 0 のまま) ----
+    // 法線マップは assets\textures\demo_normal.png。★リニアで読む (sRGB を掛けると凹凸が歪む)。
+    // ファイルが無い環境では null が返り、平坦 = 恒等に落ちる
     if (auto* dg = decalGround.GetComponent<DecalComponent>()) {
         dg->normalTex = res.textures.LoadFile(ctx.assetsRoot + L"\\textures\\demo_normal.png",
                                               /*srgb=*/false);
         dg->normalStrength = 1.0f;
-        // 濡れた路面のように鏡面を立てる。床 (rdemo_ground) の粗さは 0.90 なので
-        // 0.15 との差はスポット 2 本と点光源 2 個のハイライトとしてはっきり出る
+        // 濡れた路面のように鏡面を立てる (床の粗さ 0.90 との差がハイライトに出る)
         dg->roughness = 0.15f;
         dg->roughnessStrength = 1.0f;
     }
-    // 2 枚目: 柱の側面へ水平投影 (回転なし = ローカル +Z が世界の +Z = カメラの奥向き)。
-    // Pillar_03 (x=4, z=-6, 幅 1.8, 高さ 3.0) の手前の面だけを覆う箱で、床 (y=0) は
-    // 箱の下端 y=0.5 の外なので掛からない = 「箱の外は捨てる」が角度フェードとは
-    // 独立に効いていることの目印になる
+    // 2 枚目: 柱の側面へ水平投影 (回転なし)。Pillar_03 の手前の面だけを覆う箱で、床には掛からない
     decal("DecalPillar", 4.0f, 1.5f, -5.0f, 0.0f, 0.0f, 2.5f, 2.0f, 4.0f,
           0.20f, 0.75f, 0.95f, 0.90f, 70.0f, 1);
 
     // ---- 反射プローブ 1 個 (M56f) ----
-    // ★**置いても絵は 1 ビットも変わらない** — ベイクは常に明示指示 (`--probe-bake-all` /
-    //   `View > Rendering > すべての反射プローブをベイク`) なので、golden はプローブを
-    //   足しても不変のまま。デカール (M56a) が golden 2 枚を動かしたのとはここが違う。
-    // 箱は反射パッチ MirrorPatch (中心 (0,0.05,8) / 18 x 12) をちょうど覆う大きさで、
-    // 撮影点は床から 3 の高さ = 柱が水平 4 面にしっかり写る位置。**視差補正 (ボックス投影)
-    // が効いているかは、床の映り込みが箱の壁で切り替わるかで読める**
+    // 置いても golden は変わらない (ベイクは常に明示指示: `--probe-bake-all` / Rendering メニュー)。
+    // 箱は反射パッチ MirrorPatch をちょうど覆う大きさ、撮影点は床から 3 の高さ
     {
         GameObject probe = s.CreateGameObject("ReflectionProbe");
         probe.SetLocalPosition(0.0f, 3.0f, 8.0f);
@@ -417,9 +366,7 @@ void BuildRenderShowcaseScene(EngineContext& ctx)
         rp->blendDistance = 1.5f;
     }
 
-    // ---- 回転する物体 (M55c の velocity / M55e のモーションブラー) ----
-    // 既定デモの Spinner (DemoContent.cpp の Rotator) と同じ流儀。腕を付けてあるのは
-    // 「回っていること」が静止画 1 枚でも分かるようにするため
+    // ---- 回転する物体 (M55c の velocity / M55e のモーションブラー)。腕は回転を静止画で読むため ----
     GameObject spinner = s.CreateGameObject("Spinner");
     spinner.SetLocalPosition(0.0f, 3.4f, -4.0f);
     for (int a = 0; a < 3; ++a) {
@@ -438,9 +385,7 @@ void BuildRenderShowcaseScene(EngineContext& ctx)
     }
     AttachScriptIfRegistered(s.GetWorld(), spinner.Id(), "Rotator");
 
-    // ---- 遠景 (DoF / フォグ / M58e の LOD) ----
-    // CSM の届く範囲 (kShadowMaxDist=60) の外に置いてある。影が付かない距離帯が
-    // 画にあること自体が M54 の「どこまで影が出るか」の目視材料になる
+    // ---- 遠景 (DoF / フォグ / M58e の LOD)。CSM の届く範囲 (kShadowMaxDist=60) の外 ----
     box("Far_0", -30.0f, 6.0f, 60.0f, 12.0f, 12.0f, 8.0f, matFar);
     box("Far_1", 25.0f, 8.0f, 72.0f, 16.0f, 16.0f, 10.0f, matFar);
     box("Far_2", 0.0f, 10.0f, 88.0f, 20.0f, 20.0f, 14.0f, matFar);
@@ -449,8 +394,7 @@ void BuildRenderShowcaseScene(EngineContext& ctx)
     ball("FarDome", -38.0f, 3.0f, 44.0f, 6.0f, matFar);
 
     // ---- 高さフォグ (M57d のフロクセルが置き換える対象) ----
-    // 色は既定の clearColor (0.08,0.09,0.11) 近傍にしてある — 背景にはフォグが掛からない
-    // (ApplyFog はマテリアルシェーダの中) ので、離れた色を選ぶと地平線に段が出る
+    // ★色は既定の clearColor 近傍にする (背景にはフォグが掛からないので、離れた色だと地平線に段が出る)
     GameObject fog = s.CreateGameObject("Fog");
     {
         auto* f = fog.AddComponent<FogComponent>();
@@ -494,17 +438,14 @@ void RegisterTerrainShowcaseContent(EngineContext& ctx)
     const AssetID shader = AssetID{ HashStr("forward_lit") };
     res.meshes.Cube();
 
-    // 名前は **tdemo_ 接頭辞** (rdemo_ / mat_ / rt_ / parts / flow / mp_ / duel_ と衝突させない —
-    // 材質は全ショーケース分が無条件登録されるので、被ると後勝ちで別の色に化ける)
+    // 名前は tdemo_ 接頭辞 (他のショーケースと被ると後勝ちで別の色に化ける)
     Material m;
     m.shader = shader;
     m.texture = white;
     m.baseColor = { 0.86f, 0.36f, 0.20f, 1.0f };
     m.metallic = 0.0f;
     m.roughness = 0.55f;
-    // 参照用の柱。**地形の起伏に対する縦のスケール**を絵の中に置くためだけの存在で、
-    // 「地形と通常メッシュが同じ深度バッファを共有しているか」を 1 枚の絵で見分ける材料になる
-    // (地形だけだと前後関係のバグが画に出ない)
+    // 参照用の柱 (縦のスケール + 地形と通常メッシュの前後関係を絵に出す)
     res.materials.Register("tdemo_marker", m);
 }
 
@@ -520,14 +461,9 @@ void BuildTerrainShowcaseScene(EngineContext& ctx, float lodDistance, float skir
 
     // ---- カメラ ----
     // 地形は 256x256 m / 高さ -4..+32 m (assets\terrain\demo.terrain.json)。
-    // 960x540 (16:9) の shot_verify で「起伏の陰影 + 地平線 + 空」が入る位置に置く。
-    //
-    // ★**手前の縁 (z=-128) を画面の下に追い出す**位置合わせが要る。地形は「面」であって
-    //   「塊」ではないので、視線が縁の高さより下を通ると**裏面カリングで地形が消え、
-    //   画面の下端に空色の帯が出る** (最初の試写で実際に出た。バグにしか見えない)。
-    //   条件は atan((camY - 地形の最大高さ) / 縁までの距離) > 俯角 + 縦画角の半分:
-    //   camY=50 / 縁まで 14 m / 最大高さ 32 m → 52° > 17 + 27.5 = 44.5° (余裕 7.5°)。
-    //   カメラを引くほどこの余裕が減る — 引きたくなったら高さも一緒に上げること
+    // ★手前の縁 (z=-128) を画面の下に追い出す。視線が縁の高さより下を通ると裏面カリングで地形が消え、
+    //   下端に空色の帯が出る。条件: atan((camY - 最大高さ) / 縁までの距離) > 俯角 + 縦画角の半分。
+    //   カメラを引くなら高さも一緒に上げる
     GameObject camera = s.CreateGameObject("Main Camera");
     {
         auto* cam = camera.AddComponent<CameraComponent>();
@@ -537,9 +473,7 @@ void BuildTerrainShowcaseScene(EngineContext& ctx, float lodDistance, float skir
     camera.SetLocalPosition(0.0f, 50.0f, -142.0f);
     camera.SetLocalRotationEuler(17.0f, 0.0f, 0.0f);
 
-    // ---- 太陽 (平行光) ----
-    // 斜めから当てて尾根と谷にコントラストを付ける。真上だと起伏が飛んで
-    // 「法線が正しいか」が絵で判別できなくなる (M58b の継ぎ目検査の目視版)
+    // ---- 太陽 (平行光)。斜めから当てる (真上だと起伏が飛んで法線の正しさが絵で読めない) ----
     GameObject sun = s.CreateGameObject("Sun");
     {
         auto* l = sun.AddComponent<LightComponent>();
@@ -549,8 +483,7 @@ void BuildTerrainShowcaseScene(EngineContext& ctx, float lodDistance, float skir
     }
     sun.SetLocalRotationEuler(38.0f, -28.0f, 0.0f);
 
-    // ---- 空 (グラデーション) ----
-    // 地形の輪郭が空との境界で出る = 「チャンクが 1 枚欠けた」が絵で分かる
+    // ---- 空 (グラデーション)。地形の輪郭が出る = チャンクの欠けが絵で分かる ----
     GameObject sky = s.CreateGameObject("Sky");
     {
         auto* sk = sky.AddComponent<SkyboxComponent>();
@@ -559,27 +492,18 @@ void BuildTerrainShowcaseScene(EngineContext& ctx, float lodDistance, float skir
         sk->bottomColor = { 0.30f, 0.28f, 0.24f, 1.0f };
     }
 
-    // ---- 地形 ----
-    // source は **assets\ 相対**で持つ (M58b: AssetID にすると Inspector の参照ピッカーが
-    // 引くべきランタイムライブラリが無い。相対パスならシーン JSON がチェックアウト先に
-    // 依存しない = M51j の絶対パスハッシュ問題も踏まない)
+    // ---- 地形。source は assets\ 相対で持つ (シーン JSON がチェックアウト先に依存しない) ----
     GameObject terrain = s.CreateGameObject("Terrain");
     {
         auto* t = terrain.AddComponent<TerrainComponent>();
         std::snprintf(t->source, sizeof(t->source), "terrain/demo.terrain.json");
         t->chunkTiles = 32; // 128 タイル / 32 = 4x4 = 16 チャンク
-        // M58e: 既定 0 = LOD 無効。--terrain-lod のときだけ点く。
-        // ★このカメラ (y=50 / z=-142 / 俯角 17°) だとチャンク行の viewZ はおおよそ
-        //   57 / 118 / 179 / 241 m。lodDistance=80 で 3 段すべてが 1 枚の絵に入る =
-        //   LOD 境界が 2 本できるので、クラックが出るなら必ず映る
+        // M58e: 既定 0 = LOD 無効。--terrain-lod のときだけ点く (lodDistance=80 で 3 段が 1 枚に入る)
         t->lodDistance = lodDistance;
         t->skirtDepth = skirtDepth;
     }
 
-    // ---- 参照用の柱 ----
-    // 手前側に等間隔で並べる。y は地形の高さを問い合わせずに固定値で置いてある —
-    // 高さ問い合わせ API は M59 (地形コリジョン) の話で、今は ECS にも ABI にも無い。
-    // 柱の足元が地面に埋まるか浮くかは golden の主張ではない (縦の目盛りとしてだけ使う)
+    // ---- 参照用の柱 (手前側に等間隔。y は固定値 = 足元の埋まり / 浮きは golden の主張ではない) ----
     static const float kMarkerX[] = { -60.0f, -20.0f, 20.0f, 60.0f };
     for (int i = 0; i < static_cast<int>(std::size(kMarkerX)); ++i) {
         char name[32];

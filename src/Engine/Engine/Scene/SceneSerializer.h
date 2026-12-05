@@ -14,6 +14,7 @@ class Scene;
 class ManagedHost;
 
 // シーン JSON シリアライズ (engine_spec.md 8.3 / 10 章)。
+// 背景: docs/history/engine-core.md「SceneSerializer.h / SceneSerializer.cpp — 適用経路の契約」
 // - リフレクションフィールド表で全登録コンポーネントを自動処理
 // - エンティティは永続 fileId で識別 (保存時に未割り当てなら採番)
 // - 親子関係は親の fileId で表現
@@ -48,22 +49,18 @@ nlohmann::json SubtreeToJson(Scene& scene, EntityID root);    // root + 子孫 (
 
 // entities (SaveToJson の entities と同形式の配列) をシーンへ適用する。
 // fileId で照合し、無ければ生成・あれば更新 (シリアライズ対象コンポーネントは JSON に一致させる)。
-// **ApplyDiff と違い incoming に無いエンティティは破棄しない** — Undo/Redo・コピペ・プレハブ展開用。
+// ApplyDiff と違い incoming に無いエンティティは破棄しない — Undo/Redo・コピペ・プレハブ展開用。
 // 兄弟位置は childIndex で復元。EntityRef/親は fileId で再解決 (incoming 優先、次にシーン内検索)。
 //
-// removeHiddenMissing=true で「JSON に無い **隠し** コンポーネントも消す」(M48c)。
-// シリアライズされる隠しコンポーネントは PrefabInstance / PrefabLink だけなので、これは
-// 実質「プレハブタグを JSON に一致させるか」のスイッチ。**Undo/Redo の復元だけが true** —
-// 全量スナップショットを撮っているので JSON がタグの正解であり、false のままだと
-// 「Create Prefab → Undo」でタグだけ残って偽インスタンスになる。
-// プレハブ展開・複製は新規エンティティしか触らないので false のままでよい
+// removeHiddenMissing=true で「JSON に無い隠しコンポーネントも消す」(M48c) = プレハブタグ
+// (PrefabInstance / PrefabLink) を JSON に一致させる。true にするのは Undo/Redo の復元だけ
+// (false のままだと「Create Prefab → Undo」でタグだけ残って偽インスタンスになる)
 bool ApplyPartial(Scene& scene, const nlohmann::json& entities, bool removeHiddenMissing = false);
 
 // components (エンティティ JSON の "components" オブジェクト) 内の EntityRef フィールド
 // (シリアライズ上は fileId の生値) を remap で置換する。プレハブ抽出/展開と複製の共通実装。
-// **zeroExternal に既定値を与えないこと** — remap に無い参照を 0 にするか据え置くかは
-// 呼び出し側で正反対 (抽出/展開 = true、複製 = false) で、取り違えてもコンパイルは通り
-// 静かに壊れる (集合外を指す SpringJoint.connectedEntity が切れる / プレハブに外部参照が残る)
+// ★zeroExternal に既定値を与えない。remap に無い参照の扱いは呼び出し側で正反対
+//   (抽出/展開 = true で 0 にする、複製 = false で据え置く) で、取り違えると静かに壊れる
 void RemapEntityRefsInComponents(nlohmann::json& components,
                                  const std::unordered_map<uint64_t, uint64_t>& remap,
                                  bool zeroExternal);

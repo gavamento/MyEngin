@@ -36,10 +36,8 @@ V3 Mul3(const V3& a, float s)
     return { a.x * s, a.y * s, a.z * s };
 }
 
-// -0.0 を +0.0 へ畳む。**分岐ゲートで書く** — `v + 0.0f` は -0.0 を +0.0 に化けさせる
-// 値ゲートで、M59f1-4 で禁止した書き方 (引き算は安全だが足し算は危険)。
-// これをやらないと「入力に -0.0 と +0.0 が混ざっていると重複除去でどちらが残るかが
-// 入力順で変わる」= 生成が入力順に依らないという主張が崩れる
+// -0.0 を +0.0 へ畳む (畳まないと重複除去でどちらが残るかが入力順で変わる)。
+// ★分岐ゲートで書く — `v + 0.0f` の値ゲートは禁止 (M59f1-4)
 float Zeroed(float v)
 {
     return (v == 0.0f) ? 0.0f : v;
@@ -93,7 +91,7 @@ float PlaneDist(const HullTri& t, const V3& p)
     return Dot3(t.n, p) - t.d;
 }
 
-// 三角形が有向辺 (u,v) を**この向きで**含むか
+// 三角形が有向辺 (u,v) をこの向きで含むか
 bool HasDirectedEdge(const HullTri& t, int32_t u, int32_t v)
 {
     for (int k = 0; k < 3; ++k) {
@@ -169,8 +167,7 @@ bool BuildTriHull(const std::vector<PointRef>& pts, float eps, float areaEps,
         return false; // 平面に潰れている
     }
 
-    // 4 面を作り、**重心を使って向きを揃える**。巻き順を手で詰めるより
-    // 「重心が必ず裏側に来る」で機械的に直すほうが取り違えようがない
+    // 4 面を作り、重心を使って向きを揃える (重心が必ず裏側に来るように直す)
     const int32_t quad[4] = { i0, i1, i2, i3 };
     V3 centroid{};
     for (int k = 0; k < 4; ++k) {
@@ -217,8 +214,7 @@ bool BuildTriHull(const std::vector<PointRef>& pts, float eps, float areaEps,
     std::vector<std::pair<int32_t, int32_t>> horizon;
     std::vector<HullTri> newTris;
     while (vertCount < kConvexMaxVerts && !outside.empty()) {
-        // 1 パスで「最遠点の選定」と「内側に入った点の除去」を兼ねる。
-        // 内側に落ちた点を毎回捨てるので、頂点数の多いメッシュでも候補列は急速に縮む
+        // 1 パスで「最遠点の選定」と「内側に入った点の除去」を兼ねる
         int32_t pick = -1;
         float pickDist = eps;
         keep.clear();
@@ -276,8 +272,8 @@ bool BuildTriHull(const std::vector<PointRef>& pts, float eps, float areaEps,
             }
         }
 
-        // 新面を**全部作れることを確かめてから**差し替える。1 枚でも縮退していたら
-        // その点を捨てる — 半分だけ張り替えると凸包が開いてしまい復旧できない
+        // ★新面を全部作れることを確かめてから差し替える。1 枚でも縮退していたらその点を捨てる
+        //   (半分だけ張り替えると凸包が開いて復旧できない)
         bool ok = horizon.size() >= 3;
         newTris.clear();
         for (const auto& e : horizon) {
@@ -513,7 +509,6 @@ void FinalizeHull(ConvexHullData& h)
 }
 
 // ---- 縮退入力の安全網: AABB の箱を凸包として返す ----
-// 「形状なし」に落として物体をすり抜けさせるより、太らせた箱で当たるほうが常に安全。
 // 潰れた軸には最小厚みを与える (零体積は慣性が発散して剛体が壊れる)
 void BuildBoxHull(const V3& lo, const V3& hi, float thick, ConvexHullData& out)
 {
@@ -572,10 +567,8 @@ void BuildBoxHull(const V3& lo, const V3& hi, float thick, ConvexHullData& out)
     FinalizeHull(out);
 }
 
-// 同一平面の三角形を凸多角形の面へ統合する。
-// 統合しないと箱の凸包が 12 枚の三角形のままになり、参照面クリップの接触点が 3 点で
-// 頭打ちになる = box-box の 4 点マニフォールドと同じ安定性が出ない。
-// グループ分けは「三角形 index 昇順に、条件を満たす**最初の**既存グループへ入れる」= 決定的。
+// 同一平面の三角形を凸多角形の面へ統合する (参照面クリップで 4 点接触を出すため)。
+// グループ分けは「三角形 index 昇順に、条件を満たす最初の既存グループへ入れる」= 決定的。
 // 凸包では同一平面の三角形は必ず連結なので、隣接を辿らず全体で突き合わせても結果は同じ
 void MergeFaces(const std::vector<HullTri>& tris, float planeEps, float areaEps,
                 ConvexHullData& h)
@@ -726,8 +719,7 @@ bool BuildConvexHull(const std::vector<XMFLOAT3>& points, ConvexHullData& out)
         hi.z = (r.p.z > hi.z) ? r.p.z : hi.z;
     }
     const float extent = std::max(hi.x - lo.x, std::max(hi.y - lo.y, hi.z - lo.z));
-    // しきい値は必ず形状の広がりに比例させる (絶対値で書くと cm 単位のモデルと
-    // km 単位の地形で意味が変わる)
+    // しきい値は必ず形状の広がりに比例させる (絶対値で書くと単位系で意味が変わる)
     const float eps = std::max(extent * 1e-5f, 1e-7f);
     const float areaEps = std::max(extent * eps, 1e-12f);
     const float planeEps = std::max(extent * 1e-4f, 1e-6f);
@@ -762,8 +754,7 @@ bool BuildConvexHull(const std::vector<XMFLOAT3>& points, ConvexHullData& out)
     MergeFaces(mapped, planeEps, areaEps, out);
     FinalizeHull(out);
 
-    // 妥当性検査: 重心が全面の裏側にあり、体積が正であること。
-    // 壊れた凸包を返すくらいなら箱へ落ちるほうがデバッグできる
+    // 妥当性検査: 重心が全面の裏側にあり、体積が正であること (駄目なら箱へ落とす)
     bool sane = out.Valid();
     if (sane) {
         for (const ConvexFace& f : out.faces) {

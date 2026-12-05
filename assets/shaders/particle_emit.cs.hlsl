@@ -9,11 +9,9 @@ struct EmitData
     float  life;
     float3 vel;
     float  size;
-    // M42追補: CPU 側 pool.invLife[i] と同じ値 (= 1/lifetime)。
-    // C++ 側 GpuParticleBackend::EmitData と一致 (48B)
+    // M42追補: CPU 側 pool.invLife[i] と同じ値 (= 1/lifetime)。C++ の GpuParticleBackend::EmitData と一致 (48B)
     float  invLife;
-    // M63a: 放出時の不変属性。**乱数は GPU で作らない**契約 (ファイル冒頭) の通り、
-    // CPU の Pcg32 が決定論的に引いた値をそのまま受け取る (CPU バックエンドと同じ消費順)
+    // M63a: 放出時の不変属性。CPU の Pcg32 が引いた値をそのまま受け取る (CPU バックエンドと同じ消費順)
     float  rot0;
     float  rotVel;
     float  flipU;
@@ -40,13 +38,11 @@ void CSMain(uint3 tid : SV_DispatchThreadID)
     p.pos = e.pos;
     p.life = e.life;
     p.vel = e.vel;
-    // M42追補: 1/life から作り直さない。life は subframe で lifetime + f*dt へ前倒しされて
-    // いるので、ここで割ると age 曲線が最大 1 tick 分ずれて **alpha のフェードが CPU と
-    // 食い違う**。CPU が持っている 1/lifetime をそのまま受け取る
+    // ★1/life から作り直さない (life は subframe で前倒しされているので、割ると age 曲線が最大 1 tick ずれ、
+    //   alpha のフェードが CPU と食い違う)。CPU が持っている 1/lifetime をそのまま受け取る
     p.invLife = e.invLife;
     p.size0 = e.size;
-    // M63a: 不変属性を転記する。ゲート (ParticleUsesSpawnAttribs) が false のとき CPU 側が
-    // 0 を詰めてくるので、ここで分岐する必要はない
+    // M63a: 不変属性を転記する (ゲートが false のときは CPU 側が 0 を詰めてくるので分岐不要)
     p.rot0 = e.rot0;
     p.rotVel = e.rotVel;
     p.flipU = e.flipU;

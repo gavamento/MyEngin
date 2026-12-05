@@ -1,20 +1,13 @@
 // M57c: フロクセルの前方積分 (手前から奥へレイマーチして参加媒質の方程式を解く)。
-//
-// 1 スレッド = 1 本の Z 列 (だから XY だけをタイルにしてある。Z は割れない)。
-// 入力セルは「単位長あたり」の量:  rgb = 内向き散乱 σ_s·L / a = 消散係数 σ_t。
-// 出力セルは「カメラからそのスライスの奥端まで」の積分値:
-//   rgb = 積算した内向き散乱 (透過率で重み付け済み) / a = そこまでの透過率 T。
-// 消費者 (M57d/M57e) は「Lo = scene * T + inscatter」で合成するだけでよい。
-//
-// ★1 スライスを均質と見なした**解析積分**を使う。厚みをそのまま掛けると、
-//   1 スライス内の自己遮蔽が消えて濃い霧ほど明るくなる (Hillaire 2015)。
-// ★格納規約: テクセル z = 「スライス z の**奥端**までの積分」。テクセル中心は
-//   sliceCoord z+0.5 にあるので、サンプル側は半テクセル手前を指すこと
-//   (C++ の froxel::IntegratedSampleW が正本)。ここを揃えないと霧が 1 スライスずれる。
+// 1 スレッド = 1 本の Z 列。入力セルは「単位長あたり」の量: rgb = 内向き散乱 σ_s·L / a = 消散係数 σ_t。
+// 出力セルは「カメラからそのスライスの奥端まで」の積分値: rgb = 積算した内向き散乱 / a = 透過率 T。
+// 消費者は「Lo = scene * T + inscatter」で合成する。
+// 1 スライスは解析積分で解く (正本: froxel_common.hlsli)。
+// ★格納規約: テクセル z =「スライス z の奥端までの積分」。サンプル側は半テクセル手前を指す
+//   (C++ の froxel::IntegratedSampleW が正本)。揃えないと霧が 1 スライスずれる
 #include "froxel_common.hlsli"
 
-// froxel_temporal.cs.hlsl と共有する CB (C++ の FroxelPostCB、176 バイト)。
-// 積分はグリッドの深度分布しか要らないので、行列も feedback も読まない
+// froxel_temporal.cs.hlsl と共有する CB (C++ の FroxelPostCB、176 バイト)。行列も feedback も読まない
 cbuffer FroxelPostCB : register(b0)
 {
     float4x4 gFroxelInvView;
@@ -42,9 +35,8 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     const float sliceCount = (float)gFroxelGridSize.z;
     float3 accum = float3(0.0f, 0.0f, 0.0f);
     float transmittance = 1.0f;
-    // 手前の境界は必ず nearZ から始める。**ジッタしたセル中心から始めてはいけない** —
-    // 厚みの総和が (far - near) からずれ、一様な霧の全体透過率が e^{-σ_t·(f-n)} に
-    // ならなくなる (テンポラルでフレーム毎に霧の濃さが脈打つ形で出る)
+    // ★手前の境界は必ず nearZ から始める。ジッタしたセル中心から始めると厚みの総和が (far - near) から
+    //   ずれ、テンポラルでフレーム毎に霧の濃さが脈打つ
     float prevDepth = gFroxelNearZ;
 
     for (uint z = 0; z < gFroxelGridSize.z; ++z) {
@@ -55,8 +47,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         prevDepth = depth;
 
         const float sigmaT = max(cell.a, 0.0f);
-        // 透過率で重み付けした「このスライスぶんの寄与」。cell.rgb は単位長あたりなので
-        // 解析積分係数を掛けると 1 スライスぶんの放射輝度になる
+        // 透過率で重み付けした「このスライスぶんの寄与」(cell.rgb は単位長あたり × 解析積分係数)
         accum += transmittance * cell.rgb * FroxelIntegratedSliceScatter(sigmaT, thickness);
         transmittance *= FroxelSliceTransmittance(sigmaT, thickness);
 

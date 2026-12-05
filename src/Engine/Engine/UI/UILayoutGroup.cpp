@@ -59,7 +59,6 @@ float LerpF(float a, float b, float t)
 }
 
 // float → int の飽和変換。巨大値 / NaN を int へ直接 cast すると未定義動作なので端へ倒す
-// (C# の (int) は未定義にならないが、Unity の実用域 = 子の数程度の値では同じ結果)
 int ToIntSat(float v)
 {
     if (!(v < 2147483647.0f)) {
@@ -81,7 +80,7 @@ int FloorToInt(float v)
     return ToIntSat(std::floor(v));
 }
 
-// メモの行。**戻り値は添字** — 参照を返すと、再帰の途中の push_back で無効になる
+// メモの行。★戻り値は添字 (参照を返すと、再帰の途中の push_back で無効になる)
 int32_t SlotOf(LayoutScratch& s, EntityID e)
 {
     if (e.index >= s.slotOfIndex.size()) {
@@ -509,8 +508,7 @@ LayoutSizes GroupTotals(World& world, EntityID group, const UILayoutGroupCompone
         ChildSizesAlong(world, g, children, 0, nullptr, s, depth, sizesW);
         t = CalcAlongAxis(g, 0, sizesW);
     } else {
-        // 高さの集計は子の高さの関数で、子の高さは子の幅の関数 (Unity は SetLayoutHorizontal の後に
-        // CalculateLayoutInputVertical を回す)。自分の幅 width で子の幅を先に配る
+        // 高さの集計は子の高さの関数で、子の高さは子の幅の関数。自分の幅 width で子の幅を先に配る
         std::vector<LayoutSizes> sizesW;
         ChildSizesAlong(world, g, children, 0, nullptr, s, depth, sizesW);
         const LayoutSizes totalsW = GroupTotals(world, group, g, 0, 0.0f, s, depth);

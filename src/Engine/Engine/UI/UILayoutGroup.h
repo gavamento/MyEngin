@@ -5,31 +5,22 @@
 //====================================================================================
 #pragma once
 // 自動レイアウト (M75e)。Unity uGUI の HorizontalOrVerticalLayoutGroup / GridLayoutGroup /
-// LayoutUtility / ContentSizeFitter を**純関数**として移植したもの (com.unity.ugui の
-// Runtime/UGUI/UI/Core/Layout/*.cs と式・加算順を揃えてある)。
+// LayoutUtility / ContentSizeFitter を純関数として移植したもの (式・加算順を揃えてある)。
+// 背景: docs/history/audio-acoustic-ui-script.md「UI/UILayoutGroup.h」
 //
-// ★Unity は配置結果を子の RectTransform へ**書き込む** (DrivenRectTransformTracker) が、ここでは
-//   書かない。uilayout::Resolve が子の矩形を解くときに「親が Layout Group なら RectTransform の
-//   代わりにこの配置結果を使う」だけ。書き込み方式を採らなかったのは、駆動値を保存しない印 /
-//   Inspector の read-only / Undo との干渉 / 非 Play 中に誰が回すか、の 4 つを抱えるため (計画 E)。
-//   描画 (フレーム) とヒットテスト (tick) が同じ純関数を通るので、配置が食い違うことも無い。
-// ★LayoutScratch は**結果を変えないメモ**。呼び出し単位 (描画 1 フレーム / HitTest 1 回) で作って
-//   捨てる。エンティティ単位で覚えているだけで World の変更を検知しないので、World を書き換えた後に
-//   使い回さないこと。nullptr を渡す単発の呼び出しは Resolve が内部で作る。
-// ★sim レーン (HitTest / FocusNav / ABI) からも呼ばれるので、scalar の四則演算と floor / ceil / sqrt
-//   (どれも IEEE-754 で正確) だけで組む。unordered も使わない (メモは entity.index の添字表)。
+// 配置結果は子の RectTransform へ書かない。uilayout::Resolve が「親が Layout Group なら RectTransform の
+// 代わりにこの配置結果を使う」だけ (描画とヒットテストが同じ純関数を通る)。
+// ★LayoutScratch は結果を変えないメモ。World の変更を検知しないので、World を書き換えた後に使い回さない
+//   (呼び出し単位 = 描画 1 フレーム / HitTest 1 回で作って捨てる)。
+// ★sim レーンからも呼ばれるので、scalar の四則演算と floor / ceil / sqrt だけで組む。unordered も使わない。
 //
 // Unity との違い (意図したもの):
-//   - 何も指定の無い要素の preferred は **sizeDelta** (Unity は 0)。min と flexible は Unity と同じ 0。
-//     「Group に入れたら素のパネルが幅 0 に潰れる」を避け、作者が置いた大きさを希望値として扱う
-//   - max サイズ / FitMode.Clamped / childScaleWidth・Height は無い (機能集合は Unity 2019 系。
-//     max が無いときの式は現行の Unity と同値)
-//   - 制御されない軸の子の大きさは、子に ContentSizeFitter があればその値 (Unity は sizeDelta を読み、
-//     Fitter が後から書き換えて次のリビルドで同じ値に収束する。純関数では収束後の値を直接出す)
-//   - テキスト (UIElement kind 1) の preferred は uitext::Measure (コミットされた計測表)。
-//     ボタン (kind 2) のラベルは測らない (Unity の Button も背景の大きさで、ラベルは子の Text)
-//   - 兄弟順は Hierarchy の firstChild → nextSibling (= Hierarchy 窓の順 = 保存順)。SimSnapshot には
-//     載るがワールドハッシュには載らない (UIElement の幾何と同じ「authored な NoHash 入力」のクラス)
+//   - 何も指定の無い要素の preferred は sizeDelta (Unity は 0)。min と flexible は Unity と同じ 0
+//   - max サイズ / FitMode.Clamped / childScaleWidth・Height は無い
+//   - 制御されない軸の子の大きさは、子に ContentSizeFitter があればその値 (収束後の値を直接出す)
+//   - テキスト (UIElement kind 1) の preferred は uitext::Measure。ボタン (kind 2) のラベルは測らない
+//   - 兄弟順は Hierarchy の firstChild → nextSibling (= 保存順)。SimSnapshot には載るがワールドハッシュには
+//     載らない (UIElement の幾何と同じ「authored な NoHash 入力」)
 #include <cstdint>
 #include <vector>
 
@@ -59,7 +50,7 @@ inline constexpr int kFitMinSize = 1;
 inline constexpr int kFitPreferred = 2;
 
 // 1 軸ぶんのレイアウト入力 (Unity の ILayoutElement の min / preferred / flexible)。
-// 単位は**作者の数値のまま** (距離スケールを掛ける前)。preferred は常に min 以上
+// 単位は作者の数値のまま (距離スケールを掛ける前)。preferred は常に min 以上
 struct LayoutSizes {
     float min = 0.0f;
     float preferred = 0.0f;
@@ -99,7 +90,7 @@ public:
 };
 
 // child が group に並べられる子か (Unity の rectChildren の条件 + このエンジンの規則):
-// group が UILayoutGroup を持つ UI ノード / child の**直属の**親が group / child が RectTransform か
+// group が UILayoutGroup を持つ UI ノード / child の直属の親が group / child が RectTransform か
 // UIElement を持つ / Canvas でない / basis=0 (basis=1 はキャンバス基準へ抜ける宣言) /
 // LayoutElement.ignoreLayout でない / Active (祖先込み)
 bool IsLayoutChild(World& world, EntityID group, EntityID child);

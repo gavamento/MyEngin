@@ -18,9 +18,7 @@ constexpr uint32_t kVelocityColor = 0x40D0FFFFu; // 速度ベクトル (水色)
 
 constexpr float kCrossArm = 0.06f;      // 接触点の十字の腕の長さ [m]
 constexpr float kNormalLen = 0.30f;     // 法線の基本長 [m]
-// インパルス表示の縮尺。1 N*s あたり何 m 伸ばすか。表示のためだけの値なので
-// 「よくある接触 (質量 1kg が 60Hz で受け止められる程度 = 0.16 N*s 前後) で
-//  基本長と同じくらいになる」を目安に置いてある
+// インパルス表示の縮尺。1 N*s あたり何 m 伸ばすか (表示のためだけの値)
 constexpr float kImpulseScale = 2.0f;
 constexpr float kImpulseMaxLen = 3.0f; // 伸びすぎて画面を埋めないための頭打ち
 constexpr float kVelocityScale = 0.1f; // 1 m/s あたり 0.1 m
@@ -35,7 +33,6 @@ constexpr float kJointCrossArm = 0.10f; // アンカーの十字の腕 [m] (接�
 constexpr float kJointAxisLen = 0.50f;  // 軸の描画長 [m]
 
 // ---- 可動域 (M60g2) ----
-// ★ラグドールは「どこまで曲がるか」が見えないとデバッグが成立しない。
 constexpr uint32_t kJointLimitColor = 0xC080FFFFu; // 可動域の円錐 / 円弧 (紫)
 constexpr float kJointLimitLen = 0.40f;            // 円錐の母線 / 円弧の半径 [m]
 
@@ -114,8 +111,7 @@ bool Normalize3(float& x, float& y, float& z)
     return true;
 }
 
-// a に垂直な単位ベクトルを 1 本作る。**最小成分の座標軸との外積**を採るので、
-// a がどの向きでも縮退しない (円錐の「0 度」の基準を決めるためだけの向き)
+// a に垂直な単位ベクトルを 1 本作る。最小成分の座標軸との外積を採るので縮退しない
 void PerpOf(const float a[3], float out[3])
 {
     const float ax = std::fabs(a[0]), ay = std::fabs(a[1]), az = std::fabs(a[2]);
@@ -173,7 +169,7 @@ void BuildPhysicsDebugLines(World& world, const std::vector<SolidContact>& conta
                             const XpbdBackend* xpbd)
 {
     // ---- 変形体 (M60'c): 拘束の線 + ピン留め粒子の十字 ----
-    // 粒子は WorldMatrix を持たないので池を直接読む。これも読むだけの出力レーン
+    // 粒子は WorldMatrix を持たないので池を直接読む (読むだけ)
     if (flags.deform && xpbd) {
         for (const XpbdBackend::Pool& p : xpbd->Pools()) {
             for (size_t c = 0; c < p.ca.size(); ++c) {
@@ -243,10 +239,7 @@ void BuildPhysicsDebugLines(World& world, const std::vector<SolidContact>& conta
     }
 
     if (flags.joints) {
-        // 走査順はアーキタイプ順 (= World の内部順) だが、**出力は線を積むだけで
-        // sim に触れないので順序は結果に効かない**。ここを決定論キーで並べ替えないのは
-        // 接触の可視化 (contacts) が SolidContact の key 昇順に乗っているのと同じ理由で、
-        // 「読むだけの出力レーン」に決定論の面積を広げたくないから
+        // 走査順はアーキタイプ順だが、出力は線を積むだけで sim に触れないので並べ替えない
         const ComponentTypeId req[] = { JointComponent::sTypeId, WorldMatrixComponent::sTypeId };
         world.ForEachArchetype(req, [&](Archetype& arch) {
             const int ji = arch.FindTypeIndex(JointComponent::sTypeId);
@@ -275,8 +268,7 @@ void BuildPhysicsDebugLines(World& world, const std::vector<SolidContact>& conta
                 }
                 PushCross(out, ax, ay, az, kJointCrossArm, kJointAnchorA);
                 PushCross(out, bx, by, bz, kJointCrossArm, kJointAnchorB);
-                // ★2 点を結ぶ線が**拘束誤差そのもの**。満たされていれば長さ 0 で消える —
-                //   「赤い線が見えたら関節が破れている」が一目で分かるのが可視化の主目的
+                // 2 点を結ぶ線が拘束誤差そのもの (満たされていれば長さ 0 で消える)
                 PushLine(out, ax, ay, az, bx, by, bz, kJointErrColor);
                 // 軸を使う型 (Hinge / Slider / Cone) だけ軸を描く
                 if (jc->type == jointtype::kHinge || jc->type == jointtype::kSlider
@@ -290,9 +282,8 @@ void BuildPhysicsDebugLines(World& world, const std::vector<SolidContact>& conta
                                  ay + dy * s, az + dz * s, kJointAxisColor);
                     }
                     // ---- 可動域 (M60g2) ----
-                    // ★`useLimit` が false なら行が 1 本も立たない (= 可動域は無い) ので
-                    //   描かない。ソルバの分岐条件とここの分岐条件を揃えておかないと
-                    //   「絵には枠があるのに素通りする」という一番たちの悪い嘘になる
+                    // ★`useLimit` が false なら描かない。分岐条件はソルバと揃えること
+                    //   (ずれると「絵には枠があるのに素通りする」になる)
                     if (jc->useLimit && Normalize3(dx, dy, dz)) {
                         const float o[3] = { ax, ay, az };
                         if (jc->type == jointtype::kSlider) {
@@ -307,8 +298,7 @@ void BuildPhysicsDebugLines(World& world, const std::vector<SolidContact>& conta
                             PushCross(out, lox, loy, loz, kJointCrossArm * 0.5f, kJointLimitColor);
                             PushCross(out, hix, hiy, hiz, kJointCrossArm * 0.5f, kJointLimitColor);
                         } else if (jc->type == jointtype::kHinge) {
-                            // ヒンジ: 軸に垂直な面内の円弧。0 度の基準は表示専用の
-                            // 「軸に垂直な適当な 1 本」なので、**絵の向きではなく開き角を見る**
+                            // ヒンジ: 軸に垂直な面内の円弧。0 度の基準は表示専用 (見るのは開き角)
                             const float axis[3] = { dx, dy, dz };
                             float u[3], v[3];
                             PerpOf(axis, u);
@@ -318,10 +308,8 @@ void BuildPhysicsDebugLines(World& world, const std::vector<SolidContact>& conta
                             PushArc(out, o, u, v, kJointLimitLen, jc->limitMin, jc->limitMax,
                                     kJointLimitColor);
                         } else {
-                            // コーン: 円錐は**相手が担いでいる rest 軸**まわりに開く。
-                            // owner 側の軸で描くと「傾いた結果」を枠として描くことになり、
-                            // 逸脱しているかどうかが絵から読めなくなる (ソルバの
-                            // JointConeAxisB と同じ量を出している)
+                            // コーン: 円錐は相手が担いでいる rest 軸まわりに開く
+                            // (ソルバの JointConeAxisB と同じ量。owner 側の軸で描かない)
                             float lx, ly, lz;
                             QuatRotateV(-jc->restRotation.x, -jc->restRotation.y,
                                         -jc->restRotation.z, jc->restRotation.w, jc->axis.x,

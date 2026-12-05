@@ -1,13 +1,8 @@
 // シャドウマップ深度パス スキニング版。VS だけが shadow_depth と異なる (GPU スキニング)。
 // gMVP = transpose(world * lightViewProj) (CPU 側で合成済み)。PS は深度専用のためダミー。
-// エントリ: VSMain / PSMain (ShaderManager の規約)
-//
-// ★これが無いと、スキンメッシュは**バインドポーズの生ジオメトリ**のまま影に焼かれる。
-//   本描画 (forward_skinned / deferred_gbuffer_skinned) は geometry 空間 → world を
-//   ボーンパレットだけで完結させ、メッシュのエンティティは恒等 transform に固定されている
-//   (FbxLoader の P4-5) ので、パレットを掛けない影は world = 恒等のまま生の頂点を描く =
-//   FBX の元単位がそのまま world 単位になる。cm 単位で作られた素材 (Mixamo 等。ufbx は
-//   cm→m をジオメトリではなくノード鎖へ入れる) では、これが 100 倍の塊として影に出る。
+// エントリ: VSMain / PSMain (ShaderManager の規約)。
+// 背景: docs/history/shaders-core-platform.md「shadow_depth_skinned.hlsl — スキンメッシュの影が 100 倍になる」
+// ★これが無いと、スキンメッシュはバインドポーズの生ジオメトリのまま影に焼かれる
 
 // RenderTypes.h の mye::kMaxBones と必ず一致させること (check_rules.ps1 規則 9 が検査)
 #define MYE_MAX_BONES 128
@@ -24,9 +19,8 @@ cbuffer BonePalette : register(b3)
     float4x4 gBones[MYE_MAX_BONES];
 };
 
-// ★入力レイアウトは VS リフレクション + APPEND_ALIGNED で組まれる (ShaderManager) ので、
-//   使わない normal / uv も MeshVertex (GpuResources.h) の並び順どおりに宣言すること。
-//   間を抜くと後続のオフセットがずれてボーン index / weight が化ける。
+// ★入力レイアウトは VS リフレクション + APPEND_ALIGNED で組まれる (ShaderManager)。使わない normal / uv も
+//   MeshVertex (GpuResources.h) の並び順どおりに宣言する (間を抜くとボーン index / weight が化ける)
 struct VSIn
 {
     float3 pos     : POSITION;
@@ -42,8 +36,7 @@ float4 VSMain(VSIn v) : SV_Position
     const float wsum = v.weights.x + v.weights.y + v.weights.z + v.weights.w;
     if (wsum > 1e-4f) {
         // 行ベクトル規約: skinnedPos = sum_i weight_i * (pos * gBones[idx_i])
-        // (forward_skinned.hlsl / deferred_gbuffer_skinned.hlsl と同一式。法線は深度のみの
-        //  このパスでは要らないので位置だけ回す)
+        // (forward_skinned.hlsl / deferred_gbuffer_skinned.hlsl と同一式。深度のみなので位置だけ回す)
         const float4 p = float4(v.pos, 1.0f);
         float3 sp = mul(p, gBones[v.bones.x]).xyz * v.weights.x;
         sp += mul(p, gBones[v.bones.y]).xyz * v.weights.y;

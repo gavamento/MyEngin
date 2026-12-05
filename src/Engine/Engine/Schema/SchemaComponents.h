@@ -7,26 +7,21 @@
 namespace mye {
 
 // スキーマ由来の動的コンポーネント登録 (M48j)。
+// 背景: docs/history/engine-core.md「SchemaComponents.h / SchemaCodegen.h — スキーマ型の契約の補足」
 //
-// `assets\schemas\*.component.schema.json` を読んで `ComponentRegistry` に型を足す。
-// C++ の struct を書かずにゲーム固有データ (HP / 陣営 / ドロップ率…) を定義するための
-// 入口で、登録さえ済めば **Inspector / シーン JSON / ワールドハッシュ / AddComponentByName は
-// FieldDesc ジェネリックなので UI コードは 1 行も要らない**。
+// `assets\schemas\*.component.schema.json` を読んで `ComponentRegistry` に型を足す
+// (C++ の struct を書かずにゲーム固有データを定義する入口。Inspector / シーン JSON / ワールドハッシュ /
+// AddComponentByName は FieldDesc ジェネリックなのでそのまま効く)。
 //
-// 決定論の契約 (ここが崩れるとリプレイが壊れる):
-//   - 登録順は **assets ルートからの相対パス昇順**に固定する。ディレクトリ走査順は
-//     OS/ファイルシステム依存なので、必ず明示ソートしてから登録する (規則 7 と同じ思想)
-//   - 呼ぶ位置は **組込みコンポーネント登録後・ScriptHost の DLL ロード前**の 1 箇所だけ。
-//     この順序が固定されている限り、スキーマ型は「組込み群」と「スクリプト群」の間に
-//     連続したブロックとして入るので、スクリプト型の TypeId は一様にずれるだけで
-//     **エンティティ内の相対順は変わらない = 既存シーンのワールドハッシュは不変**
-//   - 既に同名の型 (組込み / スクリプト / 別スキーマ) がある場合は**登録しない**。
-//     ComponentRegistry::Register は nameHash が一致すると既存 TypeId を黙って返すので、
-//     素通しするとサイズの違う別物に化ける (静かなデータ破壊)
+// ★決定論の契約 (崩れるとリプレイが壊れる):
+//   - 登録順は assets ルートからの相対パス昇順 (ディレクトリ走査順は OS 依存なので明示ソートする)
+//   - 呼ぶ位置は組込みコンポーネント登録後・ScriptHost の DLL ロード前の 1 箇所だけ
+//     (スキーマ型が「組込み群」と「スクリプト群」の間の連続ブロックになり、エンティティ内の相対順が変わらない)
+//   - 既に同名の型があるなら登録しない (ComponentRegistry::Register は nameHash 一致で既存 TypeId を
+//     黙って返すので、素通しするとサイズの違う別物に化ける)
 //
-// 制限: ホットリロードなし (起動時 1 回)。スクリプトからは汎用フィールド ABI
-// (MyeSetComponentField 系、Shared/ScriptAPI.h) で読み書きでき、型付きアクセサは
-// SchemaCodegen (M50d) が生成する。
+// 制限: ホットリロードなし (起動時 1 回)。スクリプトからは汎用フィールド ABI (MyeSetComponentField 系) で
+// 読み書きでき、型付きアクセサは SchemaCodegen (M50d) が生成する
 namespace schema {
 
 // 1 プロセスで登録できるスキーマ型の上限 (construct 関数ポインタのサムネイル数)

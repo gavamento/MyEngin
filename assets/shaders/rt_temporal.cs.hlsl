@@ -1,31 +1,19 @@
-// M46d: GI のテンポラル蓄積。1spp のノイズを「前フレームの結果を再投影して混ぜる」ことで
-// 落とす。SVGF の第 1 段 — 後段の分散推定 (rt_variance) と A-Trous (rt_atrous) が M46e。
-// ここでは色の蓄積に加えて、分散推定用の輝度モーメント (μ, μ²) も同じ重みで積む。
-//
-// 履歴の持ち方: 色バッファ (rgb = 蓄積 GI, a = 履歴長) と
-//               ジオメトリバッファ (xyz = ワールド法線, w = カメラからの距離) の 2 枚を
-//               viewKey 別に ping-pong する。深度は view 行列を要らなくするため
-//               「カメラ距離」で持つ (カメラの向きが変わっても意味が変わらない)。
-//
+// M46d: GI のテンポラル蓄積 (SVGF の第 1 段。後段は rt_variance / rt_atrous)。前フレームの結果を再投影して
+// 混ぜる。色に加えて、分散推定用の輝度モーメント (μ, μ²) も同じ重みで積む。
+// 履歴: 色バッファ (rgb = 蓄積 GI, a = 履歴長) とジオメトリバッファ (xyz = ワールド法線, w = カメラからの距離)
+//       の 2 枚を viewKey 別に ping-pong する。
 // 再投影 (2 経路、M55f):
-//   ① 画面速度あり (gTempUseVelocity != 0) → prevUv = uv - velocity。GBuffer RT4 は
-//      カメラと物体の運動を合成済みなので、**動く物体でも同じ材質点の履歴**に当たる。
-//   ② それ以外 (履歴なしフレーム / velocity 未バインド) → 現フレームの
-//      可視点 P を前フレームの viewProj で射影する (カメラ運動のみ)。
-// どちらの経路でも、得られた画素の記録法線/距離が現在の面と食い違えば履歴を捨てる。
-// ★①でも深度判定は「**現**フレームの P を前カメラから測った距離」と比べている
-//   (画面速度は 2D なので前フレームのカメラ距離を復元できない)。物体が 1 フレームで
-//   カメラ距離を kRtTemporalDepthThreshold 以上動かすと履歴を捨てる = 尾を引く代わりに
-//   ノイズへ落ちる。安全側なので v1 はこれで許容する。
-// v1 制限: 履歴のタップは最近傍 1 点 (バイリニアの部分棄却はしない)。
-//          スキンメッシュは前フレームのボーンパレットが無いので velocity が
-//          カメラ + 物体トランスフォームぶんしか出ない (M55c)。
+//   ① 画面速度あり (gTempUseVelocity != 0) → prevUv = uv - velocity (動く物体でも同じ材質点の履歴に当たる)
+//   ② それ以外 → 現フレームの可視点 P を前フレームの viewProj で射影する (カメラ運動のみ)
+// どちらも、記録法線/距離が現在の面と食い違えば履歴を捨てる。
+// ★①でも深度判定は「現フレームの P を前カメラから測った距離」と比べる (画面速度は 2D)。
+// v1 制限: 履歴のタップは最近傍 1 点。スキンメッシュの velocity はカメラ + 物体トランスフォームぶんだけ (M55c)
 
 // 再投影の共通関数 (RtClipToPrevUv / RtHistoryUv / RtReprojectValid /
 // RtAdvanceHistory / RtTemporalAlpha / RtLuminance)。ReSTIR の temporal 再利用と共有
 #include "rt_reproject.hlsli"
 
-// C++ の kRtTemporalMaxHistory と一致検査される (tools/check_rules.ps1 規則 9)
+// C++ の kRtTemporalMaxHistory と同値 (規則 9 が照合)
 #define MYE_RT_TEMPORAL_MAX_HISTORY 32
 
 cbuffer RtTemporalCB : register(b2)
@@ -38,9 +26,8 @@ cbuffer RtTemporalCB : register(b2)
     float3 gTempCameraPos;
     float gTempDepthThreshold; // カメラ距離の相対許容 (RtTypes.h が出所)
     float gTempNormalThreshold; // 法線 cos の下限
-    // M46h: この信号の履歴長上限。GI は MYE_RT_TEMPORAL_MAX_HISTORY と同値、
-    // 反射はより短い値 (鏡面はカメラ運動で反射像が大きく動くので長く積むとラグになる)。
-    // 下の #define はハードキャップとして残す (C++ 定数との一致を規則 9 が検査する)
+    // M46h: この信号の履歴長上限。GI は MYE_RT_TEMPORAL_MAX_HISTORY と同値、反射はより短い値。
+    // 下の #define はハードキャップとして残す (規則 9 の照合先)
     float gTempMaxHistory;
     // M55f: 1 = 履歴 UV を GBuffer RT4 (画面速度) から作る。0 = 前フレーム VP へ射影 (M46d)。
     // RtPasses が「velocity SRV が張れている かつ 履歴が有効」のときだけ 1 にする
@@ -76,9 +63,8 @@ void CSMain(uint3 tid : SV_DispatchThreadID)
     const float2 uv = (float2(tid.xy) + 0.5f) / gTempOutSize;
     const int3 gp = int3(int2(uv * gTempGbSize), 0);
     if (gTempGbMark.Load(gp).a < 0.5f || gTempGbMaterial.Load(gp).a < 0.5f) {
-        // ジオメトリ無し (空) / RT を受けない面 — 履歴も無効化しておく (深度 0 = 未記録)。
-        // geom.w = 0 は分散推定・A-Trous・ReSTIR の近傍タップが「別の面」として弾く値なので、
-        // 受ける面と受けない面の境界で値がにじまない
+        // ジオメトリ無し (空) / RT を受けない面 — 履歴も無効化する (geom.w = 0 = 未記録。
+        // 分散推定・A-Trous・ReSTIR の近傍タップが「別の面」として弾く値)
         gTempOutColor[tid.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         gTempOutGeom[tid.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         gTempOutMoments[tid.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -115,8 +101,7 @@ void CSMain(uint3 tid : SV_DispatchThreadID)
     const float alpha = RtTemporalAlpha(histLen);
     const float3 accum = lerp(hist.rgb, cur, alpha); // valid=false なら histLen=1 → cur
 
-    // M46e: 輝度モーメントも同じ重みで積む。μ は accum の輝度と一致するが、
-    // 16F の丸めで食い違わないよう独立に持つ (分散 = μ² - μ² が負に落ちないように)
+    // M46e: 輝度モーメントも同じ重みで積む。16F の丸めで分散が負に落ちないよう μ は独立に持つ
     const float lum = RtLuminance(cur);
     const float2 moments = lerp(histMoments, float2(lum, lum * lum), alpha);
 

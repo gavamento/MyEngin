@@ -22,8 +22,8 @@ namespace {
 
 // 泡立ちの上限 (壊れた親循環でも止まる)。UILayout の kMaxDepth と同じ値
 constexpr int kMaxBubbleDepth = 64;
-// fill / handle から駆動元の Slider を探す段数。Unity の既定の構成は Slider > Fill Area > Fill の 2 段で、
-// 余裕を見て 4 段。これより深い所に置いた fillRect は駆動されない (Resolve が全要素で呼ぶので浅く抑える)。
+// fill / handle から駆動元の Slider を探す段数 (既定の構成は 2 段)。これより深い所に置いた fillRect は
+// 駆動されない (Resolve が全要素で呼ぶので浅く抑える)。
 // M75g: Scrollbar > Sliding Area > Handle / ScrollRect > Viewport > Content / Dropdown > Template も同じ段数で探す
 constexpr int kMaxDriveDepth = 4;
 // sim の 1 tick (秒)。EngineLoop / HeadlessSim の kFixedDt と同じ 60 Hz。ScrollRect の Elastic / 慣性は
@@ -243,8 +243,7 @@ void PointerSlider(World& world, const InputSnapshot& in, EntityID s, bool press
         float hx = 0.0f, hy = 0.0f;
         uilayout::UIRect hr;
         if (!handleArea.IsNull() && pf.Local(handle, hx, hy, hr) && Inside(hx, hy, hr)) {
-            // ハンドルの上で押した: pivot からのずれを覚えて**値は動かさない** (Unity と同じ)。
-            // 以後のドラッグはこのずれを引いて解くので、掴んだ瞬間にハンドルが飛ばない
+            // ハンドルの上で押した: pivot からのずれを覚えて値は動かさない (掴んだ瞬間にハンドルが飛ばない)
             const auto* hrt = world.GetComponent<RectTransformComponent>(handle);
             const float pivotX = hrt ? hrt->pivot.x : 0.0f;
             const float pivotY = hrt ? hrt->pivot.y : 0.0f;

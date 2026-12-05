@@ -28,7 +28,7 @@ struct ShowcaseDef {
 
 // flag の行 (無ければ nullptr)。editor = false なら editorOnly の行は引かない
 const ShowcaseDef* FindShowcase(const std::wstring& flag, bool editor);
-// --*-demo を複数渡したときにどちらを使うか。**表の上の行が勝つ** (渡した順ではない)
+// --*-demo を複数渡したときにどちらを使うか。表の上の行が勝つ (渡した順ではない)
 const ShowcaseDef* PickShowcase(const ShowcaseDef* current, const ShowcaseDef* candidate);
 // 保存先の実パス
 std::wstring ShowcaseScenePath(const ShowcaseDef& showcase, const std::wstring& assetsRoot);

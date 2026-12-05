@@ -2,21 +2,17 @@
 // DrawInstancedIndirect (InstanceCount は CopyStructureCount で GPU 上のみで確定)
 
 #include "particle_gpu_common.hlsli"
-// M57追補: フロクセルの受け持ちの分け方と合成。register 宣言を 1 つも持たない純関数の束
-// なので衝突しない。**particle_gpu_common.hlsli 側には入れない** — あちらは emit/sim CS も
-// 読むので、描画専用のものを持ち込まない
+// M57追補: フロクセルの受け持ちと合成 (register 宣言を持たない純関数)。
+// particle_gpu_common.hlsli 側には入れない (あちらは emit/sim CS も読むので、描画専用のものを持ち込まない)
 #include "froxel_common.hlsli"
 #include "ground_fog.hlsli" // M96: 地面の霧 (b6 / b7 / t32 / t33 / s8 を宣言する)
-// M63a: 四隅の回転/ストレッチ。**CPU バックエンド (particle_render.hlsl) と同じ 1 本**を
-// 呼ぶことが「2 実装が同じ絵を出す」(spec 7.5) の担保。register 宣言を持たないので衝突しない
+// M63a: 四隅の回転/ストレッチ。CPU バックエンド (particle_render.hlsl) と同じ 1 本を呼ぶ (spec 7.5)
 #include "particle_billboard.hlsli"
-// M63d: パーティクルのライティング。**このファイルは register 宣言を持つ**ので、
-// 空きスロットを include の前に指定する。★CPU 版 (particle_render.hlsl) とは番号が違う —
-// こちらは b1 を GpuRenderCB が、t3 をフリップブックが、t4 をフロクセルが既に占有している。
-// 揃えようとして CPU 側を動かすと、あちらの t3 剥がしまで巻き込むことになる
-// (froxel::kParticleSrvSlot と kGpuParticleSrvSlot が 3 と 4 で食い違うのと同じ理由)。
-// ★C++ 側の正本は RenderTypes.h の mye::particlelight:: の 4 定数で、
-//   check_rules.ps1 の規則 9 が下の #define と機械照合する
+// M63d: パーティクルのライティング。このファイルは register 宣言を持つので、
+// 空きスロットを include の前に指定する。
+// ★CPU 版 (particle_render.hlsl) とは番号が違う (こちらは b1 = GpuRenderCB / t3 = フリップブック /
+//   t4 = フロクセルが占有済み)。CPU 側を動かして揃えようとしない。
+// ★C++ の正本は RenderTypes.h の mye::particlelight:: の 4 定数 (規則 9 が下の #define と照合)
 #define MYE_PARTICLE_LIGHT_SLOT_CB   b2
 #define MYE_PARTICLE_LIGHT_SLOT_CSM  t5
 #define MYE_PARTICLE_LIGHT_SLOT_IRR  t6
@@ -36,15 +32,11 @@ cbuffer GpuRenderCB : register(b1)
     float4x4 gEmitterWorld; // transpose 済み (mul(float4, M) 規約は gViewProj と同じ)
     float4   gSpaceParams;  // x = simulationSpace (1 = pos を gEmitterWorld で変換), yzw = 予約
     // ---- M57追補: 解析フォグ + フロクセル (末尾 append。C++ 側 GpuRenderCB と一致) ----
-    // ★加算合成は背景の減衰を受けないので、これが無いと周囲が霞むほど GPU 粒子だけが
-    //   不自然にくっきり残る。
-    // ★**gSpaceParams.yzw の予約枠は使わない** — あれは M61g「シミュレーション空間」の
-    //   ブロックで、フォグとは無関係。混ぜると名前が嘘になり、次にローカル空間を拡張する
-    //   人が .y を空きだと思って踏む。節約できるのも 16 バイトだけ (必要なスカラは 17 本)。
-    // ★フラグを int でなく float で持つのは GpuParticleCB の家の流儀に合わせたもの
+    // ★gSpaceParams.yzw の予約枠は使わない (あれは M61g「シミュレーション空間」のブロック)。
+    //   フラグを float で持つのは GpuParticleCB の流儀
     float4   gFogParams;      // x=fogMode (-1=off/0=linear/1=exp/2=exp2) y=density z=start w=end
     float4   gFogColorBlend;  // xyz=フォグ色, w=blendAdditive (1=加算 / 0=alpha)。
-                              // **必ず一緒に読む 2 つ**なので同じ float4 に置いている
+                              // 必ず一緒に読む 2 つなので同じ float4 に置いている
     float4   gCameraPosParam; // xyz=カメラ位置 (VS の dist 用), w=予約
     float4   gFroxelParams;   // x=enabled, y=nearZ, z=farZ, w=sliceCount
     float4   gFroxelScreen;   // xy=画面サイズ (px。SV_Position → uv), zw=予約
@@ -59,18 +51,14 @@ StructuredBuffer<uint> gAliveList : register(t1);
 Texture2D gDepth : register(t2); // M42b: シーン深度 (PS のみ。read-only DSV とセット)
 Texture2D gTex   : register(t3); // M42c: フリップブックテクスチャ (未使用時は白)
 // M57追補: フロクセル (rgb=積算内向き散乱 / a=透過率)。
-// ★CPU 版は t3 だが、こちらは t3 をフリップブックが占有しているので **t4**
-//   (froxel::kGpuParticleSrvSlot。check_rules.ps1 の規則 9 が機械照合する)
+// ★CPU 版は t3 だが、こちらは t4 (froxel::kGpuParticleSrvSlot。規則 9 が照合)
 Texture3D gFroxelVolume : register(t4);
 SamplerState gSamp : register(s0); // LINEAR/CLAMP — froxel もこれを流用する
 
-// ---- M42追補: カーブ評価の HLSL ミラー (正本は ParticleCurves.h) ----
-// ★**particle_gpu_common.hlsli には入れない** — あちらは emit/sim CS も読むので、描画専用の
-//   ものを持ち込まない (上の froxel_common.hlsli の include と同じ線引き)。
-// ★lerp を使わず `a + (b - a) * f` と明示展開する — C++ 側 EvalParticleColor と同じ演算列に
-//   揃えるため。ここを lerp にすると mad へ畳まれて最下位ビットが動きうる。
-// ★中間キーが無効 (T が (0,1) の外) なら begin→end の 2 点線形へ縮退する
-//   (中間キーを使わないコンテンツのビット保存はこの縮退が担保する)。
+// ---- M42追補: カーブ評価の HLSL ミラー (正本は ParticleCurves.h)。描画専用なので common 側には入れない ----
+// ★lerp を使わず `a + (b - a) * f` と明示展開する (C++ の EvalParticleColor と同じ演算列。
+//   lerp は mad へ畳まれて最下位ビットが動きうる)
+// ★中間キーが無効 (T が (0,1) の外) なら begin→end の 2 点線形へ縮退する (既存コンテンツのビット保存)
 
 // 寿命係数 age∈[0,1] での色。キー: begin(0) / [colorMid1@T1] / [colorMid2@T2] / end(1)
 float4 EvalParticleColorGpu(float age)
@@ -150,17 +138,12 @@ struct VSOut
     float  viewZ : TEXCOORD1; // M42b: ビュー空間深度 (= clip.w)
     float  age   : TEXCOORD2; // M42c: [0,1] 寿命係数 (フリップブック用)
     // M57追補: カメラからのワールド距離 (解析フォグ用)。
-    // ★viewZ で代用してはいけない — あれはビュー空間深度で放射距離ではなく、
-    //   60° FOV の画面端で ~15% ずれる。代用すると「同じシーンで CPU 粒子と GPU 粒子の
-    //   霧の濃さが画面端だけ違う」= 比較モードで真っ先に目に付く食い違いを新たに作る
+    // ★viewZ で代用しない (放射距離ではなく、画面端で ~15% ずれて CPU 粒子と霧の濃さが食い違う)
     float  dist  : TEXCOORD3;
-    // M63c: フリップブックの連続コマ位置。**CPU バックエンドは充填ループで畳んで
-    // ParticleInstance.flipFrame に載せてくる**ので、GPU 側の VS がここを作るのが
-    // 唯一の実装点になる (プールの flipU を読めるのは VS だけ)
+    // M63c: フリップブックの連続コマ位置。CPU は充填ループで畳んで送ってくるので、GPU は VS がここを作る
     float  flip  : TEXCOORD4;
-    // M63d: ワールド座標。画素単位ライティング (gParams7.x==2) の CSM と点光源距離が
-    // これを必要とする。CPU 版 particle_render.hlsl の VSOut::posW と**同じ意味**
-    // (どちらも gOffsetX / renderOffsetX を足した後の「描かれる場所」)
+    // M63d: ワールド座標 (画素単位ライティング gParams7.x==2 用)。CPU 版の VSOut::posW と同じ意味
+    // (gOffsetX / renderOffsetX を足した後の「描かれる場所」)
     float3 posW  : TEXCOORD5;
 };
 
@@ -173,32 +156,29 @@ VSOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID)
     const float4 color = EvalParticleColorGpu(age);
 
     const float2 corner = float2((vid & 1) ? 1.0f : -1.0f, (vid & 2) ? -1.0f : 1.0f);
-    // M61g: ローカル空間 (simulationSpace=1) はプールの pos がエミッタローカル座標 —
-    // ここでワールドへ変換する (CPU バックエンドの renderWorld 変換と同じ意味論)。
-    // ビルボードサイズにはスケールを適用しない (v1 制限 — 張り出しは変換後の位置へ素のまま)
+    // M61g: ローカル空間 (simulationSpace=1) はプールの pos がエミッタローカル座標なので、
+    // ここでワールドへ変換する。
+    // ビルボードサイズにはスケールを適用しない (v1 制限)
     float3 basePos = p.pos;
     if (gSpaceParams.x != 0.0f)
     {
         basePos = mul(float4(p.pos, 1.0f), gEmitterWorld).xyz;
     }
-    // M63a: 回転。**CPU 側 particle_render.hlsl と同一の分岐・同一の関数**を通る。
-    // 角度は閉形式 rot0 + rotVel*elapsed — sim CS が積分していないのはこのため。
-    // ★off の分岐を外してはいけない (rot=0 でも sincos 乗算でビットが動きうる)
+    // M63a: 回転。CPU 側 particle_render.hlsl と同一の分岐・同一の関数を通る。
+    // 角度は閉形式 rot0 + rotVel*elapsed (sim CS は積分しない)。
+    // ★off の分岐を外さない (rot=0 でも sincos 乗算でビットが動きうる)
     float2 c = corner;
     if (gBillboardParams.x != 0.0f) {
-        // ★w (回転を使うか) は x (変換を通すか) と別物。CPU 充填ループの
-        //   `useRotation ? ParticleRotationAt(...) : 0.0f` と同じ分岐をここでも通す
+        // ★w (回転を使うか) は x (変換を通すか) と別物。CPU 充填ループと同じ分岐を通す
         float rot = 0.0f;
         if (gBillboardParams.w != 0.0f) {
             rot = ParticleRotationAt(p.rot0, p.rotVel,
                                      ParticleElapsedFromLife(p.life, p.invLife));
         }
-        // M63b: 速度ストレッチ。CPU は充填ループで畳んで rot/stretch を送ってくるので、
-        // GPU は**ここが唯一の実装点**になる (プールの vel を VS が初めて読む)。
+        // M63b: 速度ストレッチ。CPU は充填ループで畳むので、GPU はここが唯一の実装点
         float stretch = 1.0f;
         if (gBillboardParams.y != 0.0f) {
-            // M61g: ローカル空間では pos と同じ行列で速度も回す (w=0 で平行移動を落とす)。
-            // 回さないとエミッタを回転させたときだけ伸びの向きがズレる
+            // M61g: ローカル空間では速度も pos と同じ行列で回す (w=0 で平行移動を落とす)
             float3 vel = p.vel;
             if (gSpaceParams.x != 0.0f) {
                 vel = mul(float4(p.vel, 0.0f), gEmitterWorld).xyz;
@@ -214,8 +194,7 @@ VSOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID)
         + (gCamRight * c.x + gCamUp * c.y) * size;
 
     // M63c: フリップブックの連続コマ位置。off なら 0 のまま = PS が age から作る経路を通る。
-    // ★コマ数は PS の age 経路と同じ「max(1,tilesX) * max(1,tilesY)」— タイル数を
-    //   片方だけ 1 未満に落とすと剰余が 0 除算になる
+    // ★コマ数は PS の age 経路と同じ max(1,tilesX) * max(1,tilesY) (剰余の 0 除算よけ)
     float flipFrame = 0.0f;
     if (gParams6.x != 0.0f) {
         const float tiles = max(1.0f, gParams3.y) * max(1.0f, gParams3.z);
@@ -230,14 +209,12 @@ VSOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID)
     o.color = color;
     o.viewZ = o.pos.w; // 透視投影では clip.w = ビュー空間 z
     o.age = age;       // M42c: フリップブック用
-    // M57追補: CPU 版 particle_render.hlsl と**同一式**。world には gOffsetX が既に
-    // 入っているので、CPU 側が inst.pos に renderOffsetX を足してから測るのと結合順まで一致する
+    // M57追補: CPU 版 particle_render.hlsl と同一式 (world には gOffsetX が既に入っている)
     o.dist = length(world - gCameraPosParam.xyz);
     o.flip = flipFrame; // M63c
     o.posW = world;     // M63d (mode 0/1 では PS が読まない)
-    // M63d: 粒子単位ライティング。CPU 版 particle_render.hlsl VSMain と**同一の意味論** —
-    // 法線は -camFwd 固定、位置は四隅ではなく**粒子の中心**、受光は色へ畳む。
-    // ★中心にも gOffsetX を足す (比較モードで描かれる場所と光を受ける場所を一致させる)
+    // M63d: 粒子単位ライティング。CPU 版 VSMain と同一の意味論 (法線は -camFwd 固定 / 位置は粒子の中心)。
+    // ★中心にも gOffsetX を足す (描かれる場所と光を受ける場所を一致させる)
     if (gParams7.x == 1.0f) {
         o.color.rgb *= ParticleLightAt(-gPlCamFwd.xyz, basePos + float3(gOffsetX, 0, 0),
                                        gParams7.y, gParams7.z, (int)gParams7.w, gSamp);
@@ -250,11 +227,9 @@ float4 PSMain(VSOut i) : SV_Target
     float4 col;
     if (gParams3.x != 0.0f)
     {
-        // フリップブック (M42c): particle_render.hlsl PSMain と**同一式**。
-        // タイル分割と 2 コマ補間は particle_billboard.hlsli の SampleFlipTile (M63c)。
-        // 両バックエンドの PS が同じ 1 本を呼ぶ。
-        // ★gParams6.x==0 の枝は M42c の式そのまま。この場で age から作るのが既存 golden の
-        //   ビット保存条件で、VS 経由の値へ置き換えてはいけない
+        // フリップブック (M42c): particle_render.hlsl PSMain と同一式。タイル分割と 2 コマ補間は
+        // particle_billboard.hlsli の SampleFlipTile (両バックエンドの PS が呼ぶ)。
+        // ★gParams6.x==0 の枝は age から作る式のまま (既存 golden のビット保存条件。VS 経由の値へ置き換えない)
         const uint tx = (uint)max(1.0f, gParams3.y);
         const uint ty = (uint)max(1.0f, gParams3.z);
         const uint tiles = tx * ty;
@@ -273,9 +248,8 @@ float4 PSMain(VSOut i) : SV_Target
         col = float4(i.color.rgb * m, i.color.a * m);
     }
 
-    // ---- M63d: ライティング。**col が確定した直後・フォグの前** ----
-    // CPU 版 particle_render.hlsl PSMain と同一の位置・同一の関数。二重計上が起きない
-    // 論証と挿入位置の理由は particle_render.hlsl PSMain の同じ場所のコメントに書いてある
+    // ---- M63d: ライティング。col が確定した直後・フォグの前 ----
+    // 理由は particle_render.hlsl PSMain の同じ場所
     if (gParams7.x == 2.0f) {
         const float3 n = ParticleSphericalNormal(i.uv * 2.0f - 1.0f, gCamRight, gCamUp,
                                                  gPlCamFwd.xyz);
@@ -283,17 +257,15 @@ float4 PSMain(VSOut i) : SV_Target
     }
 
     // ---- M57追補: フォグ (M32c) + フロクセル (M57e) ----
-    // **CPU バックエンド (particle_render.hlsl PSMain) と同一の意味論・同一の順序**
+    // CPU バックエンド (particle_render.hlsl PSMain) と同一の意味論・順序
     // (フォグ → フロクセル → ソフトフェード)。
-    // 解析フォグが担うのは「視線がグリッドを出てから粒子まで」の残り区間だけ —
-    // グリッドの中の粒子は残り 0m = f が厳密に 0 になり、フロクセル側だけが効く
-    // (deferred_light の起点押し出しと同じ規約を距離側で書いたもの = 三重計上の回避)
     // M96: 地面の霧 (CPU 版 particle_render.hlsl と同じ位置・同じ意味)
     if (gFogColorBlend.w != 0.0f) {
         col.rgb = GroundFogCompositeAdditive(col.rgb, i.posW, i.pos.xy);
     } else {
         col.rgb = GroundFogComposite(col.rgb, i.posW, i.pos.xy);
     }
+    // 解析フォグは「視線がグリッドを出てから粒子まで」の残り区間だけ (グリッドの中は f が厳密に 0)
     float fogDist = i.dist;
     if (gFroxelParams.x != 0.0f) {
         fogDist = i.dist * (1.0f - FroxelParticleHandoff(gFroxelParams.x, i.viewZ, gFroxelParams.z));

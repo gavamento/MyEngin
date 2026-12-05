@@ -21,7 +21,7 @@ const char* WindowModeName(WindowMode mode);
 
 std::wstring DisplaySettingsPath(const std::wstring& saveDir);
 
-// 読めたら out へ書いて true。壊れている・キーが無い・値が不明なら false で **out に触らない**
+// 読めたら out へ書いて true。壊れている・キーが無い・値が不明なら false で out に触らない
 bool ParseDisplaySettings(const std::string& jsonText, WindowMode& out);
 bool ParseProjectDefaultWindowMode(const std::string& jsonText, WindowMode& out);
 

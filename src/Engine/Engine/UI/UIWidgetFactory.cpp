@@ -16,8 +16,8 @@ namespace mye {
 namespace uiwidgets {
 namespace {
 
-// ★どの関数も **RectTransform を最初に**足し、足したらすぐ書く。1 つのエンティティへ続けて AddComponent
-//   するとアーキタイプが移って前のポインタが無効になる (DemoContent / CreateMenu と同じ規則)
+// ★どの関数も RectTransform を最初に足し、足したらすぐ書く (続けて AddComponent するとアーキタイプが
+//   移って前のポインタが無効になる)
 void AddRect(GameObject& go, DirectX::XMFLOAT2 anchorMin, DirectX::XMFLOAT2 anchorMax,
              DirectX::XMFLOAT2 pivot, DirectX::XMFLOAT2 pos, DirectX::XMFLOAT2 size)
 {
@@ -100,8 +100,7 @@ GameObject CreateSlider(Scene& scene, const char* name, int direction)
     AddPanel(background, { 0.25f, 0.26f, 0.32f, 1.0f });
     background.SetParent(root);
 
-    // 塗りの余白は値の始点側 5・終点側 15 (Unity の既定。塗りの sizeDelta 10 と合わせて、値 0 で始点に
-    // 半分だけ顔を出し、値 1 でつまみの下に隠れる)。向きを反転したら余白も反転する (Unity の SetDirection)
+    // 塗りの余白は値の始点側 5・終点側 15 (Unity の既定)。向きを反転したら余白も反転する
     float left = 0.0f, top = 0.0f, right = 0.0f, bottom = 0.0f;
     switch (dir) {
     case kSliderRightToLeft: left = 15.0f; right = 5.0f; break;

@@ -59,17 +59,15 @@ struct PerFrameCB {
     float fogPad2;
     XMFLOAT3 sunColor;
     float fogPad3;
-    // ---- M54e: 局所ライトのシャドウアトラス (末尾 append)。透明後段の forward_lit が参照。
-    //      ★ForwardPath.cpp の PerFrameCB と**同一の末尾**でなければならない ----
+    // ---- M54e: 局所ライトのシャドウアトラス (末尾 append)。
+    //      ★ForwardPath.cpp の PerFrameCB と同一の末尾でなければならない ----
     int32_t shadowAtlasEnabled;
     float shadowAtlasTexel;
     float atlasPad[2];
     ShadowTileCB shadowTiles[kMaxShadowTiles];
-    // ---- M57e: フロクセル (末尾 append)。透明後段の forward_lit が参照。
-    //      形は RenderTypes.h の FroxelForwardCB 1 本きりで ForwardPath.cpp と共有する ----
+    // ---- M57e: フロクセル (末尾 append)。形は FroxelForwardCB 1 本で ForwardPath.cpp と共有 ----
     FroxelForwardCB froxel;
-    // ---- M65e: 音響の残光 (末尾 append)。同上 — 形は AcousticCB 1 本きりで
-    //      ForwardPath.cpp と共有する ----
+    // ---- M65e: 音響の残光 (末尾 append)。形は AcousticCB 1 本で ForwardPath.cpp と共有 ----
     AcousticCB acoustic;
 };
 
@@ -160,10 +158,9 @@ struct SsaoBlurCB {
 };
 
 // M55c: deferred_gbuffer{,_instanced,_skinned}.hlsl の VelocityParams (b4) と同一レイアウト。
-// **b4 は GBuffer パス専用** — Forward 系の CB (b0-b3) を 1 バイトも触らずに済ませるための
-// 割り切りで、代償は「非インスタンス描画 1 回につき CB 更新が 1 本増える」こと
+// b4 は GBuffer パス専用 (Forward 系の b0-b3 には触らない)
 struct VelocityCB {
-    XMFLOAT4X4 prevViewProj; // transpose(前フレームの **非ジッタ** view*proj)
+    XMFLOAT4X4 prevViewProj; // transpose(前フレームの非ジッタ view*proj)
     XMFLOAT4X4 prevWorld;    // transpose(前フレームに実際に描いた world)
     float jitterNdc[2];
     int32_t valid; // 0 = 履歴なし → シェーダは velocity 0 を書く
@@ -171,9 +168,7 @@ struct VelocityCB {
 };
 
 // M56a: decal_project.hlsl の DecalParams (b0) と同一レイアウト。
-// ★b0 を使えるのは、デカールパスの前後で b0 が必ず張り替わるから (前 = ジオメトリパスの
-//   PerFrame、後 = SSAO / 光パス / 透明後段がそれぞれ自分の CB を張る)。
-//   地形パス (M58c) が b4 へ逃げているのは「地形の後に透明後段が来る」ため
+// ★b0 を使えるのは、デカールパスの前後で b0 が必ず張り替わるから (後段は自分の CB を張る)
 struct DecalCB {
     XMFLOAT4X4 viewProj;      // transpose(view*proj)。ジッタ込み
     XMFLOAT4X4 decalWorld;    // transpose(ローカル → ワールド)
@@ -194,10 +189,7 @@ struct VelocityDebugCB {
     float pad;
 };
 
-// M55c: velocity 可視化が色を振り切る速度 [px/frame]。
-// 1.0 は「--render-demo の Spinner (30deg/s、半径 ~4、カメラ距離 ~18.6) の刃先が
-// ちょうど 1 px/frame 動く」という実測から採った値 — つまりこのデモで刃だけが色付き、
-// 静止した床/柱/背景は灰のまま、という絵になる。デバッグ表示専用 (絵には影響しない)
+// M55c: velocity 可視化が色を振り切る速度 [px/frame]。デバッグ表示専用
 constexpr float kVelocityDebugPxRange = 1.0f;
 
 // 定数バッファ生成 / CB 更新は GpuBufferUtil.h (M46a)
@@ -226,8 +218,7 @@ bool DeferredPath::Init(GraphicsDevice& device, ShaderManager& shaders)
     velocityDebugShader_ = shaders.Load("debug_velocity");
     // M56a: デカール。失敗しても続行 (デカールが描かれないだけ = 従来の絵)
     decalShader_ = shaders.Load("decal_project");
-    // M56c: HZB。CS も可視化シェーダも既定 off の経路では 1 度も使われないので、
-    // 失敗しても続行する (HzbPass::Build が false を返して消費者が自然に無効化される)
+    // M56c: HZB。失敗しても続行 (HzbPass::Build が false を返して消費者が無効化される)
     hzb_.Init(device, shaders);
     // GPU オクルージョン。失敗しても続行する (従来の描画に落ちるだけ)
     if (!occlusion_.Init(device, shaders)) {
@@ -235,7 +226,7 @@ bool DeferredPath::Init(GraphicsDevice& device, ShaderManager& shaders)
     }
     gbufferTimer_.Init(device); // M90a: 失敗しても計測が 0 になるだけ
     hzbDebug_.Init(device, shaders); // 既定 off の可視化。失敗しても描画は続く
-    // M56d: SSR。同じく既定 off なので失敗しても続行 (SsrPass::Render が false を返すだけ)
+    // M56d: SSR。失敗しても続行 (SsrPass::Render が false を返すだけ)
     ssr_.Init(device, shaders);
     // M79 sub-03: サーフェス失敗時のマゼンタ代替。ForwardPath と同じ LoadSurface 経路
     surfaceErrorId_ = shaders.LoadSurface("surface_error");
@@ -353,11 +344,8 @@ bool DeferredPath::Init(GraphicsDevice& device, ShaderManager& shaders)
     if (FAILED(dev->CreateRasterizerState(&rd, rasterizerWire_.GetAddressOf()))) {
         return false;
     }
-    // M56a: デカールの投影ボックス。**表面ではなく裏面を描く** — 表面 (CULL_BACK) だと
-    // カメラが箱の中に入った瞬間にデカールが丸ごと消える。深度テストは切ってあるので
-    // 「箱が壁の裏に完全に隠れている」場合もラスタライズはされるが、受け面のワールド座標が
-    // 箱の外に出るので PS 側の OBB 判定で必ず捨てられる。
-    // DepthClipEnable=FALSE は「箱が near/far を跨いだときに面が欠ける」対策
+    // M56a: デカールの投影ボックス。★裏面を描く (CULL_BACK だとカメラが箱の中に入った瞬間に消える)。
+    // DepthClipEnable=FALSE は箱が near/far を跨いだときに面が欠ける対策
     rd.FillMode = D3D11_FILL_SOLID;
     rd.CullMode = D3D11_CULL_FRONT;
     rd.DepthClipEnable = FALSE;
@@ -399,20 +387,10 @@ bool DeferredPath::Init(GraphicsDevice& device, ShaderManager& shaders)
     }
 
     // ---- M56b: デカール専用ブレンド (MRT ごとに別設定) ----
-    // ★**IndependentBlendEnable がこのブレンドの肝**。3 枚を 1 draw で書くのに、
-    //   ・RT1 (法線) は「デカールの法線へどれだけ寄せるか」= SV_Target1.a
-    //   ・RT3 (material) は「roughness をどれだけ上書きするか」= SV_Target3.a
-    //   と **別々の係数**が要る。D3D11 は独立ブレンドのとき RT n の SRC_ALPHA を
-    //   「RT n 向けの PS 出力のアルファ」から取るので、強度をそのままそこへ載せれば
-    //   「強度 0 → src*0 + dst*1 = dst を厳密に維持」がハードウェア側の性質になる。
-    //   シェーダに「書かない」分岐を持たせるより強い (分岐は書き忘れると壊れる)。
-    // ★**RT3 の書込マスクは GREEN だけ**。metallic (r) / emissive (b) をデカールが
-    //   触ると「色を貼っただけなのに金属になる」が静かに起きる。
-    // ★RT1 は RGB のみ (R10G10B10A2 の 2bit アルファは誰も読まない。
-    //   ここを書くと 2bit へ丸められた値が入るだけで害しかない)。
-    // ★RT2 (ワールド座標) と RT4 (画面速度 = TAA の入力) は BlendEnable=FALSE +
-    //   マスク 0。そもそも RTV も張らないし PS も SV_Target2/4 を持たないが、
-    //   3 重に塞いでおく (ここが緩むと TAA の履歴 UV が壊れる = 気付きにくい)
+    // ★IndependentBlendEnable が肝。RT n の SRC_ALPHA は SV_Target n の a から取られるので、
+    //   RT1 (法線) と RT3 (roughness) の強度をそれぞれの a に載せる (強度 0 = dst を厳密に維持)。
+    // ★RT3 の書込マスクは GREEN だけ (metallic / emissive を触ると「貼っただけで金属になる」)。
+    //   RT1 は RGB のみ。RT2 (ワールド座標) と RT4 (速度 = TAA の入力) はマスク 0 で塞ぐ
     D3D11_BLEND_DESC dbd = {};
     dbd.IndependentBlendEnable = TRUE;
     for (int rt = 0; rt < 5; ++rt) {
@@ -504,8 +482,7 @@ void DeferredPath::Shutdown()
 }
 
 // M56b: 受け面の法線 (RT1) を読みながら RT1 へ書くための読み取り用コピー。
-// **フォーマットとサイズは gbNormal_ から取る** — CopyResource は寸法・フォーマットが
-// 完全一致でないと黙って何もしないので、ここで数値を二重管理しない
+// ★フォーマットとサイズは gbNormal_ から取る (CopyResource は完全一致でないと黙って何もしない)
 bool DeferredPath::EnsureNormalCopy(GraphicsDevice& device)
 {
     if (gbNormal_.SRV() == nullptr) {
@@ -553,9 +530,8 @@ void DeferredPath::RenderDecals(GraphicsDevice& device, ShaderManager& shaders,
                                 const RenderView& view, RenderResources& resources,
                                 const XMFLOAT4X4& viewProjT)
 {
-    // デカール 0 個なら 1 命令も発行しない。**これが「デカールを置いていない golden は
-    // 1 バイトも動かない」という受け入れ基準の根拠**なので、この早期 return より前に
-    // 状態を触る行を足さないこと
+    // ★デカール 0 個なら 1 命令も発行しない (デカール無しの golden が動かない根拠)。
+    //   この早期 return より前に状態を触る行を足さない
     if (view.decals == nullptr || view.decals->items.empty()) {
         return;
     }
@@ -565,23 +541,15 @@ void DeferredPath::RenderDecals(GraphicsDevice& device, ShaderManager& shaders,
     }
     ID3D11DeviceContext* dc = device.Context();
 
-    // M56b: このフレームに 1 枚でも法線 / roughness を書くデカールが居るか。
-    // 居なければ M56a と 1 命令も違わない経路 (RT0 だけ / コピー無し) に落ちる
+    // M56b: 法線 / roughness を書くデカールが 1 枚も無ければ RT0 だけ / コピー無しの経路に落ちる
     bool writesSurface = false;
     for (const DecalRenderItem& d : view.decals->items) {
         writesSurface = writesSurface || DecalWritesSurface(d);
     }
 
-    // ★**GBuffer の RT は「書くものだけ」張り直す。** 張るのは RT0 (albedo) と、
-    //   法線 / roughness を書くフレームだけ RT1 (法線) と RT3 (material)。
-    //     ・ワールド座標 (RT2) は**この場で SRV として読む**ので、そもそも RTV に
-    //       残したままには出来ない (同一リソースの読み書き二重バインド)。
-    //     ・書かない RT は書込マスク 0 で塞ぐより **bind しない方が強い**。
-    //     **RT2 (SSAO / RT / SSR の入力) と RT4 (TAA の入力) は nullptr のまま据え置き**
-    //     (RT4 を 1 バイトでも書くと TAA の履歴 UV が壊れる)。
-    // ★法線 (RT1) は角度フェードのために**読みながら書く**ので、RTV に張る前に
-    //   コピーを取って SRV 側はコピーを見る。順序が命 — RTV を外してからでないと
-    //   CopyResource は「まだ RTV に bind されているリソース」に当たる
+    // ★GBuffer の RT は書くものだけ張り直す: RT0 と、法線 / roughness を書くフレームだけ RT1 / RT3。
+    //   RT2 (この場で SRV として読む) と RT4 (TAA の入力) は nullptr のまま据え置く。
+    // ★法線 (RT1) は読みながら書くので、RTV を外す → コピーを取る → RTV に張る、の順を守る
     dc->OMSetRenderTargets(0, nullptr, nullptr);
     ID3D11ShaderResourceView* normalSrv = gbNormal_.SRV();
     if (writesSurface && EnsureNormalCopy(device)) {
@@ -603,8 +571,7 @@ void DeferredPath::RenderDecals(GraphicsDevice& device, ShaderManager& shaders,
     ID3D11Buffer* cb[1] = { decalCB_.Get() };
     dc->VSSetConstantBuffers(0, 1, cb);
     dc->PSSetConstantBuffers(0, 1, cb);
-    // s0 = LINEAR/CLAMP (光パスの IBL 用サンプラを流用 = サンプラは 1 つも増やさない)。
-    // CLAMP なのはデカールの縁で反対側の画素がにじまないようにするため
+    // s0 = LINEAR/CLAMP (IBL 用サンプラを流用)。CLAMP はデカールの縁のにじみ防止
     ID3D11SamplerState* samp[1] = { iblSampler_.Get() };
     dc->PSSetSamplers(0, 1, samp);
     dc->IASetInputLayout(nullptr); // 頂点は SV_VertexID から組む (VB / IB を持たない)
@@ -613,24 +580,21 @@ void DeferredPath::RenderDecals(GraphicsDevice& device, ShaderManager& shaders,
     dc->PSSetShader(prog->ps.Get(), nullptr, 0);
     dc->RSSetState(rasterizerDecal_.Get());
     dc->OMSetDepthStencilState(depthDisabled_.Get(), 0);
-    // M56b: MRT ごとに書込マスクとブレンド係数が違う専用ステート (Init のコメント参照)。
-    // RT1 / RT3 を張らないフレームでも RT0 の設定は blendAlpha_ と同一なので絵は変わらない
+    // M56b: MRT ごとの専用ステート (Init 参照)。RT0 の設定は blendAlpha_ と同一
     dc->OMSetBlendState(blendDecal_.Get(), nullptr, 0xFFFFFFFFu);
 
     uint64_t boundTexture = 0;
     uint64_t boundNormalTex = 0;
     for (const DecalRenderItem& d : view.decals->items) {
         const AssetID texId = d.texture.IsNull() ? resources.textures.White() : d.texture;
-        // 法線マップ非対応 / 未指定は白 1x1 を張っておく (シェーダは gDecalSurf.y で
-        // サンプルするかを決めるので、中身は読まれない。null SRV を残さないためだけ)
+        // 法線マップ未指定は白 1x1 を張る (中身は読まれない。null SRV を残さないため)
         const bool hasNormalTex = writesSurface && !d.normalTexture.IsNull();
         const AssetID nrmId = hasNormalTex ? d.normalTexture : resources.textures.White();
         if (texId.value != boundTexture || nrmId.value != boundNormalTex) {
             Texture* tex = resources.textures.Get(texId);
             Texture* nrm = resources.textures.Get(nrmId);
             // t0 = ワールド座標 / t1 = 受け面の法線 (コピー) / t2 = デカール画像 /
-            // t3 = デカールの法線マップ。t0/t1 は毎回同じだが、テクスチャが変わるたびに
-            // 4 本まとめて張り直す方が「後から t2 だけ張って t0/t1 を張り忘れる」事故が起きない
+            // t3 = デカールの法線マップ。4 本まとめて張り直す (張り忘れ防止)
             ID3D11ShaderResourceView* srvs[4] = { gbPosition_.SRV(), normalSrv,
                                                   tex ? tex->srv.Get() : nullptr,
                                                   nrm ? nrm->srv.Get() : nullptr };
@@ -645,9 +609,7 @@ void DeferredPath::RenderDecals(GraphicsDevice& device, ShaderManager& shaders,
         dc0.color = { d.color.x, d.color.y, d.color.z, d.opacity };
         dc0.uv = { d.uvScale[0], d.uvScale[1], d.uvOffset[0], d.uvOffset[1] };
         dc0.proj = { d.projDir.x, d.projDir.y, d.projDir.z, d.angleFadeCos };
-        // M56b: RT1 / RT3 を張っていないフレームは強度を 0 に潰す。
-        // **張っていない RT へ書いても捨てられるだけ**だが、CB を見たときに
-        // 「効いていない値が入っている」状態を残さない (デバッグの誤読を減らす)
+        // M56b: RT1 / RT3 を張っていないフレームは強度を 0 に潰す (CB に効かない値を残さない)
         dc0.axisX = { d.axisX.x, d.axisX.y, d.axisX.z, writesSurface ? d.normalStrength : 0.0f };
         dc0.axisY = { d.axisY.x, d.axisY.y, d.axisY.z, d.roughness };
         dc0.surf = { writesSurface ? d.roughnessStrength : 0.0f, hasNormalTex ? 1.0f : 0.0f,
@@ -657,14 +619,11 @@ void DeferredPath::RenderDecals(GraphicsDevice& device, ShaderManager& shaders,
         prof::AddDraw(12);
     }
 
-    // GBuffer を SRV で読んだまま残さない。加えて **ラスタライザを必ず戻す** —
-    // rasterizerDecal_ は CULL_FRONT なので、後段のフルスクリーン三角形が
-    // 丸ごと裏面として消える (SSAO を off にした経路で最初に踏む)
+    // GBuffer を SRV で読んだまま残さない。★ラスタライザを必ず戻す (CULL_FRONT のままだと
+    //   後段のフルスクリーン三角形が裏面として消える)
     ID3D11ShaderResourceView* nullSrvs[4] = {};
     dc->PSSetShaderResources(0, 4, nullSrvs);
-    // ★M56b: **RTV も明示的に外す**。RT1 (法線) / RT3 (material) を RTV に残したまま
-    //   後段 (SSAO / 光パス) が同じリソースを SRV で読むと、ドライバが暗黙に片方を
-    //   外して「AO だけが真っ黒」のような読みにくい壊れ方をする
+    // ★M56b: RTV も明示的に外す (RT1 / RT3 を残すと後段の SRV 読みと衝突して AO が真っ黒になる)
     dc->OMSetRenderTargets(0, nullptr, nullptr);
     dc->RSSetState(rasterizer_.Get());
     dc->OMSetBlendState(blendOpaque_.Get(), nullptr, 0xFFFFFFFFu);
@@ -685,7 +644,7 @@ struct DeferredPath::DeferredFrame {
     const SceneLightData* L = nullptr;      // 光パスと透明後段が使うライト (Unlit なら unlitLights)
     PerFrameCB pf = {};                     // b0。透明後段の forward_lit も読む
     VelocityCB vel = {};                    // b4 (M55c)
-    bool froxelBound = false;               // M57e: 光パスと透明後段で**同じ変数**を使う
+    bool froxelBound = false;               // M57e: 光パスと透明後段で同じ変数を使う
     bool acousticBound = false;             // M65e: 同上
     // M79 sub-03: GBuffer から除外した不透明サーフェスの queue.opaque 添字。
     // RenderGeometry が集め、RenderSurfaceForward (2.65) がここから読んで描く
@@ -752,12 +711,8 @@ void DeferredPath::Render(GraphicsDevice& device, const RenderView& view, const 
         occlusion_.PublishStats(view.viewKey);
     }
 
-    // ---- 1.2) デカール (M56a/M56b): ジオメトリパス (地形込み) の直後・SSAO の前。
-    //      「もう GBuffer に書かれた面」の albedo / 法線 / roughness を投影ボックスで
-    //      上描きするので、
-    //      **地形の後**でなければ地形に貼れない。SSAO / RT / 光パスの**前**でなければ
-    //      デカールの色がライティングにも AO にも乗らない。
-    //      Wireframe (M40b) では線の画素しか GBuffer に無く投影しても意味が無いので飛ばす ----
+    // ---- 1.2) デカール (M56a/M56b): ジオメトリパス (地形込み) の直後・SSAO / RT / 光パスの前。
+    //      Wireframe (M40b) では飛ばす ----
     if (!f.wire) {
         RenderDecals(device, shaders, view, resources, f.pf.viewProj);
     }
@@ -777,13 +732,10 @@ void DeferredPath::Render(GraphicsDevice& device, const RenderView& view, const 
     RenderTransparent(device, view, queue, resources, shaders, f);  // 3)
     RenderDebugViews(device, view, shaders, f);             // 4) - 6)
 
-    // ---- M57e: t1-t8 を剥がす。**t7 (フロクセル積分結果) を残してはいけない** ----
-    // 光パスの nullSrvs[17] より後にスカイ (t7) と透明後段 (t1-t9) が張り直しているので、
-    // ここで剥がさないと次フレームの積分パスが同じテクスチャを UAV に取った瞬間に
-    // D3D が片方を黙って外す (光パスの t15 と同じ罠)。
-    // ★t8 (残光) も剥がす本数に入れること。本数を減らすと t8 が張られたまま次フレームへ
-    //   生き残る = 張り忘れではなく剥がし忘れが実害を出す。
-    //   t9 (見通しビット) はここでは剥がしていない — SRV 専用のテクスチャで UAV と衝突しないため
+    // ---- M57e: t1-t8 を剥がす ----
+    // ★t7 (フロクセル積分結果) を残すと、次フレームの積分パスが UAV に取った瞬間に D3D が片方を
+    //   黙って外す (スカイと透明後段が光パスの剥がしより後に張り直すため)。t8 (残光) も本数に入れる。
+    //   t9 (見通しビット) は SRV 専用で UAV と衝突しないので剥がしていない
     ID3D11ShaderResourceView* fwdNull[8] = {};
     f.dc->PSSetShaderResources(1, 8, fwdNull);
 }
@@ -798,8 +750,7 @@ void DeferredPath::RenderGeometry(GraphicsDevice& device, const RenderView& view
     ShaderProgram* gbSkinnedProg = f.gbSkinnedProg;
     const D3D11_VIEWPORT& vp = f.vp;
 
-    // M55c: MRT は 5 本 (RT4 = velocity)。blendOpaque_ は IndependentBlendEnable=FALSE なので
-    // RT0 の設定 (ブレンド無効・全チャンネル書込) がそのまま 5 本すべてに適用される
+    // M55c: MRT は 5 本 (RT4 = velocity)。blendOpaque_ は RT0 の設定が 5 本すべてに適用される
     ID3D11RenderTargetView* gbufs[5] = { gbAlbedo_.RTV(), gbNormal_.RTV(), gbPosition_.RTV(),
                                          gbMaterial_.RTV(), gbVelocity_.RTV() };
     dc->OMSetRenderTargets(5, gbufs, view.dsv);
@@ -857,18 +808,15 @@ void DeferredPath::RenderGeometry(GraphicsDevice& device, const RenderView& view
         && view.iblBrdfLut != nullptr;
     pf.iblEnabled = ibl ? 1 : 0;
     pf.iblSpecMips = view.iblSpecMips;
-    // M54e: 透明後段 (forward_lit) 用の局所シャドウアトラス。判定式は光パスの
-    // lp.shadowAtlasEnabled と同一 — 不透明と透明で影の有無が食い違わないようにする
+    // M54e: 透明後段用の局所シャドウアトラス。★判定式は光パスの lp.shadowAtlasEnabled と同一にする
     pf.shadowAtlasEnabled =
         (!unlit && view.shadowAtlasSRV != nullptr && view.shadowTileCount > 0) ? 1 : 0;
     pf.shadowAtlasTexel = view.shadowAtlasTexel;
     FillShadowTilesCB(view, pf.shadowTiles);
-    // M57e: 透明後段 (forward_lit) のフロクセル。判定は光パスと**同じ FroxelIsBound** —
-    // 不透明と透明で霧の有無が食い違うと、ガラス越しの絵だけ霧が抜ける
+    // M57e: 透明後段のフロクセル。★判定は光パスと同じ FroxelIsBound (食い違うとガラス越しだけ霧が抜ける)
     f.froxelBound = FroxelIsBound(view);
     pf.froxel = MakeFroxelForwardCB(view, f.froxelBound);
-    // M65e: 残光も同じ理屈で、判定は光パスと**同じ AcousticIsBound**。
-    // 不透明と透明で残光の有無が食い違うと、ガラス越しの壁だけ音の光が消える
+    // M65e: 残光も同じ。判定は光パスと同じ AcousticIsBound
     f.acousticBound = AcousticIsBound(view);
     pf.acoustic = MakeAcousticCB(view, f.acousticBound);
     UploadCB(dc, perFrameCB_.Get(), pf);
@@ -879,9 +827,8 @@ void DeferredPath::RenderGeometry(GraphicsDevice& device, const RenderView& view
     ID3D11Buffer* matCbs[1] = { materialCB_.Get() };
     dc->PSSetConstantBuffers(2, 1, matCbs);
     // ---- M55c: velocity 用 CB (b4)。VS が prevWorld/prevViewProj を、PS が jitter/valid を読む ----
-    // prevViewProj は **非ジッタ** (RenderSystem が projNoJitter で保存している)。
-    // 履歴が無いフレームは valid=0 → シェーダは velocity 0 を書く (行列は使われないが、
-    // 未初期化を渡さないよう今フレームの非ジッタ VP で埋めておく)
+    // prevViewProj は非ジッタ (RenderSystem が projNoJitter で保存)。履歴が無いフレームは valid=0
+    // (行列は使われないが、未初期化を渡さないよう今フレームの非ジッタ VP で埋める)
     VelocityCB& vel = f.vel;
     if (view.prevViewProjValid != 0) {
         XMStoreFloat4x4(&vel.prevViewProj, XMMatrixTranspose(XMLoadFloat4x4(&view.prevViewProj)));
@@ -933,8 +880,7 @@ void DeferredPath::RenderGeometry(GraphicsDevice& device, const RenderView& view
             }
         }
         BuildInstanceRuns(queue.opaque, canInstance_, runs_, worlds_);
-        // M55c: 前フレーム world を worlds_ と同じ並びで積む。BuildInstanceRuns は
-        // Forward/Shadow も呼ぶ共有関数なので触らず、runs_ から組み直す (並びは定義上一致)
+        // M55c: 前フレーム world を worlds_ と同じ並びで積む (runs_ から組み直す。並びは定義上一致)
         prevWorlds_.clear();
         prevWorlds_.reserve(worlds_.size());
         for (const MeshInstanceRun& r : runs_) {
@@ -1150,11 +1096,8 @@ void DeferredPath::RenderGeometry(GraphicsDevice& device, const RenderView& view
         }
     };
 
-    // 1.1) 地形 (M58c): 同じ GBuffer + 同じ深度へ専用シェーダで書く。
-    //      RT / ビューポート / ラスタライザ (Wireframe 込み) / 深度 / ブレンドは
-    //      上の設定をそのまま使う。CB は b4 なので b0-b3 は張り替わらない =
-    //      この後の透明後段 (forward_lit) は何も張り直さなくてよい。
-    //      地形が無いフレームは TerrainPass が即 return する = 従来とビット一致
+    // 1.1) 地形 (M58c): 同じ GBuffer + 同じ深度へ専用シェーダで書く (状態は上の設定のまま)。
+    //      CB は b4 なので b0-b3 は張り替わらない。地形が無いフレームは即 return
     if (!occlusion) {
         drawGbufferCmds(-1);
         // インスタンス SRV を外す (次フレームの Map と競合させない、M38f。M55c で 2 本に)
@@ -1281,9 +1224,7 @@ void DeferredPath::BuildHzb(GraphicsDevice& device, const RenderView& view, Shad
     const bool hzbOn = (minDebug || ssrWanted) && view.depthSRV != nullptr;
     bool hzbBuilt = false;
     if (hzbOn) {
-        // ★CS が深度を SRV で読む前に RTV / DSV を明示的に外す。SSAO が off の経路では
-        //   GBuffer + view.dsv がまだ OM に載ったままで、深度を SRV と DSV に同時に
-        //   張ることになる (M44b / RT パスと同じ罠)
+        // ★CS が深度を SRV で読む前に RTV / DSV を外す (SSAO off の経路では OM に載ったまま)
         dc->OMSetRenderTargets(0, nullptr, nullptr);
         hzbBuilt = hzb_.Build(device, shaders, view.depthSRV, view.width, view.height);
     }
@@ -1297,9 +1238,8 @@ void DeferredPath::RenderRayTracing(GraphicsDevice& device, const RenderView& vi
 {
     ID3D11DeviceContext* dc = f.dc;
     const bool unlit = f.unlit;
-    // デバッグ表示 (mode 4-8 = GI / 9 = 影 / 10-11 = 反射) も**この結果を使い回す** —
-    // 1 フレームに 2 回撃つとテンポラル履歴が二重に進んで蓄積が壊れるため。
-    // Unlit/Wireframe は環境項が定数・影も無効なので撃たない (SSAO/IBL と同じ扱い)
+    // ★デバッグ表示 (mode 4-8 = GI / 9 = 影 / 10-11 = 反射) もこの結果を使い回す
+    //   (1 フレームに 2 回撃つとテンポラル履歴が二重に進む)。Unlit/Wireframe は撃たない
     const bool rtAvailable = view.rtPasses != nullptr && view.rtScene != nullptr;
     const bool rtGiOn = rtAvailable && !unlit && view.rtGiEnabled != 0;
     const bool rtShadowOn = rtAvailable && !unlit && view.rtShadowEnabled != 0;
@@ -1315,9 +1255,8 @@ void DeferredPath::RenderRayTracing(GraphicsDevice& device, const RenderView& vi
         rtIn.gbPosition = gbPosition_.SRV();
         rtIn.gbAlbedo = gbAlbedo_.SRV();
         rtIn.gbMaterial = gbMaterial_.SRV(); // M46h: metallic / roughness
-        // M55f: 画面速度 (RT4)。テンポラル蓄積が履歴 UV に使う。velocity を書けなかった
-        // フレーム (vel.valid==0 = 履歴なし) は渡さない — 全画素 0 の RT4 を「動いていない」と
-        // 読むと、カメラが動いた初回フレームの履歴を取り違える
+        // M55f: 画面速度 (RT4)。★履歴なしのフレーム (vel.valid==0) は渡さない
+        //   (全画素 0 の RT4 を「動いていない」と読むと履歴を取り違える)
         rtIn.gbVelocity = (f.vel.valid != 0) ? gbVelocity_.SRV() : nullptr;
         // RT シェーダの空は TextureCube (t6) だけ。パノラマの 2D SRV を張ると次元不一致になるので、
         // パノラマから焼いた IBL の prefiltered キューブで代用する (ResolveRtSky)
@@ -1334,8 +1273,7 @@ void DeferredPath::RenderRayTracing(GraphicsDevice& device, const RenderView& vi
         const bool needShadow = rtShadowOn || rtdebug::NeedsShadow(view.rtDebugMode);
         const bool needRefl = rtReflOn || rtdebug::NeedsReflection(view.rtDebugMode);
         if (needGi || needShadow || needRefl) {
-            // GBuffer を CS の SRV で読むので RTV を先に外す
-            // (SSAO off の経路では GBuffer が RTV に残ったままなので必須。M44b と同じ罠)
+            // GBuffer を CS の SRV で読むので RTV を先に外す (SSAO off の経路では残ったまま)
             dc->OMSetRenderTargets(0, nullptr, nullptr);
             if (needGi) {
                 rtGi = view.rtPasses->RenderGi(device, shaders, view, rtIn);
@@ -1417,17 +1355,14 @@ void DeferredPath::RenderLighting(const RenderView& view, DeferredFrame& f)
     lp.rtReflEnabled = rtReflBound ? 1 : 0;     // M46h
     lp.rtReflFadeStart = kRtReflFadeStart;      // しきい値の出所は RtTypes.h
     lp.rtReflMaxRough = kRtReflMaxRoughness;
-    // M54c: 局所ライトのシャドウアトラス。SRV が null (Forward / AssetPreview / 影を投げる
-    // 局所ライトが 1 本も無いシーン) なら 0 = 従来と 1 ビットも変わらない経路へ落ちる
+    // M54c: 局所ライトのシャドウアトラス。SRV が null なら 0 = 従来経路
     lp.shadowAtlasEnabled =
         (!unlit && view.shadowAtlasSRV != nullptr && view.shadowTileCount > 0) ? 1 : 0;
     lp.shadowAtlasTexel = view.shadowAtlasTexel;
     FillShadowTilesCB(view, lp.shadowTiles);
-    // M56f: ローカル反射プローブ。**焼いた束が無ければ count 0 = 1 命令も増えない**。
-    // ★環境 BRDF LUT (t7) が無いと差分の係数が 0 になって「プローブを置いたのに絵が
-    //   1 画素も変わらない」になる (M56d が --render-demo で踏んだのと同じ穴) ので、
-    //   LUT が揃っていることも条件に入れる — RenderSystem 側が先に焼いてくれている。
-    // ★Unlit / Wireframe では合成しない (SSAO / IBL / SSR と同じ扱い)
+    // M56f: ローカル反射プローブ。焼いた束が無ければ count 0。
+    // ★環境 BRDF LUT (t7) が揃っていることも条件 (無いと差分の係数が 0 で絵が変わらない)。
+    //   Unlit / Wireframe では合成しない
     const ReflectionProbeSet* probeSet =
         (!unlit && !wire && view.probes != nullptr && view.probes->count > 0
          && view.probes->cubeArray != nullptr && view.iblBrdfLut != nullptr)
@@ -1439,31 +1374,23 @@ void DeferredPath::RenderLighting(const RenderView& view, DeferredFrame& f)
         lp.probeSpecMips = probeSet->specMips;
         memcpy(lp.probes, probeSet->probes, sizeof(lp.probes));
     }
-    // M57d: フロクセルの積分結果。**SRV が null なら 0** = ApplyFog をそのまま呼ぶ
-    // 従来経路へ落ちる (AssetPreviewCache / froxel off / 正射影の 3 経路がここを通る)。
-    // Unlit / Wireframe も外す — 大気散乱はライティングの一部で、既に fogMode を -1 に
-    // 潰してある表示モードに霧だけ載せると「Unlit なのに霧がある」になる。
-    // ★M57e: 判定式は透明後段 (pf.froxel) と**同じ変数**にした。式を 2 つ書くと
-    //   「不透明にだけ霧がある」形で静かに食い違う
+    // M57d: フロクセルの積分結果。SRV が null なら 0 = ApplyFog の従来経路。Unlit / Wireframe も外す。
+    // ★判定は透明後段 (pf.froxel) と同じ変数 (式を 2 つ書くと不透明にだけ霧がある形で食い違う)
     lp.froxelEnabled = FroxelModeValue(view, froxelBound);
     lp.froxelNearZ = view.froxelNearZ;
     lp.froxelFarZ = view.froxelFarZ;
     lp.froxelSlices = static_cast<float>(view.froxelSlices);
-    // view 行列の第 3 列 = 「ワールド点 → view 深度」の線形形式そのもの。
-    // カメラ前方ベクトルの内積で書くと非一様スケールのビューで静かにずれる
+    // ★view 行列の第 3 列をそのまま使う (カメラ前方ベクトルの内積にすると非一様スケールでずれる)
     lp.froxelViewZRow = { view.view._13, view.view._23, view.view._33, view.view._43 };
-    // M65e: 音響の残光。**SRV が null なら params が全部 0 = w も 0** でシェーダは
-    // 分岐に一度も入らない (ボリュームの無いシーン / 一度も音が鳴っていない /
-    // AssetPreviewCache の別 RenderSystem の 3 経路がここを通る)。
-    // ★判定式は透明後段 (pf.acoustic) と**同じ変数**にしてある
+    // M65e: 音響の残光。SRV が null なら params が全部 0 = シェーダは分岐に入らない。
+    // ★判定は透明後段 (pf.acoustic) と同じ変数
     lp.acoustic = MakeAcousticCB(view, acousticBound);
     UploadCB(dc, lightCB_.Get(), lp);
     ID3D11Buffer* lightCbs[1] = { lightCB_.Get() };
     dc->PSSetConstantBuffers(0, 1, lightCbs);
     dc->VSSetConstantBuffers(0, 1, lightCbs);
-    // 光パスの s0 = IBL 用 LINEAR/CLAMP (LUT を wrap で引くと roughness=1.0 が v=0 に
-    // 巻き戻るため clamp 必須)、s1 = シャドウ比較サンプラ。**SSAO パス (M38e) が s1 を
-    // point-wrap で上書きするため両方を明示的に張り直す** (張り忘れると影が全消えする)
+    // 光パスの s0 = IBL 用 LINEAR/CLAMP (LUT は clamp 必須)、s1 = シャドウ比較サンプラ。
+    // ★SSAO パスが s1 を point-wrap で上書きするので両方を張り直す (忘れると影が全消えする)
     ID3D11SamplerState* lightSamplers[2] = { iblSampler_.Get(), shadowSampler_.Get() };
     dc->PSSetSamplers(0, 2, lightSamplers);
     // GBuffer t0-3 + シャドウ t4 + IBL t5-7 (M38c) + SSAO t8 (M38e) + RT GI t9 (M46f)
@@ -1471,10 +1398,8 @@ void DeferredPath::RenderLighting(const RenderView& view, DeferredFrame& f)
     // + 音響の残光 t13 (M65e、acoustic::kGlowSrvSlot) + 反射プローブ t14 (M56f)
     // + フロクセル積分結果 t15 (M57d) + 見通しビットの 3D テクスチャ t16
     //   (acoustic::kFrontSrvSlot) の 17 本。下の nullSrvs も同じ 17 本。
-    // ★並びは deferred_light.hlsl のレジスタ番号と一致させる — 食い違ってもコンパイルも
-    //   実行も通ってしまう。
-    // s0=IBL サンプラ / s1=比較サンプラ bind 済み (アトラスも s1 を共有する = サンプラ増やさず。
-    // froxel も s0 を流用する)
+    // ★並びは deferred_light.hlsl のレジスタ番号と一致させる (食い違ってもコンパイルも実行も通る)。
+    // アトラスは s1、froxel は s0 を流用する
     ID3D11ShaderResourceView* gbSrvs[17] = { gbAlbedo_.SRV(),     gbNormal_.SRV(),
                                              gbPosition_.SRV(),   gbMaterial_.SRV(),
                                              view.shadowSRV,      view.iblIrradiance,
@@ -1500,8 +1425,8 @@ void DeferredPath::RenderLighting(const RenderView& view, DeferredFrame& f)
     dc->PSSetShader(lightProg->ps.Get(), nullptr, 0);
     dc->OMSetDepthStencilState(depthDisabled_.Get(), 0);
     dc->Draw(3, 0);
-    // ★本数は gbSrvs と同じ 17 にすること。足りないと t15 のフロクセル SRV が張られたまま残り、
-    //   **次フレームの積分パスが同じテクスチャを UAV に取った瞬間に D3D が片方を黙って外す**
+    // ★本数は gbSrvs と同じ 17 にする。足りないと t15 のフロクセル SRV が残り、
+    //   次フレームの積分パスが UAV に取った瞬間に D3D が片方を黙って外す
     ID3D11ShaderResourceView* nullSrvs[17] = {};
     dc->PSSetShaderResources(0, 17, nullSrvs); // 次フレームで RT に戻すため解除 (t16 まで)
     f.probeSet = probeSet;
@@ -1517,9 +1442,7 @@ void DeferredPath::RenderSky(GraphicsDevice& device, const RenderView& view, Sha
     // (Wireframe はフルスクリーン三角形が線になるためスキップ、M40b)
     if (!wire) {
         // M57e: スカイもフロクセルを載せる (載せないと地平線に段が残る)。
-        // ★SkyboxPass は SRV を自分で張らない — Forward ではスカイの直後に半透明が
-        //   来るので、あちらで張ると t1 (CSM) を潰す。Deferred は直前に t0-t16 を
-        //   剥がしたので、**呼ぶ側のここで** t7 を張り直すのが役割分担
+        // ★SkyboxPass は SRV を自分で張らない。Deferred は直前に t0-t16 を剥がしたので、ここで t7 を張り直す
         ID3D11ShaderResourceView* skyFroxel[1] = { froxelBound ? view.froxelSRV : nullptr };
         dc->PSSetShaderResources(froxel::kForwardSrvSlot, 1, skyFroxel);
         skybox_.Render(device, shaders, view);
@@ -1536,10 +1459,8 @@ void DeferredPath::RenderSsr(GraphicsDevice& device, const RenderView& view, Sha
     const bool hzbBuilt = f.hzbBuilt;
     const bool ssaoOn = f.ssaoOn;
     const ReflectionProbeSet* probeSet = f.probeSet;
-    // ★**スカイボックスの後**に置いている。SSR はシーン色を読むので、空がまだ
-    //   clearColor の平板なままだと、地平線際の反射に「本当の空ではない色」が写る。
-    // ★**透明後段より前**。半透明は深度も GBuffer も書かないので反射に写せない
-    //   (v1 の制限。engine_spec §6.8) — 先に描くと二重に映って崩れる
+    // ★スカイボックスの後 (SSR はシーン色を読むので、空が clearColor のままだと反射に写る) かつ
+    //   透明後段より前 (半透明は深度も GBuffer も書かない。v1 の制限 = engine_spec §6.8)
     if (ssrWanted && hzbBuilt && hzb_.SRV() != nullptr) {
         dc->OMSetRenderTargets(0, nullptr, nullptr); // シーン色を CopyResource するため外す
         dc->RSSetViewports(1, &vp);
@@ -1771,7 +1692,6 @@ void DeferredPath::RenderTransparent(GraphicsDevice& device, const RenderView& v
         }
     } else {
         // パーティクル後段のために RTV+DSV を戻しておく
-        // (M42a: パーティクル直前に RenderSystem が read-only DSV へ差し替える)
         dc->OMSetRenderTargets(1, &view.rtv, view.dsv);
     }
     dc->OMSetDepthStencilState(nullptr, 0);
@@ -1958,11 +1878,9 @@ void DeferredPath::RenderDebugViews(GraphicsDevice& device, const RenderView& vi
     RtReflResult& rtRefl = f.rtRefl;
     ID3D11ShaderResourceView* rtShadowSrv = f.rtShadowSrv;
     const bool hzbBuilt = f.hzbBuilt;
-    // ---- 4) RT デバッグ表示 (M46b): BVH の検証用に画面を丸ごと差し替える。
-    //      既定 (rtDebugMode==kOff / rtScene==null) では何も起きない ----
+    // ---- 4) RT デバッグ表示 (M46b): 画面を丸ごと差し替える。既定では何も起きない ----
     if (view.rtDebugMode != rtdebug::kOff && rtAvailable) {
-        // GI 系・影・反射の表示の入力は 1.7 で撃った結果。
-        // ここで撃ち直すと同じフレームで履歴が 2 回進むので絶対に呼ばない
+        // ★入力は 1.7 で撃った結果。ここで撃ち直さない (同じフレームで履歴が 2 回進む)
         view.rtPasses->RenderDebug(device, shaders, view, rtIn, rtGi, rtShadowSrv, rtRefl);
         // パーティクル後段のために RTV+DSV を戻す (ブリットが RTV のみに差し替えたため)
         dc->OMSetRenderTargets(1, &view.rtv, view.dsv);
@@ -2003,9 +1921,7 @@ void DeferredPath::RenderDebugViews(GraphicsDevice& device, const RenderView& vi
     }
 
     // ---- 6) HZB の可視化 (M56c)。既定 (hzbDebug==0) では 1 命令も走らない。
-    //      ★条件は **hzbDebug** であって hzbOn ではない。hzbOn は SSR の要求も or で
-    //        含むので、hzbOn で判定すると **--ssr を付けただけで画面が
-    //        HZB の可視化に置き換わる** (実際に踏んだ) ----
+    //      ★条件は hzbDebug であって hzbOn ではない (hzbOn は SSR の要求も or で含む)。
     //      hzbDebugMax != 0 のときは min-Z ではなくオクルージョンの max-Z ピラミッドを出す
     //      (落とした物の AABB は RenderSystem が線パスで重ねる) ----
     if (view.hzbDebug != 0) {

@@ -15,22 +15,18 @@ cbuffer SkyCB : register(b3)
     float4 gBottomColor;
     // ---- M57e: フロクセル (末尾 append。x=0 = 従来と 1 ビットも変わらない) ----
     // 空は深度を持たないので「グリッド全体ぶん」を引く (FroxelSampleWFar)。
-    // ★グリッドより奥の解析フォグは掛けない — 空には ApplyFog を掛けない規約で、足すと
-    //   濃霧のとき空が丸ごとフォグ色に潰れる。消すのはフロクセル区間ぶんの段
-    //   (= 地表と空の食い違い) だけ
+    // ★グリッドより奥の解析フォグは掛けない (空には ApplyFog を掛けない規約)
     float4 gSkyFroxel;       // x = enabled / y = スライス数 / zw = 未使用
     float4 gSkyFroxelScreen; // xy = レンダーターゲット実寸 (px) / zw = 未使用
-    // ---- 2026-09-14: 手続きの星空 (末尾 append。x=0 = 従来と 1 ビットも変わらない) ----
-    // ★skybox_cubemap.hlsl は宣言しない — 同じバッファの前半だけを読むので、後ろに足した分は見えないだけ
+    // ---- 手続きの星空 (末尾 append。x=0 = 従来と 1 ビットも変わらない) ----
+    // skybox_cubemap.hlsl は宣言しない (同じバッファの前半だけを読む)
     float4 gStars;     // x = 星のあるセルの割合 / y = 明るさ / z = 瞬きの深さ / w = キューブ 1 面の分割数
     float4 gStarsTime; // x = 瞬きの時刻 (描画通番 / 60) / yzw = 未使用
 };
 
-// ★t7 / s2 は **SkyboxPath 自身が張らない** — ホストのパス (ForwardPath / DeferredPath) が
-//   フレーム内で既に張っているものをそのまま読む。ここで別のスロットへ張ると、
-//   Forward ではスカイの直後に描く半透明メッシュの t1 (CSM) / s0 (異方性 WRAP) を
-//   潰してしまう (スカイは不透明と透明の間に入るパスなので、触った SRV が後段へ漏れる)。
-//   t7 = フロクセル積分結果 (統合契約 予約 2) / s2 = IBL 用 LINEAR/CLAMP
+// ★t7 / s2 は SkyboxPath 自身が張らない (ホストのパスが張ったものを読む)。ここで別のスロットへ張ると、
+//   Forward ではスカイの直後に描く半透明メッシュの t1 (CSM) / s0 を潰す。
+//   t7 = フロクセル積分結果 / s2 = IBL 用 LINEAR/CLAMP
 Texture3D    gFroxelVolume  : register(t7); // M57e
 SamplerState gFroxelSampler : register(s2); // LINEAR/CLAMP (ホストがフレーム頭で張る)
 
@@ -50,8 +46,8 @@ VSOut VSMain(uint vid : SV_VertexID)
     return o;
 }
 
-// 整数ハッシュ (lowbias32)。★sin(dot(...)) 型のハッシュを使わない — 引数が大きいと GPU ごとに
-//   精度が変わり、同じ方向の星が機種によって出たり消えたりする
+// 整数ハッシュ (lowbias32)。★sin(dot(...)) 型のハッシュを使わない
+//   (GPU ごとに精度が変わり、同じ方向の星が機種で出たり消えたりする)
 uint StarHash(uint x)
 {
     x ^= x >> 16;
@@ -69,7 +65,7 @@ float StarRand(uint x)
 }
 
 // 視線方向 dir に見える星の放射輝度 (リニア) を返す。pxCells = 画面 1 px がセル何個分か。
-// ★空をキューブの 6 面に分けてセルを切る。緯度経度で切ると極でセルが潰れ、天頂に星が密集する
+// 空はキューブの 6 面に分けてセルを切る (緯度経度だと極でセルが潰れ、天頂に星が密集する)
 float3 StarField(float3 dir, float pxCells)
 {
     const float3 a = abs(dir);
@@ -100,8 +96,8 @@ float3 StarField(float3 dir, float pxCells)
     const float2 c = 0.25f + 0.5f * float2(StarRand(h ^ 0x68BC21EBU), StarRand(h ^ 0x02E5BE93U));
     // 明るさは 6 乗で偏らせる = 暗い星が大半で、明るい星はまれ (実際の夜空の見え方に寄せる)
     const float bright = lerp(0.12f, 1.0f, pow(StarRand(h ^ 0x967A889BU), 6.0f));
-    // 半径はセル単位。★画面上 1 px を下回ると視点を回したときに星が点いたり消えたりするので、
-    //   1 px の 0.7 倍までは広げ、その分だけ明るさを面積比で割って見た目の総量を保つ
+    // 半径はセル単位。★画面上 1 px を下回ると星が点滅するので、1 px の 0.7 倍までは広げ、
+    //   その分だけ明るさを面積比で割る
     const float r0 = 0.08f;
     const float r = max(r0, pxCells * 0.7f);
     const float core = saturate(1.0f - length(f - c) / r);
@@ -125,7 +121,7 @@ float4 PSMain(VSOut i) : SV_Target
     float4 pn = mul(float4(i.ndc, 0.0f, 1.0f), gInvViewProj);
     const float3 dir = normalize(pf.xyz / pf.w - pn.xyz / pn.w);
     // ★星の太さに使う画素の大きさは分岐の外で取る (動的分岐の中の勾配命令は未定義)。
-    //   キューブ面の uv ではなく連続な dir から測る — 面の継ぎ目で uv が飛び、そこだけ星が膨らむため
+    //   キューブ面の uv ではなく連続な dir から測る (面の継ぎ目で uv が飛ぶ)
     const float pxCells = length(fwidth(dir)) * gStars.w * 0.5f;
     const float t = dir.y;
     float3 c;
@@ -135,7 +131,7 @@ float4 PSMain(VSOut i) : SV_Target
         c = lerp(gHorizonColor.rgb, gBottomColor.rgb, saturate(-t * 1.4f));
     }
     if (gStars.x > 0.0f) {
-        // 地平線へ向かって薄める = 大気で星が消える見え方。地平線際の建物の輪郭を星で浮かせない効果もある
+        // 地平線へ向かって薄める (大気で星が消える見え方)
         c += StarField(dir, pxCells) * smoothstep(0.0f, 0.3f, t);
     }
     // M96: 地面の霧。視線方向の遠方を「面」として扱い、外側の大気 (下のフロクセル) より先に掛ける

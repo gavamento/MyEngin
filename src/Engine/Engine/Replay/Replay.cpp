@@ -105,9 +105,8 @@ void ReplayRecorder::Start(const std::wstring& path, uint64_t rngState, uint64_t
 void ReplayRecorder::RecordTick(const InputSnapshot* lanes, uint32_t playerCount,
                                 uint64_t worldHash, const SystemInputTick* systemInput)
 {
-    // 宣言と実際が食い違ったら**宣言側に合わせて**書く (足りない分はゼロ値)。
-    // ここで黙って可変長にすると、ファイルの tick レコード長が tick ごとに変わって
-    // 再生側が一切読めなくなる
+    // 宣言と実際が食い違ったら宣言側に合わせて書く (足りない分はゼロ値)。
+    // ★可変長にしない — tick レコード長が tick ごとに変わると再生側が読めなくなる
     const bool hasSystemInput = (header_.flags & kReplayFlagSystemInput) != 0;
     if (streamFlushTicks_ > 0) {
         // tick レコード 1 本ぶん (Load / ReplayTickRecordBytes と同じ並び) をそのまま追記する
@@ -251,9 +250,8 @@ bool ReplayPlayer::Load(const std::wstring& path)
         MYE_LOG_ERROR("[replay] playerCount = %u (supported: 1..%u)", header.playerCount, kMaxPlayers);
         return false;
     }
-    // ★件数は確保の**前**に実ファイル長と突き合わせる。壊れたヘッダの tickCount / snapshotSize を
-    //   そのまま resize すると、数バイトのファイルで何 GB も確保しにいく (tickCount x playerCount の
-    //   桁あふれもここで起きなくなる: 1 tick の長さで割ってから比べるので掛け算をしない)
+    // ★件数は確保の前に実ファイル長と突き合わせる (壊れたヘッダの値のまま resize して何 GB も確保しない)。
+    //   1 tick の長さで割ってから比べるので、tickCount x playerCount の桁あふれも起きない
     const uint64_t body = fileSize - headerBytes; // ヘッダは読めた = 実ファイルはヘッダ長以上
     if (header.snapshotSize > body) {
         MYE_LOG_ERROR("[replay] truncated file (snapshot %llu bytes, %llu bytes after the header)",
@@ -342,9 +340,7 @@ bool ReplayPlayer::Load(const std::wstring& path)
 namespace {
 
 // InputSnapshot のどのフィールドが最初に食い違ったかを名前で返す (空 = 一致)。
-// ★HashEntity と同じく**構造体まるごと**を見る — 明示パディング (pad / pad2) まで
-//   比較対象に入れているのは、そこが .rep のバイト列に載る以上「一致していない .rep」は
-//   本当に一致していないから (M48i の String64 終端以降と同じ理屈)
+// ★構造体まるごとを見る (明示パディング pad / pad2 も .rep のバイト列に載るので比較対象)
 std::string FirstDifferentInputField(const InputSnapshot& a, const InputSnapshot& b)
 {
     for (int i = 0; i < 32; ++i) {
@@ -356,8 +352,7 @@ std::string FirstDifferentInputField(const InputSnapshot& a, const InputSnapshot
     }
     if (a.mouseX != b.mouseX) return "mouseX";
     if (a.mouseY != b.mouseY) return "mouseY";
-    // ★M64a で足した生マウスデルタの比較が抜けていた (M70b で回収)。ここに無いと
-    //   視点入力だけが食い違ったときに --rep-diff が「入力は同じ」と嘘をつく
+    // ★生マウスデルタ。ここに無いと、視点入力だけが食い違ったとき --rep-diff が「入力は同じ」と嘘をつく
     if (a.mouseDeltaX != b.mouseDeltaX) return "mouseDeltaX";
     if (a.mouseDeltaY != b.mouseDeltaY) return "mouseDeltaY";
     if (a.wheelDelta != b.wheelDelta) return "wheelDelta";
@@ -372,14 +367,12 @@ std::string FirstDifferentInputField(const InputSnapshot& a, const InputSnapshot
     if (a.padRY != b.padRY) return "padRY";
     if (a.padConnected != b.padConnected) return "padConnected";
     if (std::memcmp(a.pad2, b.pad2, sizeof(a.pad2)) != 0) return "pad2";
-    // ゲーム面 (M75b、M70b のキャンバス 4 値の後継)。float だが「同じ入力なら同じビット列」の
-    // 照合なので == でよい
+    // ゲーム面 (M75b)。float だが「同じ入力なら同じビット列」の照合なので == でよい
     if (a.mouseSurfX != b.mouseSurfX) return "mouseSurfX";
     if (a.mouseSurfY != b.mouseSurfY) return "mouseSurfY";
     if (a.surfW != b.surfW) return "surfW";
     if (a.surfH != b.surfH) return "surfH";
-    // 文字キュー (M75b)。charCount より先に chars を見る — 数が同じで中身だけ違う列も
-    // 「どの文字か」まで名指しできるように
+    // 文字キュー (M75b)。charCount より先に chars を見る (「どの文字か」まで名指しするため)
     for (int i = 0; i < 8; ++i) {
         if (a.chars[i] != b.chars[i]) {
             char buf[32];
@@ -543,17 +536,13 @@ ReplayDiffResult DiffReplayFiles(const std::wstring& a, const std::wstring& b, u
         { "entityCount", ha.entityCount, hb.entityCount },
         { "snapshotSize", ha.snapshotSize, hb.snapshotSize },
         // ---- v9 (M81b)。sim の結果に効く項目だけを比べる ----
-        // ★session.role / inputDelay / deadlineTicks / rejoinTimeoutTicks は**記録者の事情**
-        //   (ホストと参加者、サーバとクライアントで違って当然) なので比べない。
-        //   provenance も engine / game / protocol / api / replay の版は比べない: Debug と Release の
-        //   混在 (--allow-game-mismatch) で正当に食い違う。sim に効く contentHash と schemaVersion、
-        //   開始スナップショットの initialSnapshotHash だけを見る
+        // ★session.role / inputDelay / deadlineTicks / rejoinTimeoutTicks (記録者の事情) と、provenance の
+        //   engine / game / protocol / api / replay の版 (Debug / Release 混在で正当に食い違う) は比べない
         { "flags", ha.flags, hb.flags },
         { "session.playerCount", ha.session.playerCount, hb.session.playerCount },
         { "session.tickRate", ha.session.tickRate, hb.session.tickRate },
         { "session.seed", ha.session.seed, hb.session.seed },
-        // kCfgAllowGameMismatch は照合の方針 (Debug / Release 混在の検証で片側だけ付く) で、
-        // tick 列の意味に効かないので外す
+        // kCfgAllowGameMismatch は照合の方針 (片側だけ付く) で tick 列の意味に効かないので外す
         { "session.configBits", ha.session.configBits & ~static_cast<uint32_t>(kCfgAllowGameMismatch),
           hb.session.configBits & ~static_cast<uint32_t>(kCfgAllowGameMismatch) },
         { "session.referenceW", ha.session.referenceW, hb.session.referenceW },
@@ -566,9 +555,7 @@ ReplayDiffResult DiffReplayFiles(const std::wstring& a, const std::wstring& b, u
         { "startMeta.tick", ha.startMeta.tick, hb.startMeta.tick },
         { "startMeta.worldHash", ha.startMeta.worldHash, hb.startMeta.worldHash },
         { "startMeta.lastEventSeq", ha.startMeta.lastEventSeq, hb.startMeta.lastEventSeq },
-        // ★tickCount はここに入れない (M52i)。desync バンドルの 2 本は「割れた側が先に
-        //   気づいて先に止まる」ので**必ず長さが違う**。長さ違いを門前払いにすると、
-        //   本当に見たい「どの tick から割れたか」に一生たどり着けない。
+        // ★tickCount はここに入れない (M52i)。desync バンドルの 2 本は必ず長さが違うので、
         //   共通部分を比べてから、最後に長さの違いを結論として述べる
     };
     for (const HeaderField& f : fields) {

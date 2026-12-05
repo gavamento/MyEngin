@@ -20,8 +20,7 @@ static_assert(sizeof(LocalTransform) == 10 * sizeof(float),
               "LocalTransform は TRS 10 float の連続配置が前提 (ビット比較)");
 
 // 1 エンティティのワールド行列を計算する。親 (より浅い深度) は更新済み前提。
-// レンジ非依存 (自分の WorldMatrix のみ書く) なので並列でも直列と同一結果。
-// 通常経路とスキップ経路 (UpdateCached) が唯一共有する数式 — ON/OFF ビット一致の根拠
+// ★通常経路とスキップ経路 (UpdateCached) が共有する唯一の数式 (ON/OFF ビット一致の根拠)
 void ComputeWorldFrom(World& world, const LocalTransform* lt, WorldMatrixComponent* wm,
                       const HierarchyComponent* h)
 {
@@ -75,9 +74,8 @@ void TransformSystem::Rebuild(World& world)
         }
     });
 
-    // 深度 = 親チェーンの長さ。M51c で親チェーンのメモ化により O(N) (旧: エンティティ毎に
-    // 根まで歩く O(N×深度))。depth は HierarchyComponent 内 = WorldHash 対象なので、
-    // 旧ロジックとの厳密同値を保つ:
+    // 深度 = 親チェーンの長さ (M51c: 親チェーンのメモ化で O(N))。
+    // ★depth は HierarchyComponent 内 = WorldHash 対象なので、次の規則を変えない:
     //   親が null                                     → 0
     //   親が「生きていて Hierarchy を持つ」           → depth(親) + 1
     //   それ以外 (死亡 / 世代不一致 / Hierarchy なし) → 1 (親を 1 段数えた直後に打ち切り)
@@ -151,14 +149,12 @@ void TransformSystem::Rebuild(World& world)
         i = j;
     }
 
-    // M51c: 側テーブルを全無効化。構造変更はすべてここを通るため、再ペアレントによる
-    // 親行列の変化やスロット再利用が「TRS 不変」に紛れて温存されることはない
+    // M51c: 側テーブルを全無効化する (構造変更はすべてここを通る)
     lastTrs_.resize(tableSize);
     state_.assign(tableSize, 0);
 }
 
-// M51c 比較スキップ経路 (World::SimCacheEnabled() 時のみ)。スキップ = WorldMatrix の
-// 前回値温存で、同じ入力ビットに対する ComputeWorldFrom の再実行と完全にビット一致する
+// M51c 比較スキップ経路 (World::SimCacheEnabled() 時のみ)。スキップ = WorldMatrix の前回値の温存
 void TransformSystem::UpdateCached(World& world, EntityID e)
 {
     auto* lt = world.GetComponent<LocalTransform>(e);
@@ -169,9 +165,8 @@ void TransformSystem::UpdateCached(World& world, EntityID e)
         st = kSlotChanged; // 破棄直後など。valid を落とし、子も保守的に再計算へ倒す
         return;
     }
-    // 親の据え置き可否は「スロット有効かつ今 tick 不変 (== kSlotValid)」のときだけ。
-    // 親は必ずより浅いレベルで処理済み (レベル間バリア) なので、これは今 tick の値。
-    // テーブル外 / 無効 / 再計算済みはすべて「変化あり」扱い (保守的 = 正しさ側に倒す)
+    // 親を据え置けるのは「スロット有効かつ今 tick 不変 (== kSlotValid)」のときだけ。
+    // テーブル外 / 無効 / 再計算済みはすべて「変化あり」扱い (正しさ側に倒す)
     const bool parentStable = h->parent.IsNull()
         || (h->parent.index < state_.size() && state_[h->parent.index] == kSlotValid);
     if (parentStable && (st & kSlotValid) != 0
@@ -193,9 +188,7 @@ void TransformSystem::Update(World& world)
 
     const bool useCache = World::SimCacheEnabled();
 
-    // 深度レベルを順に処理 (レベル間はバリア = 親が先に確定)。各レベル内は互いに独立なので
-    // JobSystem で並列化する。GetComponentRaw は読み取り専用ルックアップで並行安全、各エンティティ
-    // は自分の WorldMatrix (と M51c の自スロット) のみ書くため、直列と完全にビット一致する。
+    // 深度レベルを順に処理する (レベル間はバリア = 親が先に確定)。各レベル内は JobSystem で並列化する
     for (const auto& [begin, end] : levels_) {
         const size_t count = end - begin;
         jobs::System().ParallelRanges(count, kTransformGrain, [&](size_t a, size_t b) {

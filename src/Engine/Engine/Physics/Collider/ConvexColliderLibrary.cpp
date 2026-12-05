@@ -30,9 +30,7 @@ void AppendPod32(std::vector<uint8_t>& buf, uint32_t v)
 
 std::wstring ConvexCookSourcePath(const std::string& meshName)
 {
-    // M76e: .msfm (Deep-Modal) も全く同じ規則を必要としたので assetkey::SourcePathForSubAssetKey
-    // へ 1 本化した (ParseSubAssetKey + assetguid::ResolvePath の中身はそちらに移した)。
-    // ビット中立 (委譲するだけで判定は変えていない)
+    // 規則の正本: assetkey::SourcePathForSubAssetKey (.msfm と共用)
     return assetkey::SourcePathForSubAssetKey(meshName);
 }
 
@@ -95,8 +93,7 @@ ConvexColliderLibrary::CookTable& ConvexColliderLibrary::LoadTable(const std::ws
     std::vector<uint8_t> payload;
     if (CookedCache::Enabled() && CookedCache::ReadValidated(srcPath, kConvexExt, payload)) {
         if (!DeserializeConvexTable(payload, table)) {
-            // 壊れた blob は黙って捨てる (次の Save で作り直される)。ここで諦めると
-            // 「一度壊れたキャッシュのせいで凸包が永久に出ない」になる
+            // 壊れた blob は黙って捨てる (次の Save で作り直される)
             MYE_LOG_WARN("[cook] .mcvx is corrupt - rebuilding hulls (%s)",
                          WideToUtf8(srcPath).c_str());
             table.clear();
@@ -107,8 +104,7 @@ ConvexColliderLibrary::CookTable& ConvexColliderLibrary::LoadTable(const std::ws
 
 void ConvexColliderLibrary::SaveTable(const std::wstring& srcPath, const CookTable& table)
 {
-    // 封印キャッシュ (配布ビルド) には書き足さない — 配布物の cooked を実行時に書き換えると
-    // 「同じ配布物なのに起動ごとに中身が違う」になるし、そもそも書けない環境がある
+    // 封印キャッシュ (配布ビルド) には書き足さない
     if (!CookedCache::Enabled() || CookedCache::Sealed() || table.empty()) {
         return;
     }

@@ -15,12 +15,10 @@ struct SkinnedMeshComponent;
 // スケルタルアニメの時刻を進めるシステム (M18)。tick フェーズで呼ぶ。
 // SkinnedMeshComponent.timeTicks を 1 tick 進め、クリップ長でループさせる (loop = 0 なら末尾で止める)。
 // clip の書き換えを検出して頭から再生し直し、fadeTicks > 0 ならクロスフェードを始める (M18 追補)。
-// ポーズ (ボーン行列) 自体は RenderSystem がフレーム毎に評価する (描画専用)。
-// SkinnedMeshComponent は kComponentNoHash なので、この更新はワールドハッシュに影響しない。
-// ポーズプログラム (M89a): poseClaim が立っている SkinnedMesh は、その tick にコントローラが
-// プログラムを書いたので旧経路の時計を進めず、印だけ 0 に戻す。立っていなければ
-// poseLayerCount を 0 に戻して旧経路を進める (= 書き手が居なくなった次の tick に旧経路へ戻る)。
-// コントローラはこのシステムより前に走ること。
+// ポーズ自体は RenderSystem がフレーム毎に評価する。SkinnedMeshComponent は kComponentNoHash
+// ポーズプログラム (M89a): poseClaim が立っている SkinnedMesh は、その tick にコントローラがプログラムを書いたので
+// 旧経路の時計を進めず印だけ 0 に戻す。立っていなければ poseLayerCount を 0 に戻して旧経路を進める。
+// ★コントローラはこのシステムより前に走ること
 class SkinningSystem {
 public:
     void Update(World& world, const RenderResources& resources);
@@ -52,8 +50,7 @@ bool SameRenderPoseInputs(const SkinnedMeshComponent& a, const SkinnedMeshCompon
 bool IsPoseBlending(const SkinnedMeshComponent& sm);
 
 // sm の今のポーズの局所行列 (joints.size() 個)。
-// ★描画 / ラグドール / 部位追従の 3 者が必ずこれを通す — どれか 1 つだけフェードを知らないと、
-//   骨に付けた部位やラグドールの未駆動の骨だけが、切り替えの瞬間に飛ぶ。
+// ★描画 / ラグドール / 部位追従の 3 者が必ずこれを通す (1 つだけフェードを知らないと、切り替えの瞬間に飛ぶ)。
 // poseLayerCount > 0 ならポーズプログラムの層を ComputeJointLocalsLayered で畳む (M89a)。
 // poseRootJoint >= 0 なら、そのジョイントの水平の移動を抜く (M89j のルートモーション。描画補間の時刻でも同じ式)。
 // poseIkCount > 0 なら、どの経路の結果にも最後に 2 ボーン IK の鎖を書かれた順に解く (M89l、SolveTwoBoneIk)。

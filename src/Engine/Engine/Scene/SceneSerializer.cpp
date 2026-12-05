@@ -87,9 +87,7 @@ uint32_t SiblingIndexOf(World& world, EntityID e)
 // 1 エンティティ → JSON オブジェクト (fileId/name/parent/childIndex/components[/overrides])。
 // EntityRef フィールドと親は fileId で出力する (参照透過な復元のため)。
 //
-// **ここが overrides キーの唯一の出口** (M48e)。SaveToJson / EntityToJson / SubtreeToJson は
-// すべてこの関数を通るので、シーン保存・Undo スナップショット・プレハブ抽出・複製が
-// まとめて override リストを運ぶ
+// ★ここが overrides キーの唯一の出口 (M48e)。SaveToJson / EntityToJson / SubtreeToJson はすべてここを通る
 json WriteEntity(Scene& scene, EntityID e, uint32_t childIndex)
 {
     World& world = scene.GetWorld();
@@ -145,11 +143,8 @@ json WriteEntity(Scene& scene, EntityID e, uint32_t childIndex)
             comps[desc.name] = std::move(fields);
         }
     }
-    // ★M70a: 型を引けなかったコンポーネントを生 JSON のまま書き戻す。ここが無いと
-    //   「読めなかった状態で Ctrl+S」がディスクの側からデータを消す (Scene.h の解説)。
-    //   同名が登録済みになっていたら**アーキタイプ側が勝つ** — スキーマや DLL を直して
-    //   開き直したあとに二重書きしないため。json のオブジェクトはキー昇順で出力されるので、
-    //   ここでの挿入順は出力バイト列に影響しない
+    // ★M70a: 型を引けなかったコンポーネントを生 JSON のまま書き戻す (無いと「読めなかった状態で保存」が
+    //   データを消す)。同名が登録済みになっていたらアーキタイプ側が勝つ
     if (const Scene::UnknownCompSet* unknown = scene.GetUnknownComponents(fileId)) {
         for (const auto& [compName, raw] : *unknown) {
             if (comps.contains(compName)) {
@@ -160,9 +155,7 @@ json WriteEntity(Scene& scene, EntityID e, uint32_t childIndex)
         }
     }
     item["components"] = std::move(comps);
-    // 記録があるときだけキーを出す (空配列も出す = 「新形式・上書き無し」の明示)。
-    // 記録が無いエンティティ = プレハブ非メンバ or レガシー → キーごと省略し、旧形式の
-    // ファイルと 1 バイトも変わらないようにする
+    // 記録があるときだけキーを出す (空配列も出す = 「新形式・上書き無し」の明示)。記録が無ければキーごと省略
     if (const Scene::OverrideSet* ov = scene.GetOverrides(fileId)) {
         json arr = json::array();
         for (const std::string& key : *ov) { // std::set = ソート済み
@@ -174,9 +167,8 @@ json WriteEntity(Scene& scene, EntityID e, uint32_t childIndex)
 }
 
 // エンティティ JSON の "overrides" キーを Scene の記録へ復元する (M48e)。
-// **ReadEntityComponents を呼ぶ経路すべての直後で呼ぶこと** — LoadFromJson / ApplyDiff /
-// ApplyPartial の 3 本。JSON が唯一の正解なので、キーが無ければ記録も消す
-// (Undo 復元やプレハブ展開で「前の状態の override」が残らないように)
+// ★ReadEntityComponents を呼ぶ経路 (LoadFromJson / ApplyDiff / ApplyPartial) すべての直後で呼ぶ。
+//   JSON が唯一の正解なので、キーが無ければ記録も消す
 void ReadEntityOverrides(Scene& scene, uint64_t fileId, const json& item)
 {
     if (fileId == 0) {
@@ -197,20 +189,15 @@ void ReadEntityOverrides(Scene& scene, uint64_t fileId, const json& item)
 
 // JSON の components を エンティティ e へ流し込む。EntityRef は toEntity で fileId→EntityID に解決。
 // removeMissing=true のとき、JSON に無いシリアライズ対象コンポーネントを除去する。
-// removeHiddenMissing=true なら kComponentHidden なものも除去対象に含める (M48c) —
-// シリアライズされる隠しコンポーネントは PrefabInstance / PrefabLink だけなので、
-// これは実質「プレハブタグを JSON に一致させるか」のスイッチ。既定 false は従来どおりの
-// ビット不変ロード (シーンロード/ApplyDiff/プレハブ展開はタグを消してはならない)。
+// removeHiddenMissing=true なら kComponentHidden なもの (= プレハブタグ) も除去対象に含める (M48c)。
+// ★既定 false: シーンロード / ApplyDiff / プレハブ展開はタグを消してはならない。
 //
-// ★M70a: 型を引けなかった分は捨てず Scene へ預ける (WriteEntity が書き戻す)。戻り値は
-// 預けた件数 — 呼び出し元がまとめて 1 行警告を出せるようにするため。fileId は預かりの鍵で、
-// 呼び出し元 3 本 (LoadFromJson / ApplyDiff / ApplyPartial) はいずれも 0 のものを弾いている
+// M70a: 型を引けなかった分は捨てず Scene へ預ける (WriteEntity が書き戻す)。戻り値は預けた件数。
+// 預かりの鍵は fileId (呼び出し元はいずれも 0 のものを弾いている)。
 //
-// ★M75a: 旧形式 (v3 以前) の UIElement.anchor/x/y/w/h/space は登録フィールドから消えたので
-// FieldFromJson では拾えない。ここで生 JSON から読んで RectTransform を追加する
-// (変換式は uilayout::FromLegacyRect の 1 本)。outMigratedRects に追加した実体を返し、
-// LoadFromJson が親リンク確定後に basis を確定する (それまでは「UI 祖先あり」仮置き =
-// キャンバス基準 = 旧挙動と同値なので、確定しない経路 (ApplyPartial 等) でも壊れない)
+// M75a: 旧形式 (v3 以前) の UIElement.anchor/x/y/w/h/space は、ここで生 JSON から読んで RectTransform を
+// 追加する (変換式は uilayout::FromLegacyRect の 1 本)。outMigratedRects に追加した実体を返し、
+// LoadFromJson が親リンク確定後に basis を確定する (確定しない経路でも仮置きのままで旧挙動と同値)
 int ReadEntityComponents(Scene& scene, uint64_t fileId, EntityID e, const json& item,
                          const std::function<EntityID(uint64_t)>& toEntity, bool removeMissing,
                          bool removeHiddenMissing = false,
@@ -239,8 +226,7 @@ int ReadEntityComponents(Scene& scene, uint64_t fileId, EntityID e, const json& 
     for (const auto& [compName, fields] : comps.items()) {
         const ComponentTypeId t = reg.FindByName(compName);
         if (t == kInvalidComponentType) {
-            // 生 JSON のまま預ける。ここを `continue` だけにしていたのが M70a の地雷で、
-            // 「読めなかった」事実が呼び出し元にも保存側にも 1 バイトも伝わっていなかった
+            // 生 JSON のまま預ける (M70a)
             unknown.emplace(compName, fields.dump());
             MYE_LOG_WARN("scene load: unknown component '%s' (kept verbatim)", compName.c_str());
             continue;
@@ -275,8 +261,7 @@ int ReadEntityComponents(Scene& scene, uint64_t fileId, EntityID e, const json& 
             }
         }
     }
-    // JSON が唯一の正解 (ReadEntityOverrides と同じ意味論) — 前回の預かりは必ず置き換える。
-    // マージにすると、ファイルから消したはずの未知コンポーネントが次の保存で蘇る
+    // JSON が唯一の正解 (ReadEntityOverrides と同じ意味論)。前回の預かりは必ず置き換える (マージしない)
     const int unknownCount = static_cast<int>(unknown.size());
     scene.SetUnknownComponents(fileId, std::move(unknown));
     if (removeMissing) {
@@ -335,12 +320,10 @@ bool IsFileIdValue(const json& v)
     return v.is_number_unsigned() || (v.is_number_integer() && v.get<int64_t>() >= 0);
 }
 
-// エンティティ直下キー "tagMask" → TagComponent。**ReadEntityComponents を呼ぶ経路すべてで
-// 呼ぶこと** — LoadFromJson / ApplyDiff / ApplyPartial の 3 本 (name と同じ扱い)。
-// JSON が唯一の正解なので、キーが無ければタグも消す — Undo の復元 (ApplyPartial) がこれで成立する。
+// エンティティ直下キー "tagMask" → TagComponent。キーが無ければタグも消す (Undo の復元 = ApplyPartial が成立する)。
+// ★ReadEntityComponents を呼ぶ経路すべて (LoadFromJson / ApplyDiff / ApplyPartial) で呼ぶこと
 // ★ApplyPartial は ValidateDocument を通らないので、型の確認はここでも行う
-// ★旧形式 (fa37257 の components.Tag.mask) も拾う。書き出しは新形式だけなので、開いて保存すれば
-//   自然に移行する
+// 旧形式 components.Tag.mask も読む (書き出しは新形式だけ)
 void ApplyTagMask(World& world, EntityID e, const json& item)
 {
     uint64_t mask = 0;
@@ -358,7 +341,7 @@ void ApplyTagMask(World& world, EntityID e, const json& item)
     Tags::SetOwnMask(world, e, mask);
 }
 
-// シーン文書の事前検査。LoadFromJson / ApplyDiff は**シーンに触る前**にここを通す。
+// シーン文書の事前検査。LoadFromJson / ApplyDiff はシーンに触る前にここを通す。
 // ★Clear の後で json の型不一致 (value / get の例外) が出ると、不正なファイルを開こうとしただけで
 //   編集中のシーンが消える。見るのは読み出し側が value / get で型を仮定しているキーだけ —
 //   読み出しにキーを足したらここにも足すこと。フィールド値は FieldFromJson が自前で例外を捕まえる
@@ -534,8 +517,7 @@ bool LoadFromJson(Scene& scene, const json& root)
         ReadEntityOverrides(scene, fileId, item); // M48e
     }
     if (unknownTotal > 0) {
-        // 型が引けない = スキーマ未登録 / GameLogic.dll のロード失敗 / C# ホストの初期化失敗。
-        // どの経路でも起動は続くので、「保存しても消えない」ことをここで明言しておく (M70a)
+        // 型が引けない = スキーマ未登録 / GameLogic.dll のロード失敗 / C# ホストの初期化失敗 (M70a)
         MYE_LOG_WARN("scene load: %d unknown component(s) kept verbatim (saving preserves them)",
                      unknownTotal);
     }
@@ -552,10 +534,8 @@ bool LoadFromJson(Scene& scene, const json& root)
         }
     }
     world.ApplyStructuralChanges();
-    // 4) M75a: 旧形式から変換した RectTransform の basis を確定する (親リンク確定後にしか
-    //    「UI 祖先がいるか」が分からない)。変換時は basis=1 (キャンバス) の仮置き = 旧挙動と
-    //    同値。UI 祖先がいなければ basis=0 (親基準 = 無いのでキャンバス) へ戻す — 結果の
-    //    矩形は同じで、Unity 風の既定 (親基準) に揃うだけ
+    // 4) M75a: 旧形式から変換した RectTransform の basis を確定する (親リンク確定後にしか分からない)。
+    //    変換時は basis=1 (キャンバス) の仮置き。UI 祖先がいなければ basis=0 へ戻す (結果の矩形は同じ)
     if (!migratedRects.empty()) {
         for (const EntityID e : migratedRects) {
             auto* rt = world.GetComponent<RectTransformComponent>(e);
@@ -594,7 +574,7 @@ bool ApplyDiff(Scene& scene, const json& root)
         });
     }
 
-    // ★以降は**ファイルの配列順** (= DFS 兄弟順) で回す。unordered_map の反復順で生成すると、
+    // ★以降はファイルの配列順 (= DFS 兄弟順) で回す。unordered_map の反復順で生成すると、
     //   新規エンティティの生成順 (ルートの兄弟順 / EntityID の払い出し) が通常ロードと食い違う。
     //   fileId の重複は ValidateDocument が弾いている
     std::vector<const json*> ordered;
@@ -829,9 +809,8 @@ void RemapEntityRefsInComponents(json& components,
     for (auto& [compName, fields] : components.items()) {
         const ComponentTypeId t = reg.FindByName(compName);
         if (t == kInvalidComponentType) {
-            // 未登録型 (M70a のパススルー分) はフィールド表が無いので、どのキーが
-            // EntityRef なのか判定できない = 付け替えられない。複製した先の参照は
-            // 元の fileId を指したままになる。型が引ける状態で複製し直せば直る
+            // 制限: 未登録型 (M70a のパススルー分) はフィールド表が無いので EntityRef を付け替えられない
+            // (複製した先の参照は元の fileId を指したままになる)
             continue;
         }
         for (const FieldDesc& f : reg.Desc(t).fields) {
@@ -883,7 +862,7 @@ std::vector<uint64_t> CloneSubtree(Scene& scene, const json& subtree)
             }
             // 集合外の親はそのまま維持 (複製は元と同じ親の兄弟になる)
         }
-        // EntityRef フィールドを付け替え (集合内なら新 fileId、集合外なら**維持**)
+        // EntityRef フィールドを付け替え (集合内なら新 fileId、集合外なら維持)
         if (ni.contains("components")) {
             RemapEntityRefsInComponents(ni["components"], remap, /*zeroExternal=*/false);
         }

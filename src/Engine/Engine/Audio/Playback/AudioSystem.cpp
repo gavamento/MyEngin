@@ -21,9 +21,8 @@
 #include "Engine/Renderer/Device/GpuResources.h" // AssetEntry
 
 // XAudio2 2.9 は Win10+ に標準搭載 (再頒布 DLL 不要)。Engine.lib 経由で exe に伝播。
-// ★このライブラリ 1 本で X3DAudioInitialize / X3DAudioCalculate / CreateAudioReverb /
-//   CreateAudioVolumeMeter も供給される。**x3daudio.lib は Win10 SDK に存在しない**ので
-//   追加してはいけない (LNK1104 になる)。実測で確認済み。
+// ★X3DAudio / リバーブ / メーターもこの 1 本が供給する。x3daudio.lib を追加しない
+//   (Win10 SDK に存在せず LNK1104 になる)
 #pragma comment(lib, "xaudio2.lib")
 
 namespace mye {
@@ -38,9 +37,8 @@ constexpr uint32_t kReverbChannels = 2;
 constexpr size_t kMaxMatrix = 8 * 8;
 const float kZeroMatrix[kMaxMatrix] = {};
 
-// I3DL2 プリセット。**AudioMixer.h の kReverbPresetNames と同じ並び**であること
-// (名前で .mixer.json に保存するので、並びを変えても既存ファイルは壊れないが、
-//  この 2 つの表がズレると「選んだ名前と違う響き」になる)
+// I3DL2 プリセット。★AudioMixer.h の kReverbPresetNames と同じ並びに保つ
+// (ズレると「選んだ名前と違う響き」になる)
 const XAUDIO2FX_REVERB_I3DL2_PARAMETERS kReverbPresets[] = {
     XAUDIO2FX_I3DL2_PRESET_DEFAULT,    // Room=-10000 = 実質リバーブ無し
     XAUDIO2FX_I3DL2_PRESET_GENERIC,   XAUDIO2FX_I3DL2_PRESET_ROOM,
@@ -53,10 +51,8 @@ static_assert(sizeof(kReverbPresets) / sizeof(kReverbPresets[0]) == kReverbPrese
               "reverb preset table must match AudioMixer.h's name table");
 
 // ---- I3DL2 パラメータ POD ⇄ SDK 型 (M68b) ----
-// ★ヘッダに SDK 型を出せない (xaudio2fx.h が Windows.h を引き込む) ので、写しを 2 本置く。
-//   memcpy にしていないのは「SDK 側にフィールドが 1 本増えたら**静かに**ずれる」から —
-//   フィールド名で書いておけば増えたときにコンパイルが通るぶんだけ危ないが、
-//   下の static_assert がサイズで捕まえる (13 個 × 4 バイト = 52)
+// ヘッダに SDK 型を出せないので写しを 2 本置く。SDK 側のフィールド増は下の static_assert が
+// サイズで捕まえる (13 個 × 4 バイト = 52)
 static_assert(sizeof(AudioReverbParams) == sizeof(XAUDIO2FX_REVERB_I3DL2_PARAMETERS),
               "AudioReverbParams must mirror XAUDIO2FX_REVERB_I3DL2_PARAMETERS field for field");
 
@@ -167,7 +163,7 @@ bool EqualNoCase(const std::string& a, const char* b)
 
 AudioSystem::AudioSystem()
 {
-    // 既定バス構成はデバイスに依存しない**データ**として持つ。こうしておくと
+    // 既定バス構成はデバイスに依存しないデータとして持つ。こうしておくと
     // --no-audio / selftest (Init を呼ばない) でも FindBus / MakePlayDesc が働く
     ResetToDefaultBuses();
     // ストリーマは常に構築しておく (ワーカーが起きるのは Init のとき)。
@@ -193,9 +189,8 @@ void AudioSystem::ResetToDefaultBuses()
 }
 
 // 各バスのルートからの深さ (ルート = 0) と、その最大値。
-// ApplyMixer が検証済みなので buses_ は木であることが保証されている — d <= n の打ち切りは
-// 壊れた構成で無限ループしないための保険にすぎない。
-// ★AudioMixer.cpp の MixerBusDepths は**検証用**で、循環・孤児を -1 にする別仕様 (こちらは持たない)
+// ApplyMixer が検証済みなので buses_ は木 (d <= n の打ち切りは保険)。
+// AudioMixer.cpp の MixerBusDepths は検証用の別仕様 (循環・孤児を -1 にする)
 std::vector<int> AudioSystem::BusDepths(int& maxDepth) const
 {
     const size_t n = buses_.size();
@@ -214,7 +209,7 @@ std::vector<int> AudioSystem::BusDepths(int& maxDepth) const
     return depth;
 }
 
-// MusicStreamer が前方宣言なので、デストラクタは**必ずここ** (完全定義が見える場所) に置く
+// MusicStreamer が前方宣言なので、デストラクタは必ずここ (完全定義が見える場所) に置く
 AudioSystem::~AudioSystem()
 {
     Shutdown();
@@ -331,15 +326,11 @@ void AudioSystem::Shutdown()
 //                 └─[1]→ reverbBus ────────┘
 //   bus[b] (非ルート) ─[1]→ reverbBus            ... バス毎のリバーブ送り (M45d)
 //
-// ドライバスは **mastering voice と同じチャンネル幅**で作る。X3DAudioCalculate が返す
-// 行列は「最終ミックスのチャンネル数」前提 (x3daudio.h:273) なので、途中で幅が変わると
-// M45e のパンニングが黙って壊れる。
-//
-// ★ProcessingStage は「送り元 < 送り先」でなければ 1 quantum 遅れる/落ちる。
-//   深さから stage = 2*(maxDepth - depth) + 1、リバーブ = 2*maxDepth を割り当てると
-//   「深いバス < リバーブ < ルート」が常に成立する (深さ 0 だけの構成でも成立)。
-// 送り先は CreateSourceVoice / CreateSubmixVoice 時に固定される — トポロジが変わる時だけ
-// 全 voice を作り直す (音量/ミュート/ソロ/送り量は SetVolume / SetOutputMatrix で足りる)。
+// ★ドライバスは mastering voice と同じチャンネル幅で作る (X3DAudioCalculate の行列は最終ミックスの
+//   チャンネル数前提。途中で幅が変わるとパンニングが黙って壊れる)。
+// ★ProcessingStage は「送り元 < 送り先」(でなければ 1 quantum 遅れる / 落ちる)。
+//   stage = 2*(maxDepth - depth) + 1、リバーブ = 2*maxDepth で「深いバス < リバーブ < ルート」が成立する。
+// 送り先は voice 生成時に固定されるので、トポロジが変わる時だけ全 voice を作り直す
 bool AudioSystem::BuildBusGraph()
 {
     if (xaudio_ == nullptr || buses_.empty()) {
@@ -504,7 +495,7 @@ void AudioSystem::UpdateRootBus()
     }
 }
 
-// トポロジ変更の実体。**ソースボイスの送り先が消えるので、必ず先に全 voice を捨てる**
+// トポロジ変更の実体。ソースボイスの送り先が消えるので、必ず先に全 voice を捨てる
 void AudioSystem::RebuildBusGraphNow()
 {
     std::vector<AudioBusState> next = std::move(pendingBuses_);
@@ -589,7 +580,7 @@ MixerAsset AudioSystem::CurrentMixer() const
     return m;
 }
 
-// 音量 / ミュート / ソロ → 各サブミックスの SetVolume。**voice の作り直しは起きない**。
+// 音量 / ミュート / ソロ → 各サブミックスの SetVolume。voice の作り直しは起きない。
 // ソロ規則そのものは AudioMixer.h の純関数を使う (selftest が見ているのと同じ 1 実装)
 void AudioSystem::ApplyBusGains()
 {
@@ -638,9 +629,8 @@ void AudioSystem::ApplyReverbParams()
     if (reverbVoice_ == nullptr) {
         return;
     }
-    // ★**響きを選ぶのはここ 1 箇所だけ** (M68b)。上書きの有無で分岐する場所を増やすと、
-    //   .mixer.json のホットリロードやバスグラフ再構築の経路が上書きを取りこぼして
-    //   「歩いていると時々プリセットに戻る」形で壊れる (どの経路も最後はここを通る)
+    // ★響きを選ぶのはここ 1 箇所だけ (M68b)。分岐する場所を増やすと、ホットリロードや
+    //   バスグラフ再構築の経路が上書きを取りこぼす
     const int idx = (reverbPreset_ >= 0 && reverbPreset_ < kReverbPresetCount) ? reverbPreset_ : 0;
     XAUDIO2FX_REVERB_I3DL2_PARAMETERS i3dl2 =
         reverbOverrideActive_ ? FromPod(reverbOverride_) : kReverbPresets[idx];
@@ -817,7 +807,7 @@ void AudioSystem::PollBusMeters(float dt)
     }
     const size_t n = buses_.size();
     // このバスへ流れ込む active voice が居るか (子から親へ伝播)。
-    // 入力の無いサブミックスは APO が回らず GetEffectParameters が**前の値を返し続ける**ため、
+    // 入力の無いサブミックスは APO が回らず GetEffectParameters が前の値を返し続けるため、
     // これが無いとメーターが振り切ったまま固まる
     std::vector<uint8_t> fed(n, 0);
     for (const Voice& v : voices_) {
@@ -1036,7 +1026,7 @@ bool AudioSystem::EnsureSourceVoice(Voice& v, uint16_t channels, uint32_t sample
     wfx.nAvgBytesPerSec = sampleRate * wfx.nBlockAlign;
 
     // [0] = ドライ (M45e が X3DAudio の行列を書く) / [1] = リバーブ送り (スカラー)。
-    // 双方に SEND_USEFILTER を付けるのは、X3DAudio が LPF 係数を **経路別**に返すため
+    // 双方に SEND_USEFILTER を付けるのは、X3DAudio が LPF 係数を 経路別に返すため
     // (voice 全体の SetFilterParameters では per-send を表現できない)。
     XAUDIO2_SEND_DESCRIPTOR sends[2] = {
         { XAUDIO2_SEND_USEFILTER, buses_[static_cast<size_t>(bus)].voice },
@@ -1054,10 +1044,8 @@ bool AudioSystem::EnsureSourceVoice(Voice& v, uint16_t channels, uint32_t sample
     v.sampleRate = sampleRate;
     v.bus = bus;
 
-    // ★XAudio2 が張った既定行列を **書き換える前に** 読み出して控える (M45e)。
-    //   spatialBlend の 2D 側と ResetVoiceTo2D はこれを使う — 自前で書き起こすと
-    //   5.1/7.1 環境で XAudio2 の既定と違う鳴り方になるため、推測せず実物を控えるのが要点。
-    //   ここを逃すと以降は 3D 行列で上書き済みの値しか読めない
+    // ★XAudio2 が張った既定行列を書き換える前に読み出して控える (M45e)。spatialBlend の 2D 側と
+    //   ResetVoiceTo2D が使う (自前で書き起こすと 5.1/7.1 環境で既定と違う鳴り方になる)
     if (channels >= 1 && channels <= 2) {
         const size_t di = static_cast<size_t>(channels) - 1;
         if (!defaultMatrixValid_[di]) {
@@ -1067,9 +1055,7 @@ bool AudioSystem::EnsureSourceVoice(Voice& v, uint16_t channels, uint32_t sample
         }
     }
 
-    // ★リバーブ送りは既定行列だと「素通し」になる。X3DAudio の ReverbLevel (M45e) か
-    //   バス毎の送り (M45d、サブミックス側の別経路) で明示的に開けるまでは全部ドライに
-    //   したいので、生成直後にゼロで潰しておく。
+    // リバーブ送りは既定行列だと「素通し」になるので、生成直後にゼロで潰しておく
     if (reverbVoice_ != nullptr) {
         v.voice->SetOutputMatrix(reverbVoice_, channels, kReverbChannels, kZeroMatrix);
     }
@@ -1085,9 +1071,8 @@ const float* AudioSystem::DefaultMatrixFor(Voice& v)
     return defaultMatrixValid_[di] ? defaultMatrix_[di] : nullptr;
 }
 
-// スロットを再利用するときに前の音の定位を必ず消す。
-// **これを忘れると、3D で使ったスロットに 2D の音が乗った瞬間に減衰と LPF を引き継ぐ**
-// (voice はフォーマットとバスが一致する限り作り直されないため)。
+// スロットを再利用するときに前の音の定位を必ず消す
+// (忘れると、3D で使ったスロットに 2D の音が乗った瞬間に減衰と LPF を引き継ぐ)。
 void AudioSystem::ResetVoiceTo2D(Voice& v)
 {
     if (v.voice == nullptr || !ValidBus(v.bus)) {
@@ -1110,9 +1095,8 @@ void AudioSystem::ResetVoiceTo2D(Voice& v)
 
 // X3DAudio で 1 voice ぶんの定位を計算して反映する。
 // spatialBlend は「XAudio2 の既定行列 (2D)」と「X3DAudio の行列 (3D)」の線形補間で表現し、
-// ドップラー / LPF / リバーブ送りも同じ係数で恒等値側へ寄せる — blend=0 が
-// **3D を通さない 2D 再生と完全に同一**になることが重要 (spatialBlend 既定 0 の .sound.json の
-// 鳴り方を 3D 定位の有無で変えてはいけない)。
+// ドップラー / LPF / リバーブ送りも同じ係数で恒等値側へ寄せる。
+// ★blend=0 は 3D を通さない 2D 再生と完全に同一に保つ
 void AudioSystem::ApplySpatialToVoice(Voice& v, const AudioSpatial& s)
 {
     if (v.voice == nullptr || !ValidBus(v.bus)) {
@@ -1223,7 +1207,7 @@ void AudioSystem::ApplySpatialToVoice(Voice& v, const AudioSpatial& s)
         XAUDIO2_FILTER_PARAMETERS p = { LowPassFilter, freq, 1.0f };
         v.voice->SetOutputFilterParameters(dst, &p);
     };
-    // M68a: 遮蔽/回折ぶんの追加ローパスを **min** で載せる (乗算にすると二重に暗くなる)。
+    // M68a: 遮蔽/回折ぶんの追加ローパスを min で載せる (乗算にすると二重に暗くなる)。
     // 既定 (1.0) なら min は dsp 側の係数のまま = 遮蔽ぶんが無いのと 1 ビットも変わらない
     applyLpf(dry, (std::min)(dsp.LPFDirectCoefficient, s.lpfCoefficient));
     if (reverbVoice_ != nullptr) {
@@ -1276,7 +1260,7 @@ AudioHandle AudioSystem::Play(const PlayDesc& desc)
 
     XAUDIO2_BUFFER buf = {};
     buf.AudioBytes = static_cast<UINT32>(clip.ByteSize());
-    // pAudioData は clips_ の実体を直接指す。**再生中にクリップを差し替えてはいけない**
+    // pAudioData は clips_ の実体を直接指す。再生中にクリップを差し替えてはいけない
     // (RegisterClip / StopVoicesUsingClip が先に停止する契約)
     buf.pAudioData = reinterpret_cast<const BYTE*>(clip.samples.data());
     buf.Flags = XAUDIO2_END_OF_STREAM;
@@ -1286,10 +1270,8 @@ AudioHandle AudioSystem::Play(const PlayDesc& desc)
 
     v.voice->SetVolume(ClampVolume(desc.volume));
     v.voice->SetFrequencyRatio(ClampPitch(desc.pitch));
-    // ★定位は Start() の **前** に確定させる (再生開始の 1 quantum が無定位で鳴るのを防ぐ)。
-    //   2D の音でも必ず ResetVoiceTo2D を通す — スロットは使い回されるので、前に 3D で
-    //   鳴らした音の減衰行列と LPF がそのまま残っているため。SetFrequencyRatio より後に
-    //   置くのは、3D 側がドップラーを載せた比で上書きするから
+    // ★定位は Start() の前に確定させる。2D の音でも必ず ResetVoiceTo2D を通す (スロットは使い回し)。
+    //   SetFrequencyRatio より後に置く (3D 側がドップラーを載せた比で上書きする)
     if (desc.spatial != nullptr) {
         ApplySpatialToVoice(v, *desc.spatial);
     } else {
@@ -1344,7 +1326,7 @@ void AudioSystem::Stop(AudioHandle h, float fadeSeconds)
     if (v.generation != h.generation || !v.active || v.voice == nullptr) {
         return;
     }
-    // 既にフェード中なら**残り時間を伸ばさない** — 同じ音に Stop を連打されたときに
+    // 既にフェード中なら残り時間を伸ばさない — 同じ音に Stop を連打されたときに
     // いつまでも鳴り続けるのを防ぐ (短い方を採る)
     if (v.fadeRemain > 0.0f && v.fadeRemain <= fadeSeconds) {
         return;
@@ -1496,8 +1478,7 @@ void AudioSystem::Update(float dt)
             continue;
         }
         // ---- フェードアウト (v8 StopVoice / StopAudioSource) ----
-        // **実時間 dt で進める** — BGM のクロスフェード (M45f) と同じ理由で、
-        // ctx.fixedDt を使うと 6500fps の Runtime でフェードが 100 倍速で終わる
+        // 実時間 dt で進める (ctx.fixedDt を使うと 6500fps の Runtime でフェードが 100 倍速で終わる)
         if (v.fadeRemain > 0.0f) {
             v.fadeRemain -= dt;
             if (v.fadeRemain <= 0.0f) {
@@ -1514,7 +1495,7 @@ void AudioSystem::Update(float dt)
             StopSlot(v);
         }
     }
-    // BGM のフェード進行と鳴り終わり回収 (M45f)。**suspend 中も回す** — 上の voice 回収と
+    // BGM のフェード進行と鳴り終わり回収 (M45f)。suspend 中も回す — 上の voice 回収と
     // 同じ理由で、止めた側の後始末までは動かし続ける必要がある
     if (music_) {
         music_->Update(dt);

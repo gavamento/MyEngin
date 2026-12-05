@@ -13,7 +13,7 @@ namespace mye {
 // dB フェーダの上端。下端は VoicePolicy.h の kMinDb (= -∞ 扱いの無音)
 inline constexpr float kMaxBusDb = 12.0f;
 
-// I3DL2 リバーブプリセット。**.mixer.json には名前で保存する** — 実パラメータ表は
+// I3DL2 リバーブプリセット。.mixer.json には名前で保存する — 実パラメータ表は
 // AudioSystem.cpp 側にある (xaudio2fx.h が要るため) が、名前で持てば表の並びを
 // 変えても既存ファイルが壊れない。Default は Room=-10000 = 実質リバーブ無し
 inline constexpr int kReverbPresetCount = 11;
@@ -21,14 +21,14 @@ const char* ReverbPresetName(int index); // 範囲外は "Default"
 int ReverbPresetIndex(const char* name); // 未知名は 0 (Default)
 
 // ミキサーバス 1 本の編集データ。ランタイム (AudioSystem のサブミックス) はこれを写す。
-// **決定論レーン外** — sim はミキサーの値を一切読まない
+// 決定論レーン外 — sim はミキサーの値を一切読まない
 struct MixerBus {
     std::string name;      // 空不可・大文字小文字を無視して一意
     std::string parent;    // 空 = ルート (mastering voice 直下)。ルートは 1 本だけ
     float volumeDb = 0.0f; // kMinDb で無音
     bool mute = false;
     bool solo = false;
-    // リバーブバスへの送り量 (0..1)。**ルートバスは常に 0** —
+    // リバーブバスへの送り量 (0..1)。ルートバスは常に 0 —
     // リバーブの出力先がルートなので、ルートから送ると閉路になる
     float reverbSend = 0.0f;
 };
@@ -51,7 +51,7 @@ struct MixerEntry {
 };
 
 // 登録済み .mixer.json の管理 (SoundLibrary 範型)。
-// **アクティブなミキサーは 1 本だけ** — AudioSystem のバスグラフはグローバルに 1 つなので、
+// アクティブなミキサーは 1 本だけ — AudioSystem のバスグラフはグローバルに 1 つなので、
 // 「どれが今鳴っているか」をライブラリ側で持つ
 class MixerLibrary {
 public:
@@ -85,7 +85,7 @@ private:
 // 大文字小文字を無視した名前引き。見つからなければ -1
 int FindMixerBus(const MixerAsset& m, const char* name);
 
-// 各バスの親インデックス。**-1 = ルート (parent 名が空) / -2 = 親名が解決できない (孤児)**
+// 各バスの親インデックス。-1 = ルート (parent 名が空) / -2 = 親名が解決できない (孤児)
 std::vector<int> MixerBusParents(const MixerAsset& m);
 
 // ルートからの深さ。孤児・循環に巻き込まれたバスは -1

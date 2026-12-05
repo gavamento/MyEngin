@@ -55,9 +55,7 @@ void NetRollback::Clear()
 bool NetRollback::TakeSnapshot(const SimRefs& refs, uint64_t tick)
 {
     Slot& s = snaps_[RingIndex(tick)];
-    // ★blob のバッファは使い回す (CaptureSimSnapshot が clear + 追記する)。
-    //   毎 tick 148KB を確保し直すと、ロールバックが要らない局面でも確保の
-    //   コストだけが 60Hz で積む
+    // blob のバッファは使い回す (CaptureSimSnapshot が clear + 追記する。毎 tick の再確保を避ける)
     snapBytes_ -= s.blob.size(); // このスロットの寄与をいったん外して撮り直す
     if (!CaptureSimSnapshot(refs, s.blob)) {
         s.tick = kNoTick;
@@ -127,9 +125,7 @@ bool NetRollback::InputsMatch(uint64_t tick, const InputSnapshot* lanes,
         return false;
     }
     const uint32_t n = (playerCount < kMaxPlayers) ? playerCount : kMaxPlayers;
-    // ★InputSnapshot は明示パディング済みの 112B POD (Input.h の static_assert)。
-    //   .rep はこの生バイトをそのまま書いて 2 プロセス間でバイト比較している
-    //   (--rep-diff) ので、ここで memcmp を使うのは既存の不変量と同じ土俵
+    // InputSnapshot は明示パディング済みの POD (Input.h の static_assert) なので memcmp でよい
     return std::memcmp(e->inputs, lanes, sizeof(InputSnapshot) * n) == 0;
 }
 
@@ -183,9 +179,7 @@ bool WriteNetDesyncBundle(const std::wstring& crashRoot, const NetDesyncReport& 
 {
     std::error_code ec;
     std::filesystem::path dir = std::filesystem::path(crashRoot) / L"crash";
-    // ★フォルダ名にレーン番号を入れる。同一マシンで 2 プロセスを回すとき
-    //   (net_verify.bat がまさにそれ) に同じ名前だと**両者が同じフォルダを上書きし合い**、
-    //   突き合わせに要る 2 本目が残らない。診断は 2 台ぶん揃って初めて成立する
+    // ★フォルダ名にレーン番号を入れる (同一マシンの 2 プロセスが同じフォルダを上書きし合わないため)
     wchar_t name[64];
     std::swprintf(name, 64, L"desync_%llu_p%u", static_cast<unsigned long long>(rep.tick),
                   rep.localPlayer);
@@ -198,8 +192,7 @@ bool WriteNetDesyncBundle(const std::wstring& crashRoot, const NetDesyncReport& 
     }
     outDir = dir.wstring();
 
-    // ★.rep を最初に書く。以降で失敗しても「再現に必要な 1 本」だけは必ず残す
-    //   (M52f の txt → rep → dump の順序と同じ発想で、失っては困るものから先に出す)
+    // .rep を最初に書く (以降で失敗しても、再現に必要な 1 本だけは残す)
     ring.WriteRepFile((dir / L"local.rep").wstring().c_str());
     WriteHashDump((dir / L"local.dump").wstring(), dump);
 
@@ -218,8 +211,7 @@ bool WriteNetDesyncBundle(const std::wstring& crashRoot, const NetDesyncReport& 
     std::snprintf(hex, sizeof(hex), "%016llX", static_cast<unsigned long long>(rep.peerHash));
     f << "peer   hash      " << hex << "\n";
     f << "\n";
-    // ★ここが報告の本体。desync は「割れた事実」より「次に何を打てば原因に届くか」が
-    //   要る — 手順を思い出せないまま .rep だけ渡されても誰も追えない
+    // 報告の本体 = 次に何を打てば原因に届くかの手順
     f << "What this means: both peers consumed the same inputs but ended up with different\n"
          "world state. Hashes are exchanged every 8 ticks, so the real divergence is at or\n"
          "just before the checkpoint tick above. The simulation is no longer deterministic\n"

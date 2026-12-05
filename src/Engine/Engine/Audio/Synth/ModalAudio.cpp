@@ -56,9 +56,8 @@ float ModalImpulseCurve(float excessImpulse)
 namespace {
 
 // e のローカル → 発音元 source のローカル。e から source の直下までの LocalTransform を
-// TransformSystem::ComputeWorldFrom と同じ式 (XMMatrixAffineTransformation、行ベクトルなので
-// 子 → 親の順に右へ掛ける) で積む。source 自身の変換は含めない
-// (接触点は source の WorldMatrix の逆で source ローカルへ落としている = CollectModalImpacts)
+// TransformSystem::ComputeWorldFrom と同じ式で積む (行ベクトルなので子 → 親の順に右へ掛ける)。
+// source 自身の変換は含めない
 XMMATRIX ModalRelativeToSource(World& world, EntityID source, EntityID e)
 {
     XMMATRIX m = XMMatrixIdentity();
@@ -168,11 +167,7 @@ void CollectModalImpacts(World& world, const std::vector<SolidContact>& contacts
         return;
     }
 
-    // ModalSoundComponent を 1 つも持たないシーンでは、索引表の構築・sort を丸ごと省く
-    // (reviewer round 1 指摘 6。opt-in 機能の費用を opt-out できるようにする —
-    // AcousticField::DrainImpacts が同 tick に同型の索引表を作るので、ここを削っても
-    // 衝突そのもののコストは変わらない)。ForEachArchetype はクエリキャッシュ経由なので
-    // この判定自体は軽い
+    // ModalSoundComponent を 1 つも持たないシーンでは、索引表の構築と sort を丸ごと省く
     {
         bool anyModalSound = false;
         const ComponentTypeId modalReq[] = { ModalSoundComponent::sTypeId };
@@ -182,8 +177,7 @@ void CollectModalImpacts(World& world, const std::vector<SolidContact>& contacts
         }
     }
 
-    // index → EntityID の表。AcousticField::DrainImpacts と全く同じ作り方
-    // (接触は必ずコライダ同士なので、ColliderComponent を持つ全エンティティを 1 回だけ列挙してソートする)
+    // index → EntityID の表 (AcousticField::DrainImpacts と同じ作り方)
     std::vector<std::pair<uint32_t, EntityID>> byIndex;
     const ComponentTypeId creq[] = { ColliderComponent::sTypeId };
     world.ForEachArchetype(creq, [&](Archetype& arch) {
@@ -220,10 +214,9 @@ void CollectModalImpacts(World& world, const std::vector<SolidContact>& contacts
         const float rest = acoustic::RestingImpulse(world, ea, eb, gMag, dt);
         const float excess = c.impulse - rest;
         if (excess <= acoustic::kImpactMinImpulse) {
-            return; // 擦り扱い (spec §4.1)
+            return; // 擦り扱い
         }
-        // M76j: 解決は子孫の走査を伴うので擦り判定の後に置く (載っているだけの接触は毎 tick 来る)。
-        // 順序を入れ替えても push される impact は同じ (どちらも return するだけの独立な早期脱出)
+        // 解決は子孫の走査を伴うので擦り判定の後に置く (載っているだけの接触は毎 tick 来る)
         const AssetID mesh = ResolveModalMesh(world, src, *comp).id;
         if (mesh.IsNull()) {
             return; // 焼く対象のメッシュが無い (自分にも子孫にも MeshRenderer が無い)
@@ -234,8 +227,7 @@ void CollectModalImpacts(World& world, const std::vector<SolidContact>& contacts
         }
         const XMMATRIX world_ = XMLoadFloat4x4(&wm->value);
         const XMMATRIX inv = XMMatrixInverse(nullptr, world_);
-        // 法線をローカル方向へ (回転 + スケールの逆変換の後、単位長へ戻す。
-        // nE は元々単位法線なので、|k| = excess を保つには再正規化が要る)
+        // 法線をローカル方向へ。|k| を保つため、逆変換の後で単位長へ戻す
         XMVECTOR nLocal = XMVector3TransformNormal(XMVectorSet(nx, ny, nz, 0.0f), inv);
         const float nLenSq = XMVectorGetX(XMVector3LengthSq(nLocal));
         nLocal = (nLenSq > 1e-12f) ? XMVector3Normalize(nLocal) : XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f);
@@ -256,9 +248,8 @@ void CollectModalImpacts(World& world, const std::vector<SolidContact>& contacts
         impact.localPoint[0] = pLocalF.x;
         impact.localPoint[1] = pLocalF.y;
         impact.localPoint[2] = pLocalF.z;
-        // spec sub-10 A: k は生の力積ではなく圧縮カーブ C(J) を通した値 (BuildModes は
-        // k をそのまま振幅へ使うので、ここで圧縮しておかないと較正 (ampScale) の前提が崩れる)。
-        // excessImpulse は生の J のまま (ログ/UI/dBFS×J 表は圧縮前の値で読む)
+        // ★k は圧縮カーブ C(J) を通した値 (BuildModes が k をそのまま振幅へ使う = ampScale の較正の前提)。
+        //   excessImpulse は生の J のまま
         const float compressed = ModalImpulseCurve(excess);
         impact.k[0] = compressed * nLocalF.x;
         impact.k[1] = compressed * nLocalF.y;
@@ -275,8 +266,7 @@ void CollectModalImpacts(World& world, const std::vector<SolidContact>& contacts
         if (ea.IsNull() || eb.IsNull()) {
             continue; // 1 tick 古い接触なので、消えたエンティティが混じりうる
         }
-        // normal は大 index → 小 index (= eb → ea)。ea (小) が発音元なら nE = n、
-        // eb (大) が発音元なら nE = -n (spec §4.1「法線」)
+        // normal は大 index → 小 index (= eb → ea)。ea が発音元なら nE = n、eb なら nE = -n
         emitSide(ea, c.nx, c.ny, c.nz, ea, eb, c);
         emitSide(eb, -c.nx, -c.ny, -c.nz, ea, eb, c);
     }
@@ -295,8 +285,7 @@ ModalShotResult MakeModalShotPlay(const ModalFeatureMap& featureMap, const DmNet
 
     ModalPostParams post;
     post.young = (mat != nullptr) ? mat->youngsModulus : 0.0f; // 0 = BuildModes 内で σ1=1 特別扱い
-    // 参照材質 (mat==null) は σ2=1 / c=cRef になるよう、hdr の参照値をそのまま渡す
-    // (ModalPostParams 自身の既定値 1000/0/0 は単体テスト用のプレースホルダで、ここでは使わない)
+    // 参照材質 (mat == null) は hdr の参照値を渡す (σ2 = 1 / c = cRef。ModalPostParams の既定値は使わない)
     post.density = (mat != nullptr) ? mat->density : hdr.refDensity;
     const float sizeScale = (comp.sizeScale > 0.0f) ? comp.sizeScale : 1.0f;
     post.sizeL = featureMap.frame.longestEdge * worldScaleOfLongestAxis * sizeScale;

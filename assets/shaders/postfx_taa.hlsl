@@ -1,22 +1,13 @@
-// M55d: テンポラル AA (TAA)。ポストプロセスチェーンの**先頭** (DoF より前) で
+// M55d: テンポラル AA (TAA)。ポストプロセスチェーンの先頭 (DoF より前) で
 // 「今フレームの HDR シーン」と「前フレームの TAA 結果」を混ぜる。
-//
 // 成立の条件は 3 つで、どれが欠けても走らない (= 絵は 1 ビットも変わらない):
 //   ① カメラが frame index 由来の Halton でサブピクセルジッタされていること (M55b)
-//   ② 画面速度バッファ (GBuffer RT4、M55c) があること = **Deferred のみ**
+//   ② 画面速度バッファ (GBuffer RT4、M55c) があること = Deferred のみ
 //   ③ 前フレームも同じビューが同じ解像度で描かれていること (通番の連続性)
-//
-// 再投影の規約は M55c と同じ: **prevUv = uv - velocity**。
-// velocity 側でジッタは既に引き戻されているので、ここでは何も足し引きしない。
-//
-// ★履歴のクランプ: 再投影した履歴をそのまま混ぜるとゴースト (前フレームの像が尾を引く)
-//   になる。今フレームの 3x3 近傍が作る色の箱へ押し込むのが定番の抑制で、これで
-//   「近傍のどれとも似ていない履歴」= 遮蔽が解けた画素 が自動的に捨てられる。
-//   代償はこの min/max 分岐が **機種差を増幅する**こと — FXAA と同じ性質なので
-//   demo_render_taa の golden は tol=0 のローカル限定にしてある (MYE_SHOT_SKIP_TAA)。
-//
-// **CPU ミラー: PostFxMath.h の mye::taa::Resolve — 変更時は両方更新**
-// (RenderSelfTest の TestTaaResolve が検証)。
+// 再投影は prevUv = uv - velocity (ジッタは velocity 側で引き戻し済み)。
+// 履歴は今フレームの 3x3 近傍の色の箱へクランプする (ゴースト抑制)。この min/max 分岐は機種差を増幅するので
+// demo_render_taa の golden は tol=0 のローカル限定 (MYE_SHOT_SKIP_TAA)。
+// CPU ミラー: PostFxMath.h の mye::taa::Resolve — 変更時は両方更新 (RenderSelfTest が検証)
 
 cbuffer TaaCB : register(b0)
 {

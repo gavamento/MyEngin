@@ -22,18 +22,15 @@ namespace uilayout {
 struct UIWorldContext;
 }
 
-// ゲーム内 UI 描画 (M21、M34 で日本語対応、M51e で親子/クリップ/整列/折返し)。
-// UIElementComponent を screen-space クアッド (色/画像/テキスト) として backbuffer /
-// GameView RT に重ね描画する。矩形解決は uilayout::ResolveRect (UIFocusNav と共有)。
-// **M70b: 解決はキャンバス単位で行い、実 px へは uilayout::CanvasSize().scale を
-// 掛けるだけ** — ヒットテスト / フォーカスナビと同じ数値の上で解くので、
-// 「見えている場所」と「押せる場所」が構造的にズレない。
+// ゲーム内 UI 描画 (M21)。UIElementComponent を screen-space クアッド (色/画像/テキスト) として
+// backbuffer / GameView RT に重ね描画する。矩形解決は uilayout (ヒットテスト / フォーカスナビと共有) で、
+// キャンバス単位で解いてから実 px へ uilayout::CanvasSize().scale を掛ける。
 // clipChildren はシザー矩形 (バッチはシザー変化でも分割)。フォントは FontAtlas
 // (stb_truetype 動的グリフキャッシュ、TTF 無し環境は埋め込み 8x8 フォールバック)。
-// レイヤ規約: 生 D3D11 はこのクラスに閉じる。決定論規約: sim には触れない (描画専用 = 非ハッシュ)。
-// ★M70c: hover / press のハイライトは**エンジンが tick 中に確定した UIInteractionState を
-// 読むだけ**。描画が自前でマウス座標と矩形を比べると、
-// 「絵の上でのハイライト」と「ゲームが押したと思う要素」が別々の判定になる。
+// 生 D3D11 はこのクラスに閉じる。sim には触れない (描画専用 = 非ハッシュ)。
+// 背景: docs/history/audio-acoustic-ui-script.md「UI/UIRenderer.h」
+// ★hover / press のハイライトは tick 中に確定した UIInteractionState を読むだけ
+//   (描画が自前でマウスと矩形を比べない)
 class UIRenderer {
 public:
     // fontEmbedded=true でフォントアトラスを内蔵 8x8 に固定する (M52c: 決定的スクショ)
@@ -107,7 +104,7 @@ private:
     ID3D11ShaderResourceView* whiteSrv_ = nullptr;
     D3D11_RECT curScissor_ = {}; // PushQuad が参照する現在のシザー (要素毎に設定)
     // M75a: 回転/スケール。要素ごとに設定し、PushQuad が 6 頂点に掛ける (実 px 系の 2x3)。
-    // hasXform_=false の要素は掛け算を 1 回も通らない (恒等ゲート = 既存の絵はビット不変)
+    // hasXform_=false の要素は掛け算を通らない (恒等ゲート)
     bool hasXform_ = false;
     float xf_[6] = { 1, 0, 0, 1, 0, 0 }; // a b c d tx ty (UILayout.h の UIXform と同じ並び)
 };

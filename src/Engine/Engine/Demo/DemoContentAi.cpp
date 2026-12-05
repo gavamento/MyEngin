@@ -24,7 +24,7 @@ namespace mye {
 // ★ナビメッシュはファイルを作らずシーン構築時にメモリ上で焼いて登録する (`nav://demo`)。
 //   コミットした .mnav だとベイク方式の版 (kNavBakeVersion) を上げたときに古くなるが、
 //   これなら Debug / Release / Server が独立に焼いて replay が一致すること自体が、
-//   ベイクの構成間一致 (sub-02 の契約) を実行経路で証明する
+//   ベイクの構成間一致を実行経路で証明する
 void BuildNavShowcaseScene(EngineContext& ctx)
 {
     Scene& s = *ctx.scene;

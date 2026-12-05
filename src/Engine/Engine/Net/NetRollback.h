@@ -13,27 +13,19 @@ namespace mye {
 class CrashRing;
 struct HashDump;
 
-// 予測ロールバックのリング (M52i、決定台帳 2)。
+// 予測ロールバックのリング (M52i)。設計の正本: docs/adr/ADR-013。
+// 背景: docs/history/physics-replay.md「Net/NetRollback.h」
+// 未着レーンを予測 (直近の確定値の繰り返し) で埋めて先へ進み、外れたらその tick の直前の
+// スナップショットへ戻して確定入力で再シムする。ここはリングの器と方針だけを持つ純データ構造で、
+// Restore と再シム (通常 tick と同じ RunOneTick) は EngineLoop が回す。
 //
-// 遅延ロックステップ (M52h) は「全 peer の入力がそろうまで tick を進めない」。
-// ロールバックは**そろっていなくても進む**: 未着レーンを予測 (直近の確定値の繰り返し)
-// で埋めて先へ行き、後から本物が届いて予測と食い違ったら、その tick の**直前**の
-// スナップショットへ戻して確定入力で再シムする。
-//
-// ★再シムは通常 tick と**同じ RunOneTick** を通す (決定台帳 2)。タイムトラベルの
-//   シーク (M52e) と同じ流儀で、ここは「リングの器と方針」だけを持つ純データ構造にし、
-//   Restore と再シムは EngineLoop が回す (TickServices は EngineLoop のスコープにしかない)。
-//
-// ★このクラスは**確定 (confirmed) と予測 (predicted) の区別を持つ唯一の場所**。
-//   .rep へ書いてよいのも、desync 検出で相手と突き合わせてよいのも確定 tick のハッシュだけ。
-//   予測で走った tick のハッシュを外へ出すと、正常なロールバックが desync に化ける。
-//
-// ★スナップショットは「その tick が走る**前**」の状態を tick 末に 1 枚ずつ撮る。
-//   tick 頭で撮らないのは、撮影点の前提 (構造変更が空) が保証されるのが
-//   RunOneTick 直後だけだから (World::SnapshotWrite の MYE_CHECK)。
+// ★確定 (confirmed) と予測 (predicted) の区別を持つ唯一の場所。.rep へ書いてよいのも、
+//   desync 検出で相手と突き合わせてよいのも確定 tick のハッシュだけ
+//   (予測 tick のハッシュを外へ出すと、正常なロールバックが desync に化ける)。
+// ★スナップショットは「その tick が走る前」の状態を tick 末に撮る (tick 頭では撮らない —
+//   構造変更が空と保証されるのは RunOneTick 直後だけ)
 
-// 予測で先行できる上限 tick 数。超えたら stall する (= M52h の挙動へ落ちる)。
-// 8 tick = 133ms。これ以上先行すると「巻き戻ったときの見た目の飛び」が実用にならない。
+// 予測で先行できる上限 tick 数 (8 tick = 133ms)。超えたら stall する (= ロックステップへ縮退)。
 // これは P2P の値 (既定)。サーバ/クライアント構成は RTT + 締め切りぶん余計に先行するので
 // kNetMaxSpeculationClient (12 tick = 200ms) を Begin へ渡す
 inline constexpr uint32_t kNetMaxSpeculation = 8;
@@ -61,7 +53,7 @@ struct NetSpecTick {
 
 class NetRollback {
 public:
-    // startTick が走る**前**の状態を 1 枚撮って開始する。撮影に失敗したら無効のまま。
+    // startTick が走る前の状態を 1 枚撮って開始する。撮影に失敗したら無効のまま。
     // maxSpeculation = 予測で先行できる tick 数 (1..kNetMaxSpeculationLimit。範囲外は丸める)
     bool Begin(const SimRefs& refs, uint64_t startTick,
                uint32_t maxSpeculation = kNetMaxSpeculation);
@@ -78,7 +70,7 @@ public:
     const NetSpecTick* Entry(uint64_t tick) const;
     // 予測フラグを下ろす (届いた確定値が予測と一致した = もう巻き戻す理由が無い)
     void MarkConfirmed(uint64_t tick);
-    // 記録済みの入力と lanes が **バイト一致**するか (playerCount 本だけ見る)
+    // 記録済みの入力と lanes がバイト一致するか (playerCount 本だけ見る)
     bool InputsMatch(uint64_t tick, const InputSnapshot* lanes, uint32_t playerCount) const;
     // 記録済みのシステム入力と **バイト一致**するか (正規化済みの値同士を比べる)
     bool SystemMatch(uint64_t tick, const SystemInputTick& sys) const;
@@ -131,10 +123,8 @@ private:
 };
 
 // ---- desync バンドル (M52i) ----
-// 「2 台のワールドハッシュが割れた」= リプレイ決定論が壊れた瞬間そのもの。
-// M52f のクラッシュバンドルと同じ思想で「再現可能な報告を 1 フォルダに残す」が、
-// ★**クラッシュハンドラの外**で走るので確保も直列化も自由に使ってよい
-//   (壊れているのはヒープではなくシミュレーションなので、制約の理由が無い)。
+// 2 台のワールドハッシュが割れたとき、再現可能な報告を 1 フォルダに残す。
+// クラッシュハンドラの外で走るので、確保も直列化も自由に使ってよい。
 //
 //   crash\desync_<tick>\
 //     desync.txt … 割れた tick / 双方のハッシュ / 自分の役とレーン / 起動オプション /

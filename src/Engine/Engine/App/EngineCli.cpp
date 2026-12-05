@@ -48,7 +48,7 @@ struct CliFlag {
     bool (*apply)(CliArgs& a); // false = 値の綴り違い
 };
 
-// ★Editor と Runtime で**意味が同じ**フラグだけを置く。片方にしか無いフラグ (--scene / --deferred /
+// ★Editor と Runtime で意味が同じフラグだけを置く。片方にしか無いフラグ (--scene / --deferred /
 //   --*-demo / --project など) と、片方だけが足す副作用 (Editor の --autoplay 相当) は各 Main に残す
 const CliFlag kEngineCliFlags[] = {
     // ---- ウィンドウ / 撮影 ----
@@ -175,7 +175,7 @@ const CliFlag kEngineCliFlags[] = {
           return true;
       } },
     { L"--net-players", CliValue::One, [](CliArgs& a) { a.c.netPlayers = _wtoi(a.v1); return true; } },
-    // 入力遅延 (tick)。**全 peer で一致必須** — 違うとハンドシェイクで弾かれる
+    // 入力遅延 (tick)。全 peer で一致必須 (違うとハンドシェイクで弾かれる)
     { L"--net-delay", CliValue::One, [](CliArgs& a) { a.c.netInputDelay = _wtoi(a.v1); return true; } },
     // 入力パケットを故意に捨てる (検証用)
     { L"--net-loss", CliValue::One, [](CliArgs& a) { a.c.netLossPercent = _wtoi(a.v1); return true; } },
@@ -400,8 +400,8 @@ const CliFlag kEngineCliFlags[] = {
       } },
     // M56d: SSR (Deferred のみ。HZB も一緒に組まれる)
     { L"--ssr", CliValue::None, [](CliArgs& a) { a.c.ssr = true; return true; } },
-    // M56e: 反射プローブを 1 回だけ焼く (値は "X,Y,Z")。**明示指示専用** — 自動ベイクの口はどこにも無い
-    // (撮影ごとに焼き上がりが変わると決定的撮影が壊れるため)。読めない値なら既定の位置で焼く
+    // M56e: 反射プローブを 1 回だけ焼く (値は "X,Y,Z")。明示指示専用 (自動ベイクの口は無い)。
+    // 読めない値なら既定の位置で焼く
     { L"--probe-bake", CliValue::One,
       [](CliArgs& a) {
           a.c.probeBake = true;
@@ -462,7 +462,7 @@ const CliFlag kEngineCliFlags[] = {
           a.c.rtRestir = true;
           return true;
       } },
-    // M67f: 候補ごとに可視レイ (光漏れを消す)。**タップの中でしか撃たない**ので空間再利用も一緒に立てる
+    // M67f: 候補ごとに可視レイ (光漏れを消す)。タップの中でしか撃たないので空間再利用も一緒に立てる
     { L"--rt-restir-visray", CliValue::None,
       [](CliArgs& a) {
           a.c.rtRestirVisRay = true;
@@ -495,10 +495,10 @@ const CliFlag kEngineCliFlags[] = {
       } },
     // M65d: N 回目の描画で残光ボリュームを読み戻し、CPU 側の配列とバイト単位で突き合わせる (他のフラグは立てない)
     { L"--acoustic-dump", CliValue::One, [](CliArgs& a) { a.c.acousticDumpFrame = _wtoi(a.v1); return true; } },
-    // 2026-09-12: 解析的な波面 (円) を止めて残光だけの絵にする (A/B 用)
+    // 解析的な波面 (円) を止めて残光だけの絵にする (A/B 用)
     { L"--no-acoustic-front", CliValue::None, [](CliArgs& a) { a.c.acousticFront = false; return true; } },
     // M68a: tick < N のあいだ整形の結果を 1 行ずつ標準出力へ + 終了時に summary。
-    // ★--no-audio と併用すると 1 行も出ない (設計どおり = ヘッドレスはゼロコスト)
+    // --no-audio と併用すると 1 行も出ない
     { L"--acoustic-audio-log", CliValue::One,
       [](CliArgs& a) {
           a.c.acousticAudioLogTicks = _wtoi(a.v1);
@@ -506,8 +506,8 @@ const CliFlag kEngineCliFlags[] = {
       } },
 
     // ---- パーティクル (M57追補) ----
-    // バックエンドを CLI から固定する (project_settings.json より優先。ただし書き戻さない)。
-    // GPU 粒子を --screenshot で撮る唯一の口。**shot_verify は Runtime.exe で撮る**ので両 Main に要る
+    // バックエンドを CLI から固定する (project_settings.json より優先。書き戻さない)。
+    // GPU 粒子を --screenshot で撮る唯一の口。shot_verify は Runtime.exe で撮るので両 Main に要る
     { L"--particle-backend", CliValue::One,
       [](CliArgs& a) {
           const std::wstring backend = a.v1;
@@ -516,8 +516,7 @@ const CliFlag kEngineCliFlags[] = {
           } else if (backend == L"cpu") {
               a.c.particleBackendOverride = 0;
           } else {
-              // ★綴り違いを黙って無視しない — 黙って cpu で撮ると
-              //   「GPU の絵のつもりの golden」が CPU の絵になり、以後ずっと嘘をつく
+              // ★綴り違いを黙って無視しない (黙って cpu で撮ると golden が CPU の絵になる)
               std::fwprintf(stderr, L"unknown --particle-backend value (expected cpu|gpu)\n");
               return false;
           }
@@ -527,8 +526,8 @@ const CliFlag kEngineCliFlags[] = {
     { L"--particle-compare", CliValue::None, [](CliArgs& a) { a.c.particleCompareOverride = 1; return true; } },
 
     // ---- Deep-Modal (M76e) ----
-    // 推論バックエンドを固定する。"d3d11cs" は綴りとしては受け付けるが未実装 —
-    // 実際に cpu へ縮退させて WARN を出すのは ModalSoundLibrary::SetBackendByName の役目
+    // 推論バックエンドを固定する。"d3d11cs" は綴りとしては受け付けるが未実装
+    // (cpu へ縮退させて WARN を出すのは ModalSoundLibrary::SetBackendByName)
     { L"--modal-backend", CliValue::One,
       [](CliArgs& a) {
           const std::wstring backend = a.v1;
@@ -540,22 +539,20 @@ const CliFlag kEngineCliFlags[] = {
           return false;
       } },
     // ---- Deep-Modal 衝突音 (M76f) ----
-    // tick < N のあいだ 1 impact = 1 行を標準出力へ + 終了時に summary。
-    // ★--no-audio と併用すると 1 行も出ない (AudioSourceSystem::Update が IsReady() で return する)
+    // tick < N のあいだ 1 impact = 1 行を標準出力へ + 終了時に summary。--no-audio と併用すると 1 行も出ない
     { L"--modal-audio-log", CliValue::One,
       [](CliArgs& a) {
           a.c.modalAudioLogTicks = _wtoi(a.v1);
           return true;
       } },
-    // Request() が Ready を返さないメッシュを BakeSync() で同期的に焼く (async ワーカーの
-    // 完了タイミングに揺れる --modal-audio-log の byte 一致検証、および --modal-demo 用)
+    // Request() が Ready を返さないメッシュを BakeSync() で同期的に焼く
+    // (--modal-audio-log の byte 一致検証と --modal-demo 用。async だと完了タイミングで揺れる)
     { L"--modal-sync-bake", CliValue::None,
       [](CliArgs& a) {
           a.c.modalSyncBake = true;
           return true;
       } },
-    // 合成した実クリップを 1 発ごとに .wav へ書く (M76h の耳確認用。空文字列 = off、
-    // ディレクトリは呼び出し側が事前に作っておくこと)
+    // 合成した実クリップを 1 発ごとに .wav へ書く (M76h。空文字列 = off。ディレクトリは事前に作っておく)
     { L"--modal-wav-dump", CliValue::One,
       [](CliArgs& a) {
           a.c.modalWavDumpDir = a.v1;

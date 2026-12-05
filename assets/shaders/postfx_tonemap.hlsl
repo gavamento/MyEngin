@@ -57,9 +57,9 @@ float3 ACES(float3 x)
     return saturate((x * (a * x + b)) / (x * (c * x + d) + e));
 }
 
-// M44a: 256x16 ストリップ LUT (16 スライスを横並べ、blue でスライス 2 枚を選び lerp =
-// 実質トリリニア)。UV 計算は PostFxMath.h::LutStripUv とコメント同期 — 変更時は両方更新。
-// SampleLevel 0 固定 (PS の自動 LOD は画面上の色勾配で暴れるため)
+// M44a: 256x16 ストリップ LUT (16 スライスを横並べ、blue でスライス 2 枚を選び lerp = 実質トリリニア)。
+// UV 計算は PostFxMath.h::LutStripUv と同一式 — 変更時は両方更新。
+// SampleLevel 0 固定 (PS の自動 LOD は画面上の色勾配で暴れる)
 float3 SampleLutStrip(float3 c)
 {
     const float b = c.b * 15.0f;
@@ -114,8 +114,7 @@ float4 PSMain(VSOut i) : SV_Target
     if (gGodrayEnabled != 0) {
         c += gGodray.Sample(gLinear, i.uv).rgb; // M43b: 強度はマスク側で焼き込み済み
     }
-    // 露出は加算合成の後に一括で掛ける — シーンだけに掛けるとブルーム/ゴッドレイが
-    // 露出と非連動になり、明所で過剰・暗所で過少に光る
+    // ★露出は加算合成の後に一括で掛ける (シーンだけに掛けるとブルーム/ゴッドレイが露出と非連動になる)
     c *= exposure;
     if (gTonemap == 2) {
         c = c / (1.0f + c); // Reinhard
@@ -141,8 +140,7 @@ float4 PSMain(VSOut i) : SV_Target
     if (gApplyGamma != 0) {
         c = pow(max(c, 0.0f), 1.0f / 2.2f); // linear → sRGB (OETF)
     }
-    // M44a: カラーグレーディング LUT。OETF 後の sRGB 域で適用 (LUT は「表示される色 →
-    // 表示される色」でオーサリングされる前提)。0 = 無効 (分岐に入らない)。
+    // M44a: カラーグレーディング LUT。OETF 後の sRGB 域で適用する。0 = 無効 (分岐に入らない)。
     // 制限: applyGamma=false (リニア出力) との併用はオーサリング域とズレるため非推奨
     if (gLutIntensity > 0.0f) {
         c = lerp(c, SampleLutStrip(saturate(c)), gLutIntensity);

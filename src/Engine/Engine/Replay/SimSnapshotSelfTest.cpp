@@ -18,8 +18,7 @@ namespace mye {
 namespace {
 
 // アーキタイプ列の「形」を 1 本の文字列にする (生成順つき)。
-// 順序が変わると ForEachArchetype の列挙順 = ハッシュの畳み込み順が変わるので、
-// 復元の合否はここまで見ないと分からない
+// 順序が変わると ForEachArchetype の列挙順 = ハッシュの畳み込み順が変わる
 std::string ArchetypeShape(const World& w)
 {
     std::string s;
@@ -61,8 +60,7 @@ void BuildScene(Scene& scene)
     if (auto* t = w.GetComponent<LocalTransform>(c.Id())) {
         t->scale = { 2.0f, 3.0f, 4.0f };
     }
-    // スロットに穴を開けて freeIndices を LIFO で埋める (復元で順序が崩れると
-    // 次に採番される EntityID が変わる = 以降のリプレイが丸ごとずれる)
+    // スロットに穴を開けて freeIndices を LIFO で埋める (順序が崩れると次に採番される EntityID が変わる)
     w.DestroyEntity(d.Id());
     w.DestroyEntity(b.Id());
     w.ApplyStructuralChanges();
@@ -112,8 +110,7 @@ bool RunSimSnapshotSelfTest()
 
     SimRefs refs;
     refs.scene = &scene;
-    // M52g: 前 tick 入力は kMaxPlayers 本のレーン配列。レーンごとに違う目印を入れて
-    // 「往復でレーンが混ざらない」ことまで固定する
+    // 前 tick 入力のレーンごとに違う目印を入れ、「往復でレーンが混ざらない」ことまで固定する (M52g)
     InputSnapshot prevInput[kMaxPlayers] = {};
     prevInput[0].mouseX = 321;
     prevInput[0].mouseY = 654;
@@ -210,8 +207,7 @@ bool RunSimSnapshotSelfTest()
     check(scene.PeekNextFileId() == nextFileId0, "scene nextFileId is restored");
     check(scene.SourcePath() == L"C:\\proj\\assets\\scenes\\probe.scene.json",
           "scene source path is restored");
-    // v15 (M71a): 名前を撮らないと、遷移をまたぐ巻き戻しで「World は復元済みなのに
-    // GetSceneName だけ復元前」になり、スクリプトの分岐がそこだけ別世界を見る
+    // v15 (M71a): シーン名も撮る (撮らないと巻き戻し後に GetSceneName だけ復元前になる)
     check(scene.Name() == "ProbeStage", "scene name is restored");
     check(scene.Persist().Find(0xABCDull) != nullptr
               && scene.Persist().Find(0xABCDull)->size() == sizeof(uint64_t),
@@ -254,8 +250,7 @@ bool RunSimSnapshotSelfTest()
     check(actualNext.index == expectNext.index && actualNext.generation == expectNext.generation,
           "next EntityID (free-list LIFO order + generation) matches the pre-restore world");
 
-    // ---- 撮り直しがバイト同一になる (= 同じ状態なら同じ blob) ----
-    // ここが崩れると desync 診断も M52i のロールバック比較も足場を失う。
+    // ---- 撮り直しがバイト同一になる (desync 診断とロールバック比較の足場) ----
     // 直前の CreateEntity を戻してから撮り直す
     check(RestoreSimSnapshot(refs, blob.data(), blob.size()), "restore (second time) succeeds");
     std::vector<std::byte> blob2;

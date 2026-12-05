@@ -1,10 +1,10 @@
 #pragma once
 // 衝突形状ライブラリ (M28a)。PhysicsSystem (ソリッド解決) / CollisionSystem (トリガー) /
 // RaycastWorld (レイ) が共有する唯一の形状判定実装。
-// 決定論契約 (spec 11.2): 全て scalar float 演算 (XMVECTOR SIMD 禁止)、反復は固定回数
-// (収束による早期終了なし)、分岐は入力のみに依存する決定論的なもの。
-// 互換: 無回転 (単位クォータニオン / 単位基底) の sphere/box は M20 の判定コードを
-// そのまま通す fast-path を持つ — 無回転コライダーのみの既存シーンはビット同一挙動。
+// ★決定論契約 (spec 11.2): 全て scalar float 演算 (XMVECTOR SIMD 禁止)、反復は固定回数
+//   (収束による早期終了なし)、分岐は入力のみに依存する。
+// 無回転の sphere/box は M20 の判定コードをそのまま通す fast-path を持つ (既存シーンはビット同一)
+// 背景: docs/history/physics-replay.md「Physics/Rigid/Shapes.h / Shapes.cpp — メッシュ由来形状の共用スロット」
 
 #include <cstdint>
 #include <vector>
@@ -17,10 +17,9 @@ struct ColliderComponent;
 
 // ワールド空間の形状ポーズ。回転は正規直交基底 3 ベクトル (bx/by/bz = ローカル X/Y/Z 軸の
 // ワールド方向)。スケールは radius / half extents / halfSeg に折り込み済み。
-// 非一様スケール × 回転のシアーは無視する近似 (基底正規化 — M20 までの流儀を踏襲)。
+// 非一様スケール × 回転のシアーは無視する近似 (基底正規化)
 struct ShapePose {
-    int32_t shape = 0;        // collidershape:: の番号 (Components.h。ColliderComponent::shape と共通)。0 = kSphere
-                              // ★kConvex (M60f) は**動的剛体で使える唯一のメッシュ由来形状**
+    int32_t shape = 0;        // collidershape:: の番号 (Components.h)。0 = kSphere
     int32_t identityRot = 1;  // 基底が単位 (無回転) — M20 互換 fast-path 用
     float px = 0, py = 0, pz = 0;
     float bx[3] = { 1, 0, 0 };
@@ -29,19 +28,12 @@ struct ShapePose {
     float radius = 0;              // sphere / capsule (ワールドスケール適用済み)
     float hx = 0, hy = 0, hz = 0;  // box half extents (ワールドスケール適用済み)
     float halfSeg = 0;             // capsule 線分半長 (ワールドスケール適用済み)
-    // ---- 静的メッシュ (M41、shape=3。静的/kinematic 専用) ----
-    // 実体は呼び出し側が meshcol::Resolve(col.meshAsset) で注入する (POD 維持のポインタ参照)。
-    // null のままの shape=3 は全判定が「衝突なし」に落ちる (安全なフォールバック)
-    // ---- 地形ハイトフィールド (M59i、shape=4。静的/kinematic 専用) ----
-    // shape=3 と同じスロットを使う**タグ付き共用体** — 判別は shape 値。
-    // 実体は terraincol::Resolve(col.meshAsset) で注入する (TerrainCollisionData*)。
-    // 三角形の集まりという一点でメッシュと同じ扱いができるので、衝突・マニフォールド・
-    // 最近点の本体は共有し、「候補の集め方」と「番号→三角形」だけを差し替えてある
-    // ---- 凸包 (M60f、shape=5。動的剛体でも使える) ----
-    // ここも同じスロットの**タグ付き共用体**。実体は convexcol::Resolve(col.meshAsset)。
-    // メッシュ (3) と違って閉じた凸体なので SAT で貫通量が定義でき、動的剛体同士でも解ける
-    const void* meshData = nullptr; // shape=3: MeshColliderData* / shape=4: TerrainCollisionData*
-                                    // shape=5: ConvexHullData*
+    // ---- メッシュ由来形状の実体 (shape 値で判別するタグ付き共用体)。呼び出し側が注入する ----
+    //   3 = 静的メッシュ (M41):   meshcol::Resolve    -> MeshColliderData*      静的/kinematic 専用
+    //   4 = 地形 (M59i):          terraincol::Resolve -> TerrainCollisionData*  静的/kinematic 専用
+    //   5 = 凸包 (M60f):          convexcol::Resolve  -> ConvexHullData*        動的剛体でも使える
+    // null のままなら全判定が「衝突なし」に落ちる
+    const void* meshData = nullptr;
     float sx = 1, sy = 1, sz = 1;   // メッシュ/地形のローカル→ワールドスケール (基底とは別持ち)
 };
 
@@ -53,8 +45,7 @@ inline bool LayerHit(uint32_t queryMask, int32_t layer)
 {
     return ((queryMask >> (static_cast<uint32_t>(layer) & 31u)) & 1u) != 0u;
 }
-// ペア判定は双方向: 互いの mask が相手の layer を許可して初めて衝突する (Unity のマトリクス
-// と違い per-collider mask。対称にするには両側の mask を揃える)
+// ペア判定は双方向: 互いの mask が相手の layer を許可して初めて衝突する (per-collider mask)
 inline bool CanCollide(int32_t layerA, uint32_t maskA, int32_t layerB, uint32_t maskB)
 {
     return LayerHit(maskA, layerB) && LayerHit(maskB, layerA);

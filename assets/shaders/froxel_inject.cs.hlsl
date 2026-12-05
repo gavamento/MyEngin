@@ -1,19 +1,10 @@
-// M57b: フロクセルへの「密度」と「局所ライトの散乱」の注入。
-//
-// 1 スレッド = 1 セル。各セルの中心をワールド座標へ戻し、そこに満ちている媒質の
-//   rgb = 単位長あたりの内向き散乱 (in-scattering) 放射輝度
-//   a   = 単位長あたりの消散係数 σ_t
-// を書く。積分 (手前から舐めて透過率を掛けながら足す) は froxel_integrate.cs.hlsl の担当なので、
-// **このパスは 1 セルの中だけで完結する = 隣のセルを読まない**。
-//
-// ★局所ライトのビームの実体は common.hlsli の SampleShadowAtlas そのもの (M54c/M54d)。
-//   面の陰影と霧のビームが同じ深度アトラス・同じ PCF・同じ面選択を通るので、
-//   「床には影が落ちているのに霧のビームは素通り」という食い違いが原理的に起きない。
-//   ここで自前の影サンプルを書き起こすと、M54d の面選択 (CubeFaceIndex) や
-//   タイル外クランプの規則が 2 箇所に散る。
-//
-// ★平行光 (type 0) は注入しない。グリッドが持つのは環境光ぶんの等方散乱と局所ライトの
-//   ビームだけ (大気散乱の受け持ちの表は deferred_light.hlsl の「大気散乱」の節)。
+// M57b: フロクセルへの「密度」と「局所ライトの散乱」の注入。1 スレッド = 1 セル。セル中心の媒質の
+//   rgb = 単位長あたりの内向き散乱 (in-scattering) 放射輝度 / a = 単位長あたりの消散係数 σ_t
+// を書く。隣のセルは読まない (積分は froxel_integrate.cs.hlsl)。
+// 背景: docs/history/shaders-core-platform.md「froxel_inject.cs.hlsl — 平行光を注入しない理由」
+// ★局所ライトのビームは common.hlsli の SampleShadowAtlas を通す (面の陰影と同じアトラス・PCF・面選択)。
+//   自前の影サンプルを書き起こさない。
+// ★平行光 (type 0) は注入しない (大気散乱の受け持ちの表は deferred_light.hlsl の「大気散乱」の節)
 #include "common.hlsli"
 // スライス深度と逆射影 (3 パス共有)。MYE_FROXEL_GROUP もこちらが正本
 #include "froxel_common.hlsli"
@@ -48,7 +39,7 @@ cbuffer FroxelInjectCB : register(b0)
     float gFroxelNearZ; // グリッドの深度範囲。far は「カメラの far」ではなく
     float gFroxelFarZ;  // maxDistance でも切る (遠方に解像度を捨てない)
     float gFroxelInvProj00; // 1 / proj._11 — NDC.xy と view 深度から view 座標を復元する
-    float gFroxelInvProj11; // 1 / proj._22   (**ジッタ非適用の proj** から作る = M55b の規約)
+    float gFroxelInvProj11; // 1 / proj._22   (ジッタ非適用の proj から作る = M55b の規約)
     float gFroxelAnisotropy;   // HG 位相関数の g
     float gFroxelScatterAlbedo; // σ_s / σ_t (単一散乱アルベド)
     float gFroxelHeightFalloff; // M43a の height fog と同じ ρ(y)=e^{-k(y-base)}
@@ -65,22 +56,19 @@ cbuffer FroxelInjectCB : register(b0)
     ShadowTile gFroxelShadowTiles[MYE_MAX_SHADOW_TILES];
 };
 
-// ★CS は PS とは別のバインド空間なので、統合契約 予約 2 の「Deferred 光パス t12 /
-//   Forward t6」とは衝突しない。ここの t0/s0/u0 はこのディスパッチの中だけの番号
+// CS は PS とは別のバインド空間。ここの t0/s0/u0 はこのディスパッチの中だけの番号
 Texture2D gFroxelShadowAtlas : register(t0);
 SamplerComparisonState gFroxelShadowSampler : register(s0);
 RWTexture3D<float4> gFroxelScatter : register(u0);
 
-// Henyey-Greenstein 位相関数。cosTheta = dot(光の進行方向, セル→カメラ方向)。
-// g > 0 = 前方散乱 = 「光源のほうを向くと明るい」。全立体角で積分すると 1。
-// **C++ の froxel::HenyeyGreenstein (RenderTypes.h) と同一式** (RenderSelfTest が
-// 正規化と対称性を検査している = 係数を落としても気付ける)
+// Henyey-Greenstein 位相関数。cosTheta = dot(光の進行方向, セル→カメラ方向)。g > 0 = 前方散乱。
+// C++ の froxel::HenyeyGreenstein (RenderTypes.h) と同一式 (RenderSelfTest が正規化と対称性を検査)
 float HenyeyGreenstein(float cosTheta, float g)
 {
     const float gg = clamp(g, -0.95f, 0.95f); // ±1 で分母が 0 に落ちる
     const float d = max(1.0f + gg * gg - 2.0f * gg * cosTheta, 1e-4f);
-    // x^1.5 は pow ではなく x*sqrt(x) で書く。**WARP では pow が exp/log の 2 段になり、
-    // これがセル × ライト本数ぶん効く** (実測でここだけ 1 割強)
+    // x^1.5 は pow ではなく x*sqrt(x) で書く
+    // (WARP では pow が exp/log の 2 段になり、セル × ライト本数ぶん効く)
     return (1.0f - gg * gg) / (4.0f * 3.14159265f * (d * sqrt(d)));
 }
 
@@ -93,12 +81,8 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     }
 
     // ---- セル中心 → ワールド座標 ----
-    // ★スライスの**内側**を代表点にする。境界を使うと隣のセルと同じ点を評価してしまい、
-    //   1 スライスぶんの厚みが消える (手前のスライスほど薄いので近景で顕著に出る)。
-    // ★代表点は CB から来るジッタで置く (M57c)。フレーム毎に
-    //   代表点をスライス内で動かし、テンポラル (froxel_temporal.cs.hlsl) が
-    //   混ぜることでスライス方向の多重サンプルになる。**テンポラル off のときは
-    //   CPU 側が厳密に 0.5 を入れる** = セル中心
+    // ★代表点はスライスの内側に置く (境界を使うと隣のセルと同じ点を評価し、1 スライスぶんの厚みが消える)。
+    //   位置は CB のジッタ (M57c)。テンポラル off のときは CPU 側が厳密に 0.5 を入れる
     const float viewZ = FroxelSliceDepth((float)id.z + gFroxelSliceJitter,
                                          (float)gFroxelGridSize.z, gFroxelNearZ, gFroxelFarZ);
     const float2 uv = ((float2)id.xy + 0.5f) / (float2)gFroxelGridSize.xy;
@@ -106,8 +90,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     const float3 posW = mul(float4(viewPos, 1.0f), gFroxelInvView).xyz;
 
     // ---- 密度 (消散係数) ----
-    // M43a の height fog と同じ指数プロファイル。falloff == 0 なら exp(0) = 1 = 一様。
-    // 分岐にしないのは、非一様フローを増やしても得るものが無いため (exp は十分安い)
+    // M43a の height fog と同じ指数プロファイル。falloff == 0 なら exp(0) = 1 = 一様
     const float heightScale = exp(-gFroxelHeightFalloff * (posW.y - gFroxelBaseHeight));
     // 場の立体の霧 (M96)。無い / 外のセルは sigmaField = 0・emit = 0 ちょうどなので、足しても従来のビットは動かない
     float sigmaField;
@@ -136,8 +119,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         const float3 toLight = L.position - posW;
         const float dist = length(toLight);
         const float3 toLightDir = toLight / max(dist, 1e-4f);
-        // ★減衰は common.hlsli::LightSample (ApplyLighting が使う) と**同じ式**を使う。面の明るさと
-        //   霧の明るさが別の減衰で走ると、光溜まりの縁で霧だけが先に消える
+        // ★減衰は common.hlsli::LightSample と同じ式 (別の減衰だと光溜まりの縁で霧だけが先に消える)
         const float d = saturate(1.0f - dist / max(L.range, 1e-4f));
         float atten = d * d;
         if (L.type == 2) {
@@ -155,8 +137,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             shadow = SampleShadowAtlas(gFroxelShadowAtlas, gFroxelShadowSampler,
                                        gFroxelShadowTiles[ti], posW, gFroxelShadowAtlasTexel);
         }
-        // 位相関数の cosTheta は「光の進行方向 (-toLightDir) と、散乱後の進行方向
-        // (セル → カメラ)」の内積
+        // 位相関数の cosTheta =「光の進行方向 (-toLightDir) と、散乱後の進行方向 (セル → カメラ)」の内積
         const float phase = HenyeyGreenstein(dot(-toLightDir, toCamera), gFroxelAnisotropy);
         inscatter += L.color * (L.intensity * atten * shadow * phase);
     }

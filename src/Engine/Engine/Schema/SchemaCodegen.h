@@ -9,16 +9,14 @@ namespace mye::schema {
 
 // スキーマの型付きコード生成 (M50d、ADR-011)。
 //
-// 入力は**実行時レジストリ** (RegisteredSchemaTypeIds → ComponentRegistry) — スキーマ
-// JSON を再パースしない。offset/size はランタイムが実際に使っている値そのものなので、
-// レイアウト計算の二重実装が原理的に存在しない (ズレの検査は生成物内の static_assert)。
+// 入力は実行時レジストリ (RegisteredSchemaTypeIds → ComponentRegistry)。スキーマ JSON は再パースしない
+// (offset/size はランタイムが実際に使っている値。ズレの検査は生成物内の static_assert)。
 //
 // 生成物の契約:
-//   - nameHash (FNV-1a、HashStr と同一定数) は焼いてよい / **TypeId は絶対に焼かない**
+//   - nameHash (FNV-1a、HashStr と同一定数) は焼いてよい / TypeId は絶対に焼かない
 //     (登録順依存 — スキーマの増減で全部ずれる)
 //   - 生成物はエンジンヘッダを include しない (Shared/ScriptAPI.h のみ = MyePartTag 前例)
-//   - 「生成のみでは挙動不変」— 誰かが include / 参照して初めて意味を持つ。
-//     レガシー起動 (replay_verify 経路) の安全条件はこれで保たれる
+//   - 生成のみでは挙動不変 (誰かが include / 参照して初めて意味を持つ)
 
 struct CodegenField {
     std::string name;
@@ -37,7 +35,7 @@ struct CodegenComponent {
 };
 
 // 登録済みスキーマ型からモデルを組む。名前が C/C# 識別子として不正な型、
-// フィールドの nameHash / アクセサ名が衝突する型は**警告して丸ごと落とす**
+// フィールドの nameHash / アクセサ名が衝突する型は警告して丸ごと落とす
 // (半端に生成して静かに別フィールドを読むより、無い方が安全)
 std::vector<CodegenComponent> BuildCodegenModel();
 

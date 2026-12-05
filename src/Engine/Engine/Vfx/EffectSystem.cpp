@@ -27,10 +27,7 @@ void SetSubtreeEmission(World& world, EntityID root, bool on)
 }
 
 // root サブツリーの Animator を先頭へ巻き戻して再開する (ループ再生 / RestartEffect 用)。
-// playing も 1 に戻すこと — 非ループ Animator は末尾到達時に自ら playing=0 になる
-// (Animation.cpp AdvanceTime) ため、timeTicks だけ戻しても AnimationSystem が
-// !playing で continue し続けて二度と動かない。子エミッタを無条件 on に戻す
-// SetSubtreeEmission と同じ規約 (「頭から再生し直す」= サブツリー全体を再生状態へ)。
+// ★playing も 1 に戻す (非ループ Animator は末尾で自ら playing=0 になるので、timeTicks だけ戻しても動かない)
 void RestartSubtreeAnimators(World& world, EntityID root)
 {
     ForEachInSubtree(world, root, [&](EntityID e, uint32_t) {

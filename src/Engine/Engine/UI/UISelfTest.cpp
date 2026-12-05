@@ -43,9 +43,8 @@ namespace mye {
 
 namespace {
 
-// M75a: 旧 UIElement の配置引数 (anchor / x / y / w / h / space) で RectTransform + UIElement を
-// 足す検査用ヘルパ。**RectTransform を先に**足す (後から足すと UIElement のポインタが
-// アーキタイプ移動で無効になる)。戻り値は UIElement
+// 旧 UIElement の配置引数 (anchor / x / y / w / h / space) で RectTransform + UIElement を足す。
+// ★RectTransform を先に足す (後から足すと UIElement のポインタがアーキタイプ移動で無効になる)
 UIElementComponent* AddLegacyUi(World& w, EntityID e, int anchor, float x, float y, float rw,
                                 float rh, int space = 0, bool hasUiAncestor = false)
 {
@@ -630,10 +629,8 @@ bool RunUISelfTest()
             check(st2.hovered == a, "surface: a 2x surface hit-tests at half the surface px");
         }
 
-        // (i) M75b: 記録を「キャンバス座標」から「ゲーム面 px + 面の寸法」へ変えても、既定キャンバスの
-        //     座標は M70b の記録値と**同じビット**になる。M70b は EngineLoop が CanvasSize(実寸) を解き、
-        //     CaptureSnapshot が float(mouseX) / scale を記録していた。M75b はその除算を sim 側の
-        //     CanvasOfInput + SurfaceToCanvas で行う — 式が 1 回の除算のまま保たれていることの固定
+        // (i) M75b: 記録が「ゲーム面 px + 面の寸法」でも、既定キャンバスの座標は M70b の記録値
+        //     (float(mouseX) / scale) と同じビットになる = 除算が 1 回のまま保たれていることの固定
         {
             struct Surf {
                 int32_t w;
@@ -679,7 +676,7 @@ bool RunUISelfTest()
     // ---- キャンバス (M70b) ----
     // 主張は 3 つ: (1) 16:9 はどの画素数でも厳密に 1920x1080 = 既存 golden が動かない、
     // (2) 非 16:9 はアスペクトぶんだけキャンバスが伸びる (黒帯は作らない)、
-    // (3) キャンバス寸法は**アスペクト比だけの関数**で画素数に依らない
+    // (3) キャンバス寸法はアスペクト比だけの関数で画素数に依らない
     {
         struct CanvasCase {
             int w, h;      // 実 px
@@ -723,7 +720,7 @@ bool RunUISelfTest()
 
     // ---- RectTransform (M75a) ----
     // 主張: (1) 旧式 (9-grid + オフセット) と新式 (anchorMin/Max + pivot) は一致アンカー・
-    // pivot 0 で**ビット同一** = golden 4 枚が動かない根拠、(2) ストレッチ / pivot / basis が
+    // pivot 0 でビット同一 = golden 4 枚が動かない根拠、(2) ストレッチ / pivot / basis が
     // Unity の式どおり、(3) 回転はヒットテストが逆変換して判定し、恒等要素は xform を作らない、
     // (4) UI コンポーネントは UiAux フラグ付きで登録されている (IsUiOnlyEntity の許容リスト)
     {
@@ -854,7 +851,7 @@ bool RunUISelfTest()
               "rect: legacy space maps to basis (parent / canvas / root)");
 
         // (3) 回転: (100,100)-(300,150) を中心 (200,125) で 90 度回すと縦長になる。
-        //     pivot (0.5,0.5) なので anchoredPosition は**矩形の中心**を指す (Unity と同じ)
+        //     pivot (0.5,0.5) なので anchoredPosition は矩形の中心を指す (Unity と同じ)
         const EntityID rot = w.CreateEntity("rot");
         {
             auto* rt = w.AddComponent<RectTransformComponent>(rot);
@@ -1084,7 +1081,7 @@ bool RunUISelfTest()
         }
 
         // (3) 既定と同じ解き方の Canvas (基準 0 = project 既定 + Expand) の下 ≡ Canvas 無し。
-        //     Canvas エンティティは**最後に**作る = 要素の entity.index が 2 つの World で揃う
+        //     Canvas エンティティは最後に作る = 要素の entity.index が 2 つの World で揃う
         const auto buildUi = [](World& w, bool withCanvas) {
             const EntityID root = w.CreateEntity("root");
             *w.AddComponent<RectTransformComponent>(root) =
@@ -1214,7 +1211,7 @@ bool RunUISelfTest()
             }
             w.AddComponent<UIElementComponent>(front)->order = 100;
             // FocusNav の共通座標の検査用に既定キャンバスへ 2 つ。mid の中心 y=65 は box の中心の
-            // **Canvas 単位 (45) より下、既定キャンバス単位 (84.375) より上** に置いてある
+            // Canvas 単位 (45) より下、既定キャンバス単位 (84.375) より上 に置いてある
             const EntityID mid = w.CreateEntity("mid");
             {
                 auto* rt = w.AddComponent<RectTransformComponent>(mid);
@@ -1347,7 +1344,7 @@ bool RunUISelfTest()
 
     // ---- M75d: フォント計測表 ----
     {
-        // (1) 固定メトリクス (表なし) は内蔵 8x8 の組版 (textlayout::LayoutText) と**ビット一致**する。
+        // (1) 固定メトリクス (表なし) は内蔵 8x8 の組版 (textlayout::LayoutText) とビット一致する。
         //     golden を撮る構成 (--font-embedded) で Layout の箱と描いた文字が 1 画素もずれない根拠。
         //     8x8 の GlyphScale(fs) = kUILineH × fs / baseLineH(= kUILineH) = fs
         {

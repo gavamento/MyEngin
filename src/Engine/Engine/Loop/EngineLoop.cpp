@@ -132,14 +132,11 @@ namespace {
 constexpr double kFixedDt = 1.0 / 60.0;
 constexpr int kMaxTicksPerFrame = 5;   // スパイラルオブデス防止
 constexpr double kMaxFrameDt = 0.25;   // ブレークポイント等の巨大 dt をクランプ
-// ネットの入力待ち (M52h)。届いていない tick をこの時間だけ受信を回して待つ。
-// 長くするとフレームが詰まり、短くすると 1 フレーム空振りして描画が 1 回無駄になる —
-// どちらも sim には影響しない (待つのは「いつ回すか」だけ) ので体感で決めてよい値
+// ネットの入力待ち (M52h)。届いていない tick をこの時間だけ受信を回して待つ。sim には影響しない
 constexpr uint32_t kNetStallWaitMs = 6;
 
-// 決定的撮影モードで使うマウス位置 (M70c)。**どの UI 要素にも当たらない値**であればよく、
-// -1 のような「1 px 外」では anchor 次第で負の座標に置かれた要素に当たりうる。
-// 十分に大きな負値にしておけば、キャンバス座標へ正規化しても符号は変わらない
+// 決定的撮影モードで使うマウス位置 (M70c)。どの UI 要素にも当たらない十分に大きな負値
+// (-1 では anchor 次第で負の座標の要素に当たりうる)
 constexpr int32_t kShotMouseX = -100000;
 constexpr int32_t kShotMouseY = -100000;
 
@@ -177,6 +174,7 @@ private:
 
 } // namespace
 
+// 背景: docs/history/engine-core.md「EngineLoop.cpp — 起動部の配線の由来」以降の 3 節
 int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
 {
     Win32Window window;
@@ -223,18 +221,13 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     // 両方へ配線し (3 点セット契約)、PhysicsSystem の静的形状の供給口にもなる (M94k)
     TilemapSystem tilemapSystem;
     FeelLibrary feelLibrary;                 // .feel.json (M94d)
-    TerrainColliderLibrary terrainColliders; // 地形コライダー (M59i)。**描画側とは別キャッシュ**
-    // XPBD 変形体の粒子池 (M60'b)。ECS 外 sim 状態の 2 例目 — ハッシュ節 (SimSources) と
-    // snapshot 節 (SimRefs) の両方へ必ず配線する (3 点セット契約)
+    TerrainColliderLibrary terrainColliders; // 地形コライダー (M59i)。描画側とは別キャッシュ
+    // XPBD 変形体の粒子池 (M60'b)。ECS 外 sim 状態 — ハッシュ節 (SimSources) と snapshot 節 (SimRefs) の
+    // 両方へ必ず配線する (3 点セット契約)
     XpbdBackend xpbd;
-    // 音響の場 (M65a)。ECS 外 sim 状態の 3 例目 — xpbd と全く同じ 3 点セット契約で運ぶ
-    // (ハッシュ節 = SimSources / snapshot 節 = SimRefs / 池 = ここ)。
-    // ★シーンに AcousticVolume が 1 個も無ければ Sync は最初の走査で return するので、
-    //   ここに実体を置くこと自体は既存シーンのハッシュにも golden にも影響しない
+    // 音響の場 (M65a)。ECS 外 sim 状態 — xpbd と同じ 3 点セット契約で運ぶ
     AcousticField acoustic;
-    // M65f: 敵の思考。**ECS 外に持つのは航法グリッド (導出値) だけ**で、
-    // FSM の状態は全部 AgentBrainComponent 側 = ECS = snapshot に載っている。
-    // だから 3 点セット契約の対象外 (XpbdBackend / AcousticField とはそこが違う)
+    // M65f: 敵の思考。ECS 外に持つのは航法グリッド (導出値) だけなので 3 点セット契約の対象外
     AgentSystem agentSystem;
     // M82b: ナビメッシュ。ナビメッシュ本体は .mnav から作る導出値、dtCrowd とスロット表は sim 状態 (SimSnapshot の Nav 節)
     NavSystem navSystem;
@@ -266,21 +259,18 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     SoundLibrary soundLibrary;     // .sound.json (M45c)。PCM 実体は AudioSystem 側
     MixerLibrary mixerLibrary;     // .mixer.json (M45d)。バスグラフの実体は AudioSystem 側
     std::vector<ScriptAudioEvent> audioQueue; // スクリプトの再生イベント (tick 内で積む)
-    // 再生ハンドルの予約カウンタ (M45)。**採番は push 側 = ゲートされない経路**で行う。
-    // AudioSystem 側に置くと記録/検証中 (drain がゲートされる) だけ番号が進まず、
-    // スクリプトが受け取る値がリプレイで食い違う。v7 Instantiate の fileId 予約と同型。
+    // 再生ハンドルの予約カウンタ (M45)。★採番は push 側 = ゲートされない経路で行う
+    // (AudioSystem 側に置くと記録/検証中だけ番号が進まず、スクリプトが受け取る値がリプレイで食い違う)
     uint64_t audioHandleSeq = 0;
-    // スクリプト再生のバリエーション抽選 / 揺らぎ用 (M45g)。**world.Rng() とは別系統** —
-    // RNG state はワールドハッシュ対象なので、オーディオが引くと sim が壊れる
+    // スクリプト再生のバリエーション抽選用 (M45g)。★world.Rng() とは別系統 (RNG state はハッシュ対象)
     Pcg32 audioScriptRng;
     std::wstring pendingScene;                // LoadScene の遅延ロード先 (tick 末に消費)
     // シーンを読み込んだ回数 (TickRunner が数える)。描画が前のシーンの履歴を捨てる契機
     uint32_t sceneLoadSerial = 0;
     uint32_t renderSceneLoadSerial = 0;
     bool cullFreezeApplied = false; // --cull-freeze-frame を立て済みか
-    // M51g: SaveGame/LoadGame のスロット要求 (-1 = なし)。積み手はスクリプト API (v12)。
-    // Save は tick 末ハッシュ後の出力レーンで書出、Load は pendingScene と同じ
-    // セーフポイントで消費し record/verify 中は no-op + WARN (決定台帳 5)
+    // M51g: SaveGame/LoadGame のスロット要求 (-1 = なし)。Save は tick 末ハッシュ後の出力レーンで書出、
+    // Load は pendingScene と同じセーフポイントで消費し record/verify 中は no-op + WARN
     int pendingSaveSlot = -1;
     int pendingLoadSlot = -1;
     int pendingLoadPersistSlot = -1; // M70c: LoadPersist (シーンを動かさないロード)
@@ -402,13 +392,12 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     window.AddMsgHandler([&input](void* hwnd, uint32_t msg, uint64_t wp, int64_t lp, int64_t& result) {
         return input.HandleMessage(hwnd, msg, wp, lp, result);
     });
-    // M64a: 生マウスデルタ (WM_INPUT) の受け口。**ハンドラ登録の後**に呼ぶ —
+    // M64a: 生マウスデルタ (WM_INPUT) の受け口。ハンドラ登録の後に呼ぶ —
     // 登録前だと最初の WM_INPUT を誰も受け取らない
     input.AttachRawInput(window.Hwnd());
 
-    // シェーダは 2 ルート解決: <assets>\shaders を先に見て、無ければエンジン組込みへ落ちる。
-    // プロジェクトに同名を置けば上書きできる。レガシー起動では両者が同一なので 1 本に畳む。
-    // 配布済み Runtime はリポジトリが無いので dist\assets\shaders のみ (DoPackage が同梱する)
+    // シェーダは 2 ルート解決: <assets>\shaders → エンジン組込み (同名を置けば上書き)。レガシー起動では
+    // 両者が同一なので 1 本に畳む。配布済み Runtime は dist\assets\shaders のみ
     {
         std::vector<std::wstring> shaderDirs{ assetsRoot + L"\\shaders" };
         const std::wstring engineShaders = FindEngineShaderDir();
@@ -434,16 +423,13 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     reportStartupStage(StartupStage::Shaders);
     resources.Init(device);
     // sim が AssetID から形状・設定を引くライブラリ群 (HeadlessSim と共有、SimInit.h)。
-    // 破片資産 (.mfrac) の Clear() 後の再登録は呼び出し側が ReregisterAll() を呼ぶ責務
-    // (現状の呼び出し元はまだ無い)
+    // ★破片資産 (.mfrac) を Clear() したら呼び出し側が ReregisterAll() を呼ぶ (今は呼び出し元が無い)
     InstallSimLibraries({ &resources, &meshColliders, &convexColliders, &fractureAssets,
                           &physMatLibrary, &terrainColliders, &navFilterLibrary, &behaviorTreeLibrary,
                           &blackboardLibrary, &spriteLibrary, &spriteAnimLibrary, &shapeLibrary2D, &tilePaletteLibrary,
                           &tilemapLibrary, &tilemapSystem, &physicsSystem, &spriteShapeLibrary, &feelLibrary });
-    // M76e: Deep-Modal 推論。CLI (--modal-backend) は綴りだけ検査済みで、未実装名
-    // ("d3d11cs") への縮退はここ (SetBackendByName) が WARN 付きでやる。
-    // .dmnet が無い (M76h 未実装/未生成) 環境では LoadModel が false を返すだけで、
-    // 以後 Request() は常に NoModel = 既存の音経路 (WaveSound 等) に一切影響しない
+    // M76e: Deep-Modal 推論。未実装名 ("d3d11cs") の縮退は SetBackendByName が WARN 付きでやる。
+    // .dmnet が無ければ LoadModel が false を返すだけで、Request() は常に NoModel = 既存の音経路は無傷
     modalSounds.Init(&resources);
     modalSounds.SetBackendByName(WideToUtf8(config.modalBackendName));
     modalsound::Install(&modalSounds);
@@ -524,28 +510,26 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     renderSystem.enableRtShadow = config.rtShadow;     // M46g (--rt-shadow、Deferred のみ)
     renderSystem.enableRtRefl = config.rtRefl;         // M46h (--rt-refl、Deferred のみ)
     renderSystem.rtReflRestir = config.rtRestir;       // M67d (--rt-restir、RT 反射が前提)
-    // M67f: ReSTIR の再利用パラメータ。**CLI が触るのはこの 3 つだけ** — クラス表と
-    // SVGF の設定は定数表の既定のまま (実行中の調整はエディタのスライダで行う)
+    // M67f: ReSTIR の再利用パラメータ。CLI が触るのはこの 3 つだけ
     renderSystem.rtReflRestirParams.spatial = config.rtRestirSpatial ? 1 : 0;
     renderSystem.rtReflRestirParams.visRay = config.rtRestirVisRay ? 1 : 0;
     renderSystem.rtReflRestirParams.classOverride = config.rtClassOverride;
     renderSystem.enableFroxel = config.froxel;         // M57b (--froxel)
     renderSystem.froxelSettings.temporal = config.froxelTemporal; // M57c (--froxel-no-temporal)
     renderSystem.froxelDumpFrame = config.froxelDumpFrame; // M57b/M57c (--froxel-dump N)
-    // M65d: 音響の残光ボリューム。**ここが唯一の配線点** — AssetPreviewCache が持つ
-    // 別の RenderSystem は誰もここを埋めないので、サムネイルに音の光が漏れない
+    // M65d: 音響の残光ボリューム。★ここが唯一の配線点 (AssetPreviewCache の別 RenderSystem は埋めない =
+    // サムネイルに音の光が漏れない)
     renderSystem.acousticField = &acoustic;
-    // M96: かき乱しフィールド。**ここが唯一の配線点** (残光と同じ理由 — AssetPreviewCache の別インスタンスは埋めない)。
+    // M96: かき乱しフィールド。ここが唯一の配線点 (残光と同じ理由 — AssetPreviewCache の別インスタンスは埋めない)。
     // scene は EngineLoop のメンバで、シーンの切り替えは中身の差し替えなのでアドレスは変わらない
     renderSystem.disturbance = &scene.Disturbance();
     renderSystem.disturbanceWorld = &scene.GetWorld();
     renderSystem.acousticDumpFrame = config.acousticDumpFrame; // M65d (--acoustic-dump N)
-    renderSystem.acousticFront = config.acousticFront;         // 2026-09-12 (--no-acoustic-front)
-    // M68a: 音響 × オーディオ。**ここが唯一の配線点** (残光の 1 行上と同じ理由 —
-    // AssetPreviewCache が持つ別インスタンスは誰も埋めないので、試聴音が遮蔽されない)
+    renderSystem.acousticFront = config.acousticFront;         // --no-acoustic-front
+    // M68a: 音響 × オーディオ。ここが唯一の配線点 (同上)
     audioSources.SetAcousticField(&acoustic);
     audioSources.SetAcousticAudioLog(config.acousticAudioLogTicks);
-    // M76f: 衝突音のモーダル合成。**ここが唯一の配線点** (残光 / 音響の 1 行上と同じ理由)
+    // M76f: 衝突音のモーダル合成。ここが唯一の配線点 (同上)
     audioSources.SetModalLibrary(&modalSounds);
     audioSources.SetModalAudioLog(config.modalAudioLogTicks);
     audioSources.SetModalSyncBake(config.modalSyncBake);
@@ -559,34 +543,23 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     renderSystem.postFxSettings.fxaa = config.postFxFxaa;
     renderSystem.postFxSettings.taaOn = config.postFxTaa ? 1 : 0; // M55d (--taa、Deferred のみ)
     renderSystem.postFxSettings.motionBlurIntensity = config.postFxMotionBlur; // M55e
-    // M44b: リプレイ記録/検証・スクショの実行では露出適応を 1 フレーム収束にして
-    // 決定的スクショを成立させる (aeInstant は Merge が base 維持する Settings 専用フィールド)
+    // M44b: リプレイ記録/検証・スクショの実行では露出適応を 1 フレーム収束にする (決定的スクショ)
     renderSystem.postFxSettings.aeInstant = !config.replayVerifyPath.empty()
         || !config.replayRecordPath.empty() || config.IsCaptureRun();
-    // M46c: 同じ理由でレイトレのサンプル列もフレームで進めない (毎フレーム同じノイズ =
-    // スクリーンショットが決定的になる)。GPU 上で完結し読み戻さないので sim には無関係。
-    // M46d: ただし freeze 中はテンポラル蓄積が「同じ 1 サンプルを積む」だけになり
-    // デノイズ効果がスクショに写らない。--rt-anim-seed で自動 freeze を明示解除できる
+    // M46c: 同じ理由でレイトレのサンプル列もフレームで進めない。--rt-anim-seed で自動 freeze を解除
+    // (freeze 中はテンポラル蓄積のデノイズ効果がスクショに写らない)
     renderSystem.rtFreezeSeed =
         (config.rtFreezeSeed || renderSystem.postFxSettings.aeInstant) && !config.rtAnimSeed;
 
     // スキーマ由来の動的コンポーネント (M48j) の登録 → GameLogic.dll のロードは LoadGameLogic
     // (SimInit.cpp。HeadlessSim と共有)。
-    // GameLogic.dll (スクリプト層)。監視先は起動形態で 2 通りに分かれる:
-    //   レガシー起動 (--project なし) = エンジンの exe と同じ構成のビルド出力。
-    //     build\GameLogic.vcxproj が作るもので、replay_verify / selftest はこちらを使う
-    //   プロジェクト起動 = <project>\cache\GameLogic.dll。
-    //     エディタの Rebuild Scripts が cache\GameLogic.vcxproj を生成して MSBuild で焼く
-    //     (AssetOps.cpp の PrepareProjectScriptsBat)。★sln の外なので、エンジンを
-    //     ビルドしても追従しない = MYE_API_VERSION を bump すると次に開いたとき拒否される
-    //     (M70e: 三校の v15 DLL が v16 のエディタに拒否され、当時の DllReloader は
-    //     500ms ごとに再試行して棚を積んだ)。2026-09-18 以降、**エディタ**はこの初回ロード
-    //     失敗を見て起動直後に 1 回だけ自動で焼き直す (EditorApp::OnStart の
-    //     ShouldAutoRebuildScripts)。Runtime は焼かない — 開始ワールドを固定したまま
-    //     走るのが仕事で、途中で DLL が入れ替わるとリプレイ照合もネットの開始ハッシュ
-    //     照合も壊れる。Runtime で版違いを踏んだらエディタで開き直すか手で MSBuild する
-    // 分岐は assetsRoot ではなく projectRoot の有無で行う — assetsRoot 由来にすると
-    // レガシー時に <repo>\cache\GameLogic.dll を見に行って既存の検証経路が壊れる
+    // GameLogic.dll (スクリプト層)。監視先は起動形態で 2 通り:
+    //   レガシー起動 (--project なし) = exe と同じ構成のビルド出力 (replay_verify / selftest はこちら)
+    //   プロジェクト起動 = <project>\cache\GameLogic.dll (Rebuild Scripts が焼く。★sln の外なので
+    //     MYE_API_VERSION を bump したらプロジェクト側でも焼き直す)。エディタは初回ロードの失敗を見て
+    //     起動直後に 1 回だけ自動で焼き直す (ShouldAutoRebuildScripts)。★Runtime は焼かない
+    //     (途中で DLL が入れ替わるとリプレイ照合もネットの開始ハッシュ照合も壊れる)
+    // ★分岐は assetsRoot ではなく projectRoot の有無 (assetsRoot 由来だとレガシー時に <repo>\cache を見に行く)
     {
         const std::wstring cacheHot =
             (std::filesystem::path(assetsRoot).parent_path() / L"cache" / L"hot").wstring();
@@ -600,11 +573,10 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
 
     // C# スクリプトホスト (CoreCLR)。未導入でも失敗ログのみでエンジンは継続する
     if (managedHost.Init(GetExecutableDir(), &scene)) {
-        // C# の CPU 版と [ComputeKernels] の宣言は CompileScripts の中で登録される。ForEach の引き先が
-        // 後の WireScriptServices まで未設定だと、この起動時のコンパイルの登録がエンジンに拒否される
+        // ★C# の CPU 版と [ComputeKernels] の宣言は CompileScripts の中で登録される。ForEach の引き先を
+        //   ここで設定しないと、起動時のコンパイルの登録がエンジンに拒否される
         managedHost.SetComputeService(&computeService);
-        // スキーマ定数/アクセサを生成してからコンパイル (M50d)。Compile は
-        // assets\scripts を再帰収集するので Generated\ は追加設定ゼロで混ざる
+        // スキーマ定数/アクセサを生成してからコンパイル (M50d。Generated\ は再帰収集で混ざる)
         schema::WriteCSharpBindings(assetsRoot);
         managedHost.CompileScripts(assetsRoot + L"\\scripts"); // 起動時に既存 C# を一括コンパイル
     }
@@ -612,15 +584,12 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     // シーン保存/復元時に C# コンポーネントのフィールドを永続化する hook を登録
     SceneSerializer::SetManagedHost(&managedHost);
 
-    // オーディオ (M19/M45)。XAudio2 初期化 + 両ホストへ共有バッファ接続。
-    // 初期化失敗 (ヘッドレス / --no-audio) でもエンジンは継続する (再生が no-op になるだけ)。
-    // クリップの実ロードは M45c から RegisterAssetLibraries (assets\**\*.wav|*.ogg の走査) が
-    // 担う — 単一ファイルのハードコードはここには置かない
+    // オーディオ (M19/M45)。XAudio2 初期化 + 両ホストへ共有バッファ接続。初期化失敗 (ヘッドレス /
+    // --no-audio) でもエンジンは継続する。クリップの実ロードは RegisterAssetLibraries が担う
     audioSystem.Init(config.audio);
     audioScriptRng.Seed(kAudioScriptRngSeed); // world.Rng() とは別ストリーム
     reportStartupStage(StartupStage::Audio);
-    // v13 (M52i): ネットセッションの状態 POD。**宣言はここ** (スクリプトへ配線する
-    // 時点で生きていること = Run のスコープ)。中身を書くのはフレーム末の 1 か所だけ
+    // v13 (M52i): ネットセッションの状態 POD。中身を書くのはフレーム末の 1 か所だけ
     NetRuntimeInfo netInfo;
     {
         SimSharedServices shared;
@@ -700,10 +669,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
 
     // M25: ジョブシステム起動 (min(16, cores-2) ワーカー)。--no-jobs で直列化。
     jobs::System().Init();
-    // ★以降の early return (.rep の読み込み・復元の失敗など) でもワーカーを必ず join する。
-    //   join しないまま抜けると、プロセス終了で std::thread のデストラクタが std::terminate を呼び、
-    //   「.rep が読めない」だけの失敗が異常終了になる。通常の終了経路は下の Shutdown 群が先に呼ぶので、
-    //   ここは 2 回目 = 何もしない (Shutdown は冪等)
+    // ★以降の early return でもワーカーを必ず join する (join せずに抜けると std::terminate)。
+    //   通常の終了経路では下の Shutdown 群が先に呼ぶので、ここは 2 回目 = 何もしない (冪等)
     struct JobSystemScope {
         ~JobSystemScope() { jobs::System().Shutdown(); }
     } jobSystemScope;
@@ -711,7 +678,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     MYE_LOG_INFO("[jobs] %s (%d workers)", config.useJobs ? "enabled" : "disabled (serial)",
                  jobs::System().WorkerCount());
     // sim 索引 (M51a) とアセットクックキャッシュ (M51b)。
-    // クックのディレクトリの二経路は GameLogic.dll と同じ規則 — 分岐は必ず projectRoot で判定する
+    // クックのディレクトリの分岐は GameLogic.dll と同じく projectRoot で判定する
     ConfigureSimCaches(config,
                        (config.projectRoot.empty() ? GetExecutableDir() : config.projectRoot)
                            + L"\\cache\\cooked");
@@ -725,11 +692,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
         config.netRole != 0 || !config.replayRecordPath.empty() || onlineWanted);
 
     // ---- クラッシュバンドル (M52f) ----
-    // ★設置は app.OnStart の**前**。シーンロードやスクリプト初期化で落ちるのは
-    //   もっともありふれた壊れ方で、そこを取りこぼすとハンドラの価値が半分になる。
-    //   この時点ではリングがまだ空 (crash.rep 無し) だが、minidump と crash.txt は残る。
-    // リングとペイロードは Run のスコープに置く = ハンドラが掴むポインタはこの関数が
-    // 生きている間だけ有効。解除は下の CrashHandlerScope (RAII) が受け持つ
+    // ★設置は app.OnStart の前 (シーンロードやスクリプト初期化で落ちるのを取りこぼさない)。
+    // リングとペイロードは Run のスコープに置く。解除は下の CrashHandlerScope (RAII)
     CrashRing crashRing;
     CrashPayload crashPayload;
     crashPayload.ring = &crashRing;
@@ -746,10 +710,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
         crashCfg.payloadUser = &crashPayload;
         InstallCrashHandler(crashCfg);
     }
-    // ★Install 以降には early return が何本かある (埋め込みスナップショットの復元失敗など)。
-    //   そこで外し忘れると、破棄済みの ctx / crashRing を指したハンドラが Run を抜けた後も
-    //   居座る。RAII に任せて経路を数えないで済ませる — この guard は crashRing /
-    //   crashPayload / ctx より**後**に宣言してあるので、必ずそれらより先に走る
+    // ★Install 以降の early return で外し忘れないよう RAII にする。この guard は crashRing /
+    //   crashPayload / ctx より後に宣言してあるので、必ずそれらより先に走る
     struct CrashHandlerScope {
         ~CrashHandlerScope() { UninstallCrashHandler(); }
     } crashHandlerScope;
@@ -760,14 +722,14 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     MYE_LOG_INFO("Engine loop started (fixed dt = %.4f s, assets = %s)",
                  kFixedDt, WideToUtf8(assetsRoot).c_str());
 
-    // M51d: 前 tick の入力 (アクションの pressed/released 判定用)。tick 0 はゼロ値 (決定台帳 4)。
-    // M52g: レーンごとに持つ。**常に kMaxPlayers 本**確保する — 実効レーン数で伸縮させると
-    // スナップショット blob のレイアウトが起動オプション依存になる (SimSnapshot.cpp 参照)
+    // M51d: 前 tick の入力 (アクションの pressed/released 判定用)。tick 0 はゼロ値。
+    // M52g: ★常に kMaxPlayers 本確保する (実効レーン数で伸縮させるとスナップショット blob の
+    //   レイアウトが起動オプション依存になる)
     InputSnapshot prevTickInput[kMaxPlayers] = {};
 
     // ---- sim スナップショットの参照束 (M52d) ----
-    // 撮影対象は record/verify がハッシュを撮っている範囲と同一 (決定台帳 1)。
-    // --snapshot-stress と、後続サブ (タイムトラベル / クラッシュ / ロールバック) が共有する
+    // 撮影対象は record/verify がハッシュを撮っている範囲と同一。
+    // --snapshot-stress / タイムトラベル / クラッシュ / ロールバックが共有する
     SimRefs simRefs;
     simRefs.scene = &scene;
     simRefs.particles = &particleSystem.Cpu();
@@ -780,7 +742,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     simRefs.collision = &collisionSystem;
     simRefs.scripts = &scriptHost;
     simRefs.prevTickInput = prevTickInput;
-    // M52e: 音の再生ハンドル採番も sim へ戻る値なのでリングに載せる (SimSnapshot.h 参照)
+    // M52e: 音の再生ハンドル採番も sim へ戻る値なのでリングに載せる
     simRefs.audioHandleSeq = &audioHandleSeq;
     simRefs.tickIndex = &ctx.tickIndex;
 
@@ -795,9 +757,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     }
 
     // ---- 入力レーン数の確定 (M52g) ----
-    // 走行中は変えない。**検証時だけは .rep の playerCount が指定に勝つ** —
-    // tick レコード長がファイル側で決まっているので、ここで食い違うと入力が
-    // 1 レーンぶんずつずれて読まれる (無音で全 tick MISMATCH になる最悪の壊れ方)
+    // 走行中は変えない。★検証時だけは .rep の playerCount が指定に勝つ (tick レコード長がファイル側で
+    //   決まっているので、食い違うと入力が 1 レーンぶんずつずれて全 tick MISMATCH になる)
     ctx.playerCount = 1;
     if (config.localPlayers > 1) {
         ctx.playerCount = (config.localPlayers >= static_cast<int>(kMaxPlayers))
@@ -806,44 +767,35 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     }
 
     // ---- ネット対戦セッション (M52h、決定台帳 5) ----
-    // ここでやることは 2 つだけ: 「同じものを走らせているか」を入口で照合することと、
-    // 消費するレーン数を確定させること。以降、tick が何を消費するかは NetSession が
-    // そろえた確定入力だけで決まる (= 2 台の .rep がバイト一致する根拠)
+    // ここでやるのは「同じものを走らせているか」の入口照合と、消費するレーン数の確定だけ。
+    // 以降、tick が何を消費するかは NetSession がそろえた確定入力だけで決まる
     NetSession net;
     InputSnapshot netLiveInput = {}; // フレーム頭のライブ入力 (自レーンぶん)
     // ---- 予測ロールバック (M52i) ----
     // netRb   … 投機記録 + 巻き戻し先スナップショットのリング
-    // netInfo … 上位 (エディタの NetWindow / ABI v13 のスロット) へ見せる POD。
-    //           **毎フレーム 1 回だけ EngineLoop が書く** (読み手は触らない)
+    // netInfo … 上位 (NetWindow / ABI v13) へ見せる POD。毎フレーム 1 回だけ EngineLoop が書く
     NetRollback netRb;
     bool netRollbackActive = false;
     bool netDesync = false;
     uint64_t netDesyncTick = 0;
     uint64_t netDesyncScan = 0; // 次に突き合わせる checkpoint tick (M52i)
-    // ★接続できなかったときは **return せずにフレームループを 0 周で抜ける**。
-    //   ここで早期 return すると下の Shutdown 群 (ジョブのワーカー join / CoreCLR /
-    //   D3D) を素通りして、デストラクタ順で abort する = 「相手に断られた」だけなのに
-    //   クラッシュハンドラがバンドルを吐く (実装中に実測: exit code 3 + crash\<stamp>\)。
-    //   ネットは「繋がらない」が日常的に起きるレーンなので、そこを異常終了にしない
+    // ★接続できなかったときは return せずにフレームループを 0 周で抜ける (早期 return は下の
+    //   Shutdown 群を素通りしてデストラクタ順で abort する = 断られただけでクラッシュバンドルが出る)
     bool netFailed = false;
-    // ★--replay-verify はネットに勝つ。.rep には全レーンの入力が既に入っているので、
-    //   そこへネット越しの入力を混ぜたら検証にならない
+    // ★--replay-verify はネットに勝つ (.rep には全レーンの入力が既に入っている)
     const bool netWanted = config.netRole != 0 && config.replayVerifyPath.empty();
     // 専用サーバへ接続するクライアント (M81e) は P2P (host / join) と別の経路 (ClientSimRunner)。
-    // netEnabled は P2P だけを指す。どちらも「ネット中」として共有する箇所は netEnabled || clientEnabled と書く
-    // ★M93: オンラインのロビーから実行中に接続を始めると false → true になる (StartClient)。
-    //   P2P (netEnabled) は起動時に決まったまま
+    // netEnabled は P2P だけを指す。両方を「ネット中」として扱う箇所は netEnabled || clientEnabled と書く。
+    // ★M93: オンラインのロビーから接続を始めると実行中に false → true になる (P2P の netEnabled は起動時のまま)
     bool clientEnabled = netWanted && config.netRole == static_cast<int>(NetRole::Client);
     const bool netEnabled = netWanted && !clientEnabled;
     if (config.netRole != 0 && !config.replayVerifyPath.empty()) {
         MYE_LOG_WARN("[net] --replay-verify wins over the net session (the .rep already carries "
                      "every lane's input)");
     }
-    // 自レーンの tick 入力。**「tick T の値は T と入力源だけで決まる」**ようにしてあるので、
-    // 先出し (priming) でも通常 tick でも同じ関数で作れる。合成入力のときは
-    // SynthLaneInput(T, 自レーン) なので、2 台合わせた列は
-    // 「--local-players 2 --synth-input のローカル実行」と 1 バイトも変わらない
-    // (net_verify.bat はそこまで含めて照合する)
+    // 自レーンの tick 入力。★「tick T の値は T と入力源だけで決まる」— 先出しでも通常 tick でも
+    //   同じ関数で作る。合成入力なら 2 台合わせた列は --local-players 2 --synth-input のローカル実行と
+    //   バイト一致する (net_verify.bat が照合する)
     const auto NetLocalInput = [&](uint64_t targetTick) -> InputSnapshot {
         return config.synthInput ? SynthLaneInput(targetTick, net.LocalPlayerIndex())
                                  : netLiveInput;
@@ -856,8 +808,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
         ncfg.playerCount = static_cast<uint32_t>(config.netPlayers);
         ncfg.inputDelay = static_cast<uint32_t>(config.netInputDelay);
         ncfg.lossPercent = static_cast<uint32_t>(config.netLossPercent);
-        // ★M52 は 2 人 P2P に限定 (計画「見送り」)。3 人以上はメッシュ / リレー /
-        //   NAT 越えが要るので、黙って動くふりをせずここで止める
+        // ★2 人 P2P 限定。3 人以上は黙って動くふりをせずここで止める
         if (ncfg.playerCount != 2) {
             MYE_LOG_ERROR("[net] --net-players %u is not supported: this build does 2-player "
                           "peer-to-peer only", ncfg.playerCount);
@@ -868,24 +819,21 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
         id.playerCount = ncfg.playerCount;
         id.inputDelay = ncfg.inputDelay;
         id.configBits = BuildSessionConfigBits(config);
-        // UI キャンバス (M70b)。**アスペクト比が違う 2 台は入口で弾く** —
-        // sim (ヒットテスト / フォーカスナビ) が読むのはレーン 0 = ホスト側のキャンバスなので、
-        // 参加側のアスペクトが違うと「見えている場所」と「押せる場所」が参加側だけズレる。
-        // ★16:9 同士なら解像度が違っても通る (キャンバスが厳密に 1920x1080 で一致するため)
+        // UI キャンバス (M70b)。★アスペクト比が違う 2 台は入口で弾く (sim が読むのはレーン 0 =
+        // ホスト側のキャンバスで、参加側だけ「押せる場所」がズレる)。16:9 同士なら解像度が違っても通る
         {
             const uilayout::CanvasInfo c =
                 uilayout::CanvasSize(swapChain.Width(), swapChain.Height());
             id.canvasW = static_cast<float>(c.w);
             id.canvasH = static_cast<float>(c.h);
-            // M75b で欄を確保した 2 本 (照合は NetSession 側)。
-            // 基準解像度は project_settings の実効値 (M75c)、計測表は起動時に読んだ表の FNV (M75d。
-            // 表なし = 0 同士は一致扱い)
+            // 基準解像度は project_settings の実効値 (M75c)、計測表は起動時に読んだ表の FNV
+            // (M75d。表なし = 0 同士は一致扱い)。照合は NetSession 側
             id.referenceW = uilayout::DefaultCanvasDesc().referenceW;
             id.referenceH = uilayout::DefaultCanvasDesc().referenceH;
             id.fontMetricsHash = uitext::ActiveFontMetrics().Hash();
         }
-        // 開始点のワールドハッシュ。**tick 末にハッシュを撮るのと同じ点** (OnStart +
-        // ApplyStructuralChanges の直後) で撮る = 「同じシーンから始めたか」の機械照合
+        // 開始点のワールドハッシュ。tick 末にハッシュを撮るのと同じ点 (OnStart +
+        // ApplyStructuralChanges の直後) で撮る
         id.startWorldHash = HashWorld(scene.GetWorld(),
                                       simRefs.HashSources());
         const bool ok = !netFailed && net.Start(ncfg, id, ctx.tickIndex)
@@ -896,16 +844,14 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
         }
         ctx.playerCount = ncfg.playerCount;
         // ---- 先出し (priming) ----
-        // 入力遅延 N tick = 「tick T が消費するのは T-N フレームで確定した入力」。
-        // 最初の N tick には対応する過去が無いので、ここで作って送っておく。
-        // ★これをやらないと tick 0 の時点で自レーンが空 = 双方が永久に stall する
+        // 入力遅延 N tick ぶん、最初の N tick が消費する入力をここで作って送っておく。
+        // ★やらないと tick 0 の時点で自レーンが空 = 双方が永久に stall する
         for (uint32_t k = 0; k < ncfg.inputDelay && !netFailed; ++k) {
             const uint64_t target = ctx.tickIndex + k;
             net.SubmitLocalInput(target, NetLocalInput(target));
         }
         // ---- ロールバックのリング開始 (M52i) ----
-        // ★撮影点は startWorldHash を撮ったのと**同じ点** (OnStart + 構造変更適用の直後)。
-        //   ここが「tick startTick が走る前」の状態 = 最初の巻き戻し先になる
+        // ★撮影点は startWorldHash を撮ったのと同じ点 = 最初の巻き戻し先
         if (!netFailed && config.netRollback) {
             netRollbackActive = netRb.Begin(simRefs, ctx.tickIndex, kNetMaxSpeculation);
         }
@@ -939,7 +885,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     FillSessionConfigFromProject(sessionConfig, config);
 
     // ---- 反射プローブのベイカ (M56e、--probe-bake のときだけ実体を持つ) ----
-    // 専用の RenderSystem を内側に抱えるので、使わない実行では確保もしない
+    // 専用の RenderSystem を内側に抱えるので、使わない実行では確保しない
     std::unique_ptr<ProbeBaker> probeBaker;
     bool probeBaked = false;
     // M56f: 焼き上がった束 (テクスチャの所有者)。renderSystem がここを指す
@@ -969,9 +915,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             netInfo.playerCount = sessionConfig.playerCount;
         }
         if (!player.Snapshot().empty()) {
-            // v4 の埋め込み初期状態 (M52d)。**シーンの中身に依存せず**記録開始時点へ丸ごと
-            // 戻せるので、配布ビルドで落ちた .rep をどのシーンからでも再生できる (M52f が本命)。
-            // RNG も prevTickInput も blob に入っているので個別復元は不要
+            // v4 の埋め込み初期状態 (M52d)。シーンの中身に依存せず記録開始時点へ丸ごと戻す
+            // (RNG も prevTickInput も blob に入っているので個別復元は不要)
             if (!RestoreSimSnapshot(simRefs, player.Snapshot().data(), player.Snapshot().size())) {
                 MYE_LOG_ERROR("[replay] embedded snapshot could not be restored");
                 return 1;
@@ -979,17 +924,15 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             MYE_LOG_INFO("[replay] restored embedded snapshot (%zu bytes)",
                          player.Snapshot().size());
         } else {
-            // 記録開始時の RNG 状態を復元して同一 tick 列を再現する (v3 以来の従来経路)
+            // 記録開始時の RNG 状態を復元して同一 tick 列を再現する (v3 以来の経路)
             scene.GetWorld().Rng().Restore(player.RngState(), player.RngInc());
         }
         verifyStartTick = ctx.tickIndex;
     } else if (!config.replayRecordPath.empty() && !netFailed && !clientEnabled
                && !(onlineWanted && (config.onlineAutoHost || !config.onlineAutoJoin.empty()))) {
         // (専用サーバのクライアントは、参加スナップショットの復元後に onSnapshotApplied が記録を始める)
-        // 接続できなかったときは記録も始めない (0 tick の .rep を残すと、後で
-        // 「録れているのに中身が無い」という別の謎になる)。
-        // --rep-snapshot: 記録開始時点の sim 状態を .rep の先頭へ埋め込む。
-        // ここは app.OnStart + ApplyStructuralChanges の直後 = 構造変更が空の撮影点
+        // 接続できなかったときは記録も始めない (0 tick の .rep を残さない)。
+        // --rep-snapshot: ここは app.OnStart + ApplyStructuralChanges の直後 = 構造変更が空の撮影点
         std::vector<std::byte> startSnapshot;
         if (config.replayEmbedSnapshot && !CaptureSimSnapshot(simRefs, startSnapshot)) {
             MYE_LOG_ERROR("[replay] could not capture the embedded snapshot");
@@ -1017,9 +960,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     }
 
     // ---- クラッシュ .rep のリングを起こす (M52f) ----
-    // ★ここが「構造変更が空」の最初の撮影点で、かつ埋め込みスナップショットの復元
-    //   (verify) より**後**。先に起こすと復元で tick 番号が飛んでリングが取り直しになる。
-    // 記録/検証中も動かす — そこで落ちた .rep も同じ価値がある
+    // ★埋め込みスナップショットの復元 (verify) より後に起こす (先だと復元で tick 番号が飛んで
+    //   リングが取り直しになる)。記録/検証中も動かす
     if (config.crashHandler) {
         // ★レコード長を決めるので Begin より前に (M52g)。ここから先 playerCount は動かない
         CrashRingConfig crashCfg = crashRing.Config();
@@ -1035,8 +977,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     }
 
     // ---- 決定的スクショ (M52c) ----
-    // 「同じコマンドを 2 回叩いたら同じ PNG が出る」を成立させるモード。連番撮影
-    // (--shot-every) は実時間で回したいライブ検証用なので対象外、--shot-realtime で明示解除。
+    // 「同じコマンドを 2 回叩いたら同じ PNG が出る」モード。--shot-every は対象外、--shot-realtime で解除。
     // ★frame 番号 == tick 番号になるので --shot-frame N は「N tick 目の絵」を指す
     const bool deterministicShot =
         config.IsCaptureRun() && config.screenshotEvery == 0 && !config.shotRealtime;
@@ -1045,28 +986,22 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                      "(frame index == tick index)");
     }
 
-    // ★起動時ミキサー (.mixer.json) のバスグラフを**最初のフレームより前**に作っておく。
-    //   ApplyMixer は「UI のドラッグ操作を 1 フレームに束ねる」ために再構築を保留するが、
-    //   RegisterAssetLibraries が起動時に必ず 1 回呼ぶので、放っておくと**フレーム 0 の
-    //   audioSystem.Update() で再構築が走り、その直前に audioSources.Update() が
-    //   playOnAwake で鳴らした音を DestroyAllSourceVoices が全部殺す**。
-    //   AudioSourceSystem は「voice が消えた = 鳴り終わった」と解釈して started を
-    //   立てたままにするので、ループ音が二度と復活しない (M68a の hum が 2 tick で
-    //   無音になって発覚。dt = 0 なのでフェードもメーターも進まない)
+    // ★起動時ミキサーのバスグラフを最初のフレームより前に作っておく。放っておくとフレーム 0 の
+    //   audioSystem.Update() で再構築が走り、直前に playOnAwake で鳴らした音を全部殺す
+    //   (ループ音が二度と復活しない)
     audioSystem.Update(0.0f);
 
     // ---- メインループ (フェーズ構成は engine_spec.md 5.3 / ADR-005) ----
     double accumulator = 0.0;
-    // 生マウスデルタとホイールの持ち越し (2026-09-15)。tick の回らないフレームで動かした分を
-    // 次に回る tick へ渡し、1 フレームで複数本回っても最初の 1 本にだけ渡す (Input.h の解説)
+    // 生マウスデルタとホイールの持ち越し。tick の回らないフレームで動かした分を次に回る tick へ渡し、
+    // 1 フレームで複数本回っても最初の 1 本にだけ渡す (正本: Input.h)
     PointerDeltaCarry pointerCarry;
     bool running = !netFailed; // 接続失敗時は 1 フレームも回さずに通常の後始末へ落ちる
     // M36b 描画補間: 前 tick 末のワールド行列 (tick 頭に採取)。record/verify 中は不使用
     PrevWorldStore prevWorld;
     bool lastTickSimulated = false;
 
-    // --snapshot-stress の作業領域と実測 (M52d)。撮り直し用にバッファを 2 本持つのは、
-    // 「撮る → 戻す → 撮り直してバイト比較」で非対称な復元をその場で捕まえるため
+    // --snapshot-stress の作業領域と実測 (M52d)。「撮る → 戻す → 撮り直してバイト比較」用に 2 本持つ
     std::vector<std::byte> stressBlob;
     std::vector<std::byte> stressBlobAgain;
     uint64_t stressCount = 0;
@@ -1075,8 +1010,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     double stressRestoreMs = 0.0;
 
     // ---- tick 本体へ渡す参照束 (M52d) ----
-    // 中身はすべてこのスコープのローカルなので、ループ前に 1 回組んで使い回す
-    // (契約は TickRunner.h の TickServices)
+    // ループ前に 1 回組んで使い回す (契約は TickRunner.h の TickServices)
     // tick 本体が読む設定の写し。参加後の tick 番号で決まる検証用の poke だけを実行中に書き換える
     EngineConfig tickConfig = config;
     TickServices tickServices;
@@ -1141,20 +1075,16 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     tickServices.prevWorld = &prevWorld;
     tickServices.lastTickSimulated = &lastTickSimulated;
     tickServices.exitCode = &exitCode;
-    // M52h: セッションが立った時点で C# レーンは最後まで止める。途中で on/off すると
-    // 「片方だけ C# が動いた tick」が生まれて必ず割れるので、走行中は変えない
+    // M52h: セッションが立った時点で C# レーンは最後まで止める。★走行中は変えない
+    // (「片方だけ C# が動いた tick」が生まれて必ず割れる)
     tickServices.netLockstep = NetLockstepBoundary(netWanted ? config.netRole : 0);
-    // ★ロールバック中は .rep の記録を EngineLoop が引き取る (M52i)。
-    //   RunOneTick の中で記録すると**予測で走った tick までファイルに載る**ので、
-    //   巻き戻して走り直した tick が二重に並んだ .rep になる。記録してよいのは
-    //   「確定入力で走り、もう覆らない」と分かった tick だけ = 確定した瞬間に書く。
-    //   ロールバック無しの素のロックステップ (M52h) は全 tick が最初から確定なので
-    //   従来どおり RunOneTick の中で記録する (経路を増やさない)
+    // ★ロールバック中は .rep の記録を EngineLoop が引き取る (M52i)。RunOneTick の中で記録すると
+    //   予測で走った tick までファイルに載る。記録してよいのは確定した tick だけ (NetCommitConfirmed)。
+    //   ロールバック無しのロックステップは全 tick が最初から確定なので RunOneTick の中で記録する
     if (netRollbackActive || clientEnabled) {
         tickServices.recorder = nullptr; // クライアントも確定した tick だけを onCommitted が記録する
     }
-    // 専用サーバのクライアントのライブ tick は、サーバと同じゲート (TickRunner.h の IsNetSessionGates) で回す。
-    // HeadlessSim のセッション構成は ServerNetSelfTest が同じ関数で検査する
+    // 専用サーバのクライアントのライブ tick は、サーバと同じゲート (TickRunner.h の IsNetSessionGates) で回す
     if (clientEnabled) {
         const TickGates gates = GatesOf(tickServices);
         MYE_LOG_INFO("[net] tick gates: netLockstep=%d resim=%d recorder=%d player=%d", gates.netLockstep ? 1 : 0,
@@ -1166,9 +1096,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
 
     // ---- 再シムの共通部 (M52e / M72d) ----
     // lane の記録入力で ctx.tickIndex から target まで、描画なし・出力抑止で RunOneTick を回す。
-    // シーク / ゴースト焼き / (M72g) 乖離ダンプの 3 者が**同じ 1 本**を通る — 「抑止の
-    // 付け忘れ」を 1 箇所に閉じ込めるため。ghost が非 null なら各 tick の後に採取する
-    // (World を読むだけ。RunOneTick が返った時点の状態は tick 末ハッシュと同一)
+    // ★シーク / ゴースト焼き / 乖離ダンプの 3 者が同じ 1 本を通る (出力抑止の置き場所はここだけ)。
+    // ghost が非 null なら各 tick の後に採取する (World を読むだけ)
     struct ResimResult {
         bool ok = true;
         uint64_t ticks = 0;
@@ -1197,8 +1126,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             for (uint32_t p = 0; p < kMaxPlayers; ++p) {
                 ctx.inputs[p] = e->inputs[p];
             }
-            // ★ポーズ中の tick も「進めない tick」として忠実になぞる —
-            //   飛ばすと prevTickInput が食い違ってアクションの pressed/released が割れる
+            // ★ポーズ中の tick も忠実になぞる (飛ばすと prevTickInput が食い違い pressed/released が割れる)
             ctx.simulateScripts = e->simulated;
             RunOneTick(tickServices);
             ++r.ticks;
@@ -1217,17 +1145,13 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             ctx.inputs[p] = savedInputs[p];
         }
         audioSystem.SetSuspended(recorder.IsActive() || player.IsActive());
-        // M36b の補間参照を捨てる: 過去へ飛んだ直後のフレームが「シーク前の行列」と
-        // 混ざって 1 フレームだけ幽霊が出るのを防ぐ (Get() が null を返す = 補間しない)
+        // M36b の補間参照を捨てる (過去へ飛んだ直後のフレームがシーク前の行列と混ざるのを防ぐ)
         prevWorld.world.clear();
         prevWorld.generation.clear();
         return r;
     };
-    // 非 sim レーンの後始末 (SimSnapshot.h、M52d 申し送り 6): スナップショットから戻した直後に
-    // 呼ぶ。タイムトラベルは「未来の残像」を消したいので、トレイルと GPU パーティクルを落とす。
-    // **CPU パーティクルの池は blob 側で戻っている**ので触ってはいけない。
-    // M65d: 残光も落とす — **捨てた未来で照らした壁が残っていると「過去へ飛んだのに未来の
-    // 地図が見えている」**になる。この後の再シムが記録入力で同じ波を立て直す
+    // 非 sim レーンの後始末: スナップショットから戻した直後に呼ぶ。未来の残像 (トレイル / GPU パーティクル /
+    // 音響の残光) を落とす。★CPU パーティクルの池は blob 側で戻っているので触らない
     const auto ResetNonSimLanesAfterRestore = [&]() {
         vfxRenderer.Reset();
         particleSystem.Gpu().Reset();
@@ -1237,21 +1161,17 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
 
     // ---- タイムトラベルのシーク本体 (M52e) ----
     // 「target 以下の最寄りスナップショットへ Restore → 記録入力で target まで描画なし再シム」。
-    // (契約は TickRunner.h の TickServices)
-    // ★呼べるのは tick 境界だけ (構造変更が空)。フレーム頭から呼ぶので、直前フレームの
-    //   ImGui が積んだ編集要求を先に捌いてから戻す (捌かないと破棄済み世界のコマンドが残る)
+    // ★呼べるのは tick 境界だけ (構造変更が空)。フレーム頭から呼ぶので、直前フレームの ImGui が積んだ
+    //   編集要求を先に捌いてから戻す
     // M72a: forceRestore = 現在地が target 以上でも必ずスナップショットから戻す。
-    //   レーン切替の直後は「いまの世界」が別レーンの状態なので、前進シークの
-    //   「現在地からそのまま再シム」では嘘の世界の続きを回してしまう
+    // ★レーン切替の直後は「いまの世界」が別レーンの状態なので、現在地からの前進再シムは使えない
     const auto SeekTo = [&](uint64_t target, bool forceRestore = false) {
         SeekReport rep;
         rep.target = target;
         const double t0 = clock.Now();
         scene.GetWorld().ApplyStructuralChanges();
-        // ★前進でも、現在地と target の間に編集点 (pinned スナップショット) があれば復元から
-        //   行く (M73b で踏んだ): 編集点の手前から記録入力で再シムすると編集前の状態で分岐点を
-        //   通過し、その先の記録 (編集後の世界で走った入力列) と噛み合わずに HASH MISMATCH に
-        //   なる。Timeline の帯をドラッグすると簡単に踏む経路
+        // ★前進でも、現在地と target の間に編集点 (pinned スナップショット) があれば復元から行く (M73b)。
+        //   手前から再シムすると編集前の状態で分岐点を通過し、その先の記録と噛み合わず HASH MISMATCH になる
         const bool crossesEdit = timeTravel.HasEditPointBetween(ctx.tickIndex, target);
         if (target < ctx.tickIndex || forceRestore || crossesEdit) {
             uint64_t snapTick = 0;
@@ -1269,9 +1189,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             rep.fromSnapshot = snapTick;
             ResetNonSimLanesAfterRestore();
         } else {
-            // 前進シークは現在地からそのまま再シムする (戻す必要が無い)。
-            // 「T-K へ戻ってから記録入力で T まで進めると元の T と一致する」という
-            // プローブの主検査はこの経路を通る
+            // 前進シークは現在地からそのまま再シムする (プローブの主検査はこの経路を通る)
             rep.fromSnapshot = ctx.tickIndex;
         }
         // ---- 記録入力で target まで再シム (描画なし) ----
@@ -1281,8 +1199,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             rep.outcome = SeekOutcome::Failed;
         }
         if (rep.outcome != SeekOutcome::Failed) {
-            // ★シークは毎回**自己検証する**。戻して同じ入力で回した結果が記録と
-            //   ビット一致しなければ、決定論の外 (C# レーン等) が混ざっている証拠
+            // ★シークは毎回自己検証する。記録とビット一致しなければ決定論の外 (C# レーン等) が混ざっている
             rep.expectedHash = timeTravel.HashAtTick(target);
             rep.actualHash = HashWorld(scene.GetWorld(),
                                        simRefs.HashSources());
@@ -1305,10 +1222,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     // ghostBaked が偽の分岐について、その分岐のスナップショットへ戻し、分岐の記録入力で
     // 終端 (または ghostMaxTicks) まで再シムしながら WorldMatrix を採取する。
     // ★終わったときライブの世界は分岐の状態になっている — 呼び出し側が必ず
-    //   SeekTo(ctx.tickIndex, forceRestore) で戻すこと (フレーム頭でしか呼ばない理由)。
-    //   第 2 のワールドを同時に回す案は採らなかった: TickServices の sim 側シングルトン
-    //   (ScriptHost / Collision / Acoustic / XPBD / Particle …) は Init で Scene* を掴んでいて
-    //   複製 = EngineLoop の初期化を丸ごと二重化する規模になる。1 回の再シムで済ませる
+    //   SeekTo(ctx.tickIndex, forceRestore) で戻すこと (フレーム頭でしか呼ばない理由)
     const auto BakeGhosts = [&]() {
         std::vector<uint32_t> todo;
         for (const TimeTravelBranch& b : timeTravel.Branches()) {
@@ -1343,8 +1257,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             }
             const uint64_t end = std::min(timeTravel.EndTickOn(id),
                                           fork + timeTravel.Config().ghostMaxTicks);
-            // ★FindBranchMut を取り直す — RunResim の中でリングは動かないが、
-            //   参照を跨いで持たない (Branches() の vector が伸びると無効になる型)
+            // ★FindBranchMut を取り直す (参照を跨いで持たない。Branches() の vector が伸びると無効になる)
             b = timeTravel.FindBranchMut(id);
             b->ghost.Begin(fork);
             b->ghost.Sample(scene.GetWorld(), ctx.tickIndex, timeTravel.Config().ghostMaxBytes);
@@ -1370,9 +1283,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
         return true;
     };
     // ---- 2 レーンのフィールド差分 (M72g) ----
-    // 両レーンを tick まで再シムして HashWorldDump し、DiffHashDumps に掛ける。
-    // ★終わったらライブの現在 tick へ強制復元する (BakeGhosts と同じ規約)。
-    //   --hash-diff (M52a) と同じフィールド差分を、ファイルを経由せず 2 レーンに対して撃つ
+    // 両レーンを tick まで再シムして HashWorldDump し、DiffHashDumps に掛ける (--hash-diff と同じ差分)。
+    // ★終わったらライブの現在 tick へ強制復元する (BakeGhosts と同じ規約)
     const auto DiffAt = [&](uint32_t laneA, uint32_t laneB, uint64_t tick) {
         DiffReport rep;
         rep.laneA = laneA;
@@ -1416,9 +1328,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                      rep.restoredOk ? "restored" : "NOT restored");
         timeTravel.ReportDiff(std::move(rep));
     };
-    // ---- tick 末のワールドハッシュ (M52f 申し送り 6 の畳み込み) ----
-    // クラッシュリング / タイムトラベル / ロールバックの 3 者が**同じ 1 個**を使う。
-    // 消費者ごとに撮ると、複数 on のとき同じ tick でハッシュが複数回走る (約 0.2ms/回)
+    // ---- tick 末のワールドハッシュ ----
+    // クラッシュリング / タイムトラベル / ロールバックの 3 者が同じ 1 個を使う
     uint64_t tickHashCount = 0;
     double tickHashMs = 0.0;
     const auto TickEndHash = [&]() -> uint64_t {
@@ -1432,7 +1343,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     };
 
     // ---- 予測ロールバック (M52i、決定台帳 2) ----
-    // tick が消費する入力レーンを組む。**未着レーンは直近の確定値の繰り返しで埋める**。
+    // tick が消費する入力レーンを組む。未着レーンは直近の確定値の繰り返しで埋める。
     // 1 本でも埋めたら true (= 後で覆りうる投機 tick)
     const auto BuildNetInputs = [&](uint64_t tick, InputSnapshot* out) -> bool {
         bool predicted = false;
@@ -1448,23 +1359,17 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
         return predicted;
     };
 
-    // from の**直前**まで巻き戻し、そこから現在 tick まで確定入力で走り直す。
-    // (契約は TickRunner.h の TickServices)
-    // ★タイムトラベルの SeekTo とまったく同じ形にしてあるのは、抑止する対象
-    //   (出力レーン / C# / 記録) が「過去をなぞっている」という一点で完全に同じだから。
-    // ★ここで net.SubmitLocalInput を呼んではいけない — 自レーンの値は tick ごとに
-    //   ちょうど 1 回しか確定させない (M52h 申し送り 6)。再シムで撃ち直すと、相手が
-    //   先に消費した値と食い違って本物の desync になる
+    // from の直前まで巻き戻し、そこから現在 tick まで確定入力で走り直す (抑止対象は SeekTo と同じ)。
+    // ★ここで net.SubmitLocalInput を呼ばない — 自レーンの値は tick ごとに 1 回しか確定させない。
+    //   再シムで撃ち直すと、相手が先に消費した値と食い違って本物の desync になる
     const auto NetResimFrom = [&](uint64_t from) -> uint64_t {
         const uint64_t resume = ctx.tickIndex;
         if (from >= resume) {
             return 0;
         }
         scene.GetWorld().ApplyStructuralChanges();
-        // ★クラッシュ .rep の tick 列も一緒に巻き戻す。これをしないと再シムの
-        //   OnTickBegin が「tick が飛んだ」と見て毎回撮り直し、ネット対戦中は
-        //   リングが常に数 tick しか持たない = crash.rep も desync バンドルも
-        //   再現に使えない .rep になる (実装中に実測: tickCount が 1 だった)
+        // ★クラッシュ .rep の tick 列も一緒に巻き戻す。しないと再シムの OnTickBegin が「tick が飛んだ」と
+        //   見て毎回撮り直し、リングが常に数 tick しか持たない (crash.rep が再現に使えなくなる)
         crashRing.Rewind(from);
         const std::vector<std::byte>* blob = netRb.SnapshotBefore(from);
         if (blob == nullptr || !RestoreSimSnapshot(simRefs, blob->data(), blob->size())) {
@@ -1472,10 +1377,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                           static_cast<unsigned long long>(from));
             return 0;
         }
-        // ★非 sim レーン (トレイル / GPU パーティクル) は**あえて落とさない**。
-        //   巻き戻し幅は最大 8 tick = 133ms で、残像より「毎ロールバックで全消し」の
-        //   ちらつきの方が実害が大きい。タイムトラベル (任意の過去へ飛ぶ) とは
-        //   ここだけ方針が違う — 見せ方は消費者の責務 (SimSnapshot.h)
+        // ★非 sim レーン (トレイル / GPU パーティクル) はあえて落とさない (巻き戻しは最大 8 tick で、
+        //   毎ロールバックの全消しのほうがちらつく)。タイムトラベルとはここだけ方針が違う
         const bool savedSimulate = ctx.simulateScripts;
         InputSnapshot savedInputs[kMaxPlayers] = {};
         for (uint32_t p = 0; p < kMaxPlayers; ++p) {
@@ -1492,7 +1395,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
         for (uint64_t t = from; t < resume; ++t) {
             const NetSpecTick* e = netRb.Entry(t);
             const bool predicted = BuildNetInputs(t, ctx.inputs);
-            // システム入力を持つ構成では、tick ごとに**その tick の記録値**へ差し替える。
+            // システム入力を持つ構成では、tick ごとにその tick の記録値へ差し替える。
             // 差し替えないと、復元後の lastEventSeq に対して古い値が別の tick で適用される
             if (ctx.hasSystemInput) {
                 ctx.systemInput = (e != nullptr && e->hasSys) ? e->sys : SystemInputTick{};
@@ -1520,9 +1423,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     };
 
     // 確定した tick を .rep へ落とし、相手へ「ここまで確定した」と主張する。
-    // ★.rep に載るのはここを通った tick だけ = **予測で走った tick は 1 本も載らない**。
-    //   これが「ロールバック有りで録った .rep がロックステップのものとバイト一致する」
-    //   ことの根拠で、net_verify.bat はそれを機械検証している
+    // ★.rep に載るのはここを通った tick だけ = 予測で走った tick は 1 本も載らない。
+    //   「ロールバック有りの .rep がロックステップとバイト一致する」(net_verify.bat) の根拠
     const auto NetCommitConfirmed = [&]() {
         uint64_t confirmed = netRb.ConfirmedTick();
         uint64_t lastTick = 0;
@@ -1541,9 +1443,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                 }
             }
             netRb.NoteCommitted(confirmed, e->hashAfter);
-            // ★リングの保護下限を進めるのは**確定した tick まで**。投機 tick で進めると、
-            //   後から届いた本物の入力が「消費済み」として捨てられ、予測が永久に
-            //   直らないまま静かに走り続ける (実装中に最初に踏む罠)
+            // ★リングの保護下限を進めるのは確定した tick まで。投機 tick で進めると、後から届いた
+            //   本物の入力が「消費済み」として捨てられ、予測が永久に直らないまま静かに走り続ける
             net.OnTickConsumed(confirmed);
             // 相手へ主張するのは checkpoint tick だけ (NetSession.h の kNetHashCheckpoint)
             if (confirmed % kNetHashCheckpoint == 0) {
@@ -1621,16 +1522,13 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
 
     // ---- desync 検出 (M52i) ----
     // 相手が主張する確定 (tick, hash) と自分の確定ハッシュを突き合わせる。
-    // ★突き合わせてよいのは**確定 tick だけ**。予測で走った tick のハッシュを比べると、
-    //   正常に働いているロールバックが desync として誤検出される
+    // ★突き合わせてよいのは確定 tick だけ (予測 tick を比べると正常なロールバックを誤検出する)
     const auto NetCheckDesync = [&]() {
         if (!netEnabled || !net.Running() || netDesync) {
             return;
         }
-        // 確定済みの checkpoint を**古い順に**突き合わせる。
-        // ★「相手が最後に主張した 1 個」だけを見る作りにすると、比較する tick が
-        //   到着タイミングで決まって 2 台が別々の tick を報告する (実測: 60 と 68)。
-        //   古い順に舐めれば、どちらも「最初に食い違った checkpoint」に落ち着く
+        // ★確定済みの checkpoint を古い順に突き合わせる (「相手が最後に主張した 1 個」だけを見ると、
+        //   比較する tick が到着タイミングで決まり 2 台が別々の tick を報告する)
         uint64_t peerTick = 0;
         uint64_t peerHash = 0;
         uint64_t mine = 0;
@@ -1638,8 +1536,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             if (!net.PeerHashFor(netDesyncScan, peerHash)) {
                 uint64_t newestTick = 0;
                 uint64_t newestHash = 0;
-                // 主張そのものが落ちた (ロス) なら、相手はとうに先へ行っている。
-                // ここで待ち続けると検出が永久に止まるので、諦めて次の checkpoint へ
+                // 主張そのものが落ちた (ロス) なら諦めて次の checkpoint へ (待ち続けると検出が止まる)
                 if (net.PeerConfirmed(newestTick, newestHash)
                     && newestTick > netDesyncScan + kNetHashCheckpoint * 4) {
                     netDesyncScan += kNetHashCheckpoint;
@@ -1682,8 +1579,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                           static_cast<unsigned long long>(peerTick));
         }
         if (config.netHaltOnDesync) {
-            // ★既定で止める。desync 後の世界は 2 台で別物であって「遊べているように
-            //   見えるだけ」なので、黙って続けるのが一番たちが悪い
+            // ★既定で止める (desync 後の世界は 2 台で別物)
             exitCode = 4; // 4 = desync (1 = 通常の失敗 / 2 = 落とし損ね と区別する)
             ctx.requestExit = true;
         }
@@ -2241,28 +2137,22 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
         const bool wiProbeRunning = config.whatIfProbeTicks > 0 && wiStage != WiStage::Done;
         if (deterministicShot || ttProbeRunning || wiProbeRunning) {
             // M52c: accumulator は毎フレームちょうど kFixedDt 増えて 1 tick 消費し 0 に戻る
-            // (同じ double を足して引くので誤差ゼロ) = フレームと tick が 1:1 で固定される。
-            // M52e のプローブも同じ扱い — 実時間で回すと 400 tick に 6.7 秒かかる
+            // (同じ double を足して引くので誤差ゼロ) = フレームと tick が 1:1。プローブも同じ扱い
             dt = kFixedDt;
         }
         // ---- 入力レーンの確定 (M52g) ----
         // レーン 0 = キーボード + マウス + パッド 0、レーン n>0 = パッド n (Input.h の規約)。
-        // playerCount を超えるレーンには一度も書かない = 恒常ゼロ値
-        // ★ネット中はローカルのデバイスを 1 レーンぶんしか読まない。レーン n>0 は
-        //   相手の端末が持っている = XInput スロット n を撃つ意味が無い (M52g 申し送り 4 の
-        //   「未接続スロットへの XInputGetState は重い」がそのまま効く)
+        // playerCount を超えるレーンには一度も書かない = 恒常ゼロ値。
+        // ネット中はローカルのデバイスを 1 レーンぶんしか読まない (レーン n>0 は相手の端末が持つ)。
         // M75b: このフレームで写した文字の数。tick が 1 本回ったらこの数だけキューから捨てる
-        // (Input::ConsumeChars の解説。フレーム頭で消費すると tick の回らないフレームで文字が消える)
+        // (フレーム頭で消費すると tick の回らないフレームで文字が消える。正本: Input::ConsumeChars)
         uint8_t liveCharsPending = 0;
         {
             // ---- ゲーム面 (M70b → M75b) ----
-            // **実解像度が sim へ入る唯一の口**。ここで記録した面の寸法とゲーム面 px のマウスが
-            // .rep に載るので、再生は窓の大きさに依らず一致する (Input.h の InputSnapshot 解説)。
-            // キャンバスへの換算は sim 側の uilayout::CanvasOfInput が行う。
-            // 基準はバックバッファ = Runtime のゲーム画面そのもの。エディタのゲーム UI は
-            // GameView RT に描かれるので、**描画側のキャンバスは GameViewWindow が
-            // 自分の RT から別に解く** — sim 側は下の RebaseSurfaceToArea で、面とマウスを
-            // Game ビューの画像 (GameMouseArea) に取り直して同じ土俵に揃える
+            // ★実解像度が sim へ入る唯一の口。ここで記録した面の寸法とゲーム面 px のマウスが .rep に
+            //   載るので、再生は窓の大きさに依らず一致する。キャンバスへの換算は sim 側 (CanvasOfInput)。
+            // 基準はバックバッファ。エディタの描画側キャンバスは GameViewWindow が自分の RT から別に解く。
+            // sim 側は下の RebaseSurfaceToArea で、面とマウスを Game ビューの画像 (GameMouseArea) に取り直して揃える
             InputSurface surface;
             surface.w = static_cast<int32_t>(swapChain.Width());
             surface.h = static_cast<int32_t>(swapChain.Height());
@@ -2274,13 +2164,12 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                 // ボイスの「押している間だけ送る」(M93)。ここで読むのは表示レーンの値で、tick へは渡さない
                 onlinePttDown = ctx.inputs[0].KeyDown(static_cast<uint8_t>(onlineSession.PushToTalkKey()));
             }
-            // 前のフレームで tick が回らず読まれなかったマウス量を足す (PointerDeltaCarry)。
-            // ★画面外のホイールを捨てる下の Mask より前 = 持ち越した分にも同じ規則が効く
+            // 前のフレームで読まれなかったマウス量を足す (PointerDeltaCarry)。
+            // ★下の Mask より前 = 持ち越した分にも同じ規則が効く
             pointerCarry.AddTo(ctx.inputs[0]);
-            // ---- ゲームの画面の外のクリックを捨てる (2026-09-14) ----
-            // エディタのマウス座標はエディタ全体のクライアント px なので、そのままだと停止ボタンや
-            // インスペクタのクリックがゲームの「画面クリック」になる (Esc で放したカーソルを
-            // 停止ボタンのクリックでゲームが掴み直し、ボタンが押せなくなった)。
+            // ---- ゲームの画面の外のクリックを捨てる ----
+            // エディタのマウス座標はエディタ全体のクライアント px なので、停止ボタンやインスペクタの
+            // クリックがゲームの「画面クリック」になるのを防ぐ。
             // ★写した直後 = .rep の記録と verify / synth の置換より前なので決定論は崩れない
             {
                 InputRect gameArea;
@@ -2292,11 +2181,9 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             }
             liveCharsPending = ctx.inputs[0].charCount;
             if (deterministicShot) {
-                // ---- 撮影モードの決定化 (M68c / M70c、dt 固定と同じ趣旨) ----
-                // **生デバイス由来の**マウスのデルタ・位置・ボタンを中立化する。デルタは視点の yaw に、
-                // 位置とボタンは UI の hovered / pressed に効くので、机のマウスで golden が割れる。キーボードは触らない。
-                // ★合成入力 (--synth-input) と .rep の記録入力はここより**後**でレーンごと置換されるので影響しない。
-                //   位置は 0,0 (左上の正当な座標) ではなく、どのキャンバス座標も指さない値へ倒す
+                // ---- 撮影モードの決定化 (M68c / M70c) ----
+                // 生デバイス由来のマウスのデルタ・位置・ボタンを中立化する (キーボードは触らない)。
+                // ★合成入力 (--synth-input) と .rep の記録入力はここより後でレーンごと置換されるので無傷
                 ctx.inputs[0].mouseDeltaX = 0;
                 ctx.inputs[0].mouseDeltaY = 0;
                 ctx.inputs[0].mouseX = kShotMouseX;
@@ -2306,9 +2193,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                 ctx.inputs[0].mouseButtons = 0;
             }
             if (netEnabled) {
-                // ★ライブ入力は tick ループへ入る前に退避する。ループ内で ctx.inputs は
-                //   ネットの確定入力で丸ごと上書きされるので、そこから自レーンを読むと
-                //   「相手から返ってきた自分の入力」を送り直す循環になる
+                // ★ライブ入力は tick ループへ入る前に退避する。ループ内で ctx.inputs はネットの確定入力で
+                //   上書きされるので、そこから自レーンを読むと「返ってきた自分の入力」を送り直す循環になる
                 netLiveInput = ctx.inputs[0];
                 net.Poll();
             } else if (clientEnabled) {
@@ -2326,8 +2212,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
         dllReloader.Update();
         resources.textures.PollAsyncLoads(); // M23: 非同期デコード完了分を GPU 公開 (セーフポイント)
         if (deterministicShot) {
-            // M52c: 「間に合ったテクスチャだけが写る」を潰す。撮影経路だけの追加待ちなので
-            // 通常のフレームレートには一切影響しない
+            // M52c: 「間に合ったテクスチャだけが写る」を潰す (撮影経路だけの追加待ち)
             resources.textures.WaitForAsyncLoads();
         }
         FrameTimings timings;
@@ -2340,20 +2225,16 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
         int ticks = 0;
         const bool verifying = player.IsActive();
         // --replay-fast (バッチ記録の早回し): verify と同じく実時間と切り離して回す。
-        // ★replayTicks > 0 を条件に含める — 無いと「終わりの無い記録」が全速で回り続ける。
-        //   ネットは対象外 (相手の実時間と歩調を合わせる必要があり、早回しの意味が無い)
+        // ★replayTicks > 0 を条件に含める (無いと終わりの無い記録が全速で回り続ける)。ネットは対象外
         const bool fastRecording = config.replayFast && recorder.IsActive() && !netEnabled
             && !clientEnabled && config.replayTicks > 0;
-        // ---- オーディオのゲート (M45): 記録/検証中はサスペンドする。
-        // drain だけでなく **オーディオ更新フレーム全体** を止めるのが要点 — 検証中は
-        // 1 フレームで最大 64 tick 回るので、ゲートが drain だけだと 3D 計算 (M45e) や
-        // playOnAwake がその頻度で走ってしまう。サスペンドの立ち上がりで一度だけ全停止し、
-        // サスペンド中も voice 回収 (Update) は動き続ける (止めるとスロットが枯れる) ----
+        // ---- オーディオのゲート (M45): 記録/検証中はサスペンドする ----
+        // ★drain だけでなくオーディオ更新フレーム全体を止める (検証中は 1 フレームで最大 64 tick 回る)。
+        //   サスペンド中も voice 回収 (Update) は動き続ける (止めるとスロットが枯れる)
         audioSystem.SetSuspended(recorder.IsActive() || verifying);
 
         // ---- クラッシュバンドルへ添える元シーンのパス (M52f) ----
-        // ハンドラ内で std::wstring を触らない (再確保済みの領域を掴む事故) ために、
-        // 毎フレーム固定バッファへ写しておく。LoadScene で変わりうるので毎フレーム
+        // ハンドラ内で std::wstring を触らないために、毎フレーム固定バッファへ写しておく
         {
             const std::wstring& src = scene.SourcePath();
             const size_t n = src.size() < 519 ? src.size() : 519;
@@ -2376,27 +2257,23 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
         }
 
         // ---- タイムトラベル (M52e): リングの開始とシーク要求を tick 境界で捌く ----
-        // ★どちらもフレーム頭 (= 前フレームの tick が終わった直後) でしか行わない。
-        //   ImGui の途中で世界を差し替えると、その後のウィンドウが破棄済み EntityID を掴む
-        // 記録/検証中は .rep がタイムラインの役なので、リングは起こさない
-        // (起こすと 1 枚撮って entry が 1 つも積まれない空リングが残る)
-        // ★ネット中はタイムラインを起こさない (M52i)。相手の居る tick 列を勝手に
-        //   巻き戻しても相手はついてこないので、スクラブは原理的に成立しない。
-        //   同じ tick 境界を 2 種類の巻き戻し (シークとロールバック) が奪い合う状態も
-        //   作らずに済む — この排他は「機能の削り」ではなく意味論の帰結
-        // M81d: システム入力 (hasSystemInput) を持つ構成でも起こさない — リングの再シムは
-        // tick ごとの SystemInputTick を持たないので、シークすると lanes が食い違う。
-        // サーバ/クライアント構成のタイムトラベルは M81 の範囲外
+        // ★どちらもフレーム頭 (= 前フレームの tick が終わった直後) でしか行わない。ImGui の途中で
+        //   世界を差し替えると、その後のウィンドウが破棄済み EntityID を掴む。
+        // 記録/検証中は .rep がタイムラインの役なのでリングは起こさない。
+        // ★ネット中も起こさない (M52i)。相手の居る tick 列は巻き戻せず、シークとロールバックが
+        //   同じ tick 境界を奪い合う状態も作らない
+        // M81d: システム入力 (hasSystemInput) を持つ構成でも起こさない (リングの再シムは tick ごとの
+        //   SystemInputTick を持たないので、シークすると lanes が食い違う)
         if (timeTravel.BeginPending() && !recorder.IsActive() && !verifying && !netEnabled
             && !ctx.hasSystemInput) {
             scene.GetWorld().ApplyStructuralChanges(); // 撮影点の前提 (構造変更が空)
             timeTravel.Begin(simRefs, ctx.tickIndex);
         }
         // ---- 分岐のゴースト (M72d) ----
-        // Fork (tick ループの頭) や切替で生まれた分岐は、次のフレーム頭で焼く。
-        // 焼いた後の世界は分岐の状態なので、必ずライブの現在 tick へ強制復元で戻す
+        // Fork や切替で生まれた分岐は、次のフレーム頭で焼く。
+        // ★焼いた後の世界は分岐の状態なので、必ずライブの現在 tick へ強制復元で戻す
         if (timeTravel.Enabled() && !recorder.IsActive() && !verifying && timeTravel.HasUnbakedGhost()) {
-            // ★戻り先は焼く**前**のライブ tick。焼き終わりの ctx.tickIndex は分岐の終端
+            // ★戻り先は焼く前のライブ tick (焼き終わりの ctx.tickIndex は分岐の終端)
             const uint64_t liveTick = ctx.tickIndex;
             if (BakeGhosts()) {
                 SeekTo(liveTick, /*forceRestore*/ true);
@@ -2427,10 +2304,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             DiffAt(a, b, t);
         }
         // スクラブ中は tick を 1 本も進めない。
-        // ★ここを止めないと、シーク直後のポーズ tick が「分岐」としてリングの未来を
-        //   消してしまい、行ったり来たりのスクラブが成立しない (実装中に踏んだ罠)。
-        //   ポーズ tick は sim を進めないが prevTickInput と tickIndex は動かすので、
-        //   「ポーズしているから無害」ではない
+        // ★止めないと、シーク直後のポーズ tick が「分岐」としてリングの未来を消す。ポーズ tick は
+        //   sim を進めないが prevTickInput と tickIndex は動かすので無害ではない
         const bool scrubbing = timeTravel.Scrubbing();
         if (scrubbing) {
             accumulator = 0.0; // 再開時に溜まった分が一気に流れないように
@@ -2440,16 +2315,13 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                 liveCharsPending = 0;
             }
         }
-        // タイムトラベルのリングが「このフレームの tick を載せる」条件 (M52e/M72a)。
-        // 記録/検証中は .rep がその役なので載せない
+        // タイムトラベルのリングが「このフレームの tick を載せる」条件 (記録/検証中は .rep がその役)
         const bool ttLive = timeTravel.Enabled() && !recorder.IsActive() && !verifying;
         // 検証モード (と --replay-fast の記録) は実時間と切り離して最速で回す (spec 11.3)
         const int maxTicksThisFrame = (verifying || fastRecording) ? 64 : kMaxTicksPerFrame;
         // ---- 遅延ロックステップのゲート (M52h) ----
-        // ★全 peer の tick 入力がそろうまで **1 tick も進めない**。ここが「揃った入力で
-        //   回る」の全部で、これ以上の同期機構は要らない (予測して先へ進むのは M52i)。
-        //   届いていなければ数 ms だけ受信を回して待つ — フレームの見た目を滑らかに
-        //   するためだけの待ちで、sim には一切影響しない
+        // ★全 peer の tick 入力がそろうまで 1 tick も進めない (予測して先へ進むのは M52i)。
+        //   届いていなければ数 ms だけ受信を回して待つ (sim には影響しない)
         bool netStalled = false;
         const auto NetReady = [&](uint64_t tick) {
             if (!netEnabled || !net.Running()) {
@@ -2467,10 +2339,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                 return true;
             }
             // ---- 予測ロールバック (M52i) ----
-            // ★そろっていなくても**待たずに**進む。ここで数 ms 待ってから予測すると
-            //   「遅延が小さいときだけ滑らか」という中途半端な挙動になり、
-            //   ロールバックが本当に効いているのかも分からなくなる。
-            //   上限まで先行したら、そこから先は M52h と同じく待つ
+            // ★そろっていなくても待たずに進む (上限 MaxSpeculation)。上限まで先行したら待つ
             if (netRollbackActive && (tick < netRb.ConfirmedTick()
                 || tick - netRb.ConfirmedTick() < netRb.MaxSpeculation())) {
                 return true;
@@ -2482,9 +2351,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             return got;
         };
         // ---- 突き合わせ (M52i) ----
-        // ★tick ループへ入る**直前**に置く。フレーム頭 (ImGui の直後) だと、前フレームの
-        //   エディタ操作が積んだ構造変更を巻き込んだ状態で世界を差し替えることになる。
-        //   ここはホットリロードのセーフポイントも通過済みで、確実に tick 境界
+        // ★tick ループへ入る直前に置く (フレーム頭だと、前フレームのエディタ操作が積んだ構造変更を
+        //   巻き込んで世界を差し替える)。ここはホットリロードのセーフポイント通過済みの tick 境界
         NetReconcile();
         NetCheckDesync();
         if (online && onlineSession.TakeLeaveRequest()) {
@@ -2521,7 +2389,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             accumulator = 0.0; // tick を回すのは ClientSimRunner (自前の accumulator)。ここに溜めない
         }
         // ★Scrubbing() は毎イテレーション読み直す (M73a): ステップ予算を使い切った tick の末で
-        //   Hold が立ち、同じフレームの残り accumulator ぶんを走らせずに抜けるため
+        //   Hold が立ち、同じフレームの残り accumulator ぶんを走らせずに抜ける
         while (!clientEnabled && !timeTravel.Scrubbing() && ticks < maxTicksThisFrame
                && (verifying ? player.HasTick(ctx.tickIndex)
                              : ((fastRecording || accumulator >= kFixedDt)
@@ -2529,9 +2397,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             // M52i: この tick が未確定レーンを予測で埋めて走ったか (tick 末の投機記録へ)
             bool netTickPredicted = false;
             // ---- 分岐点 (M72a) ----
-            // 記録済みの未来があれば、走らせる**前**に分岐へ移す (捨てない)。ポーズ中に
-            // Inspector が世界を触っていれば、編集後の状態を撮り直す。どちらでもない
-            // 通常の tick では NeedsBoundaryCheck が偽なので、ハッシュは余分に撮らない
+            // 記録済みの未来があれば、走らせる前に分岐へ移す (捨てない)。ポーズ中に Inspector が世界を
+            // 触っていれば編集後の状態を撮り直す。通常の tick では NeedsBoundaryCheck が偽
             if (ttLive && timeTravel.NeedsBoundaryCheck(ctx.tickIndex)) {
                 scene.GetWorld().ApplyStructuralChanges(); // 撮影点の前提 (構造変更が空)
                 const uint32_t forked = timeTravel.Fork(simRefs, ctx.tickIndex);
@@ -2542,11 +2409,10 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                 // 同じ場所・同じ時点で置換する (HeadlessSim の verify と同じ関数)
                 ApplyReplayInputs(ctx, player);
             } else if (netEnabled && net.Running()) {
-                // ネットの確定入力で全レーンを置換する。**verify の置換と同じ場所**に
-                // 置いてあるので、この tick が消費した列がそのまま .rep に載る
-                // (= 2 台の .rep のバイト一致が「同じ tick 列を回した」証明になる)。
-                // ★合成入力より先に見る: ネット中の合成入力は既に相手側のレーンにも
-                //   載っていて、ここで上書きすると自分の値で相手のレーンを潰す
+                // ネットの確定入力で全レーンを置換する。verify の置換と同じ場所なので、この tick が
+                // 消費した列がそのまま .rep に載る。
+                // ★合成入力より先に見る (ネット中の合成入力は相手側のレーンにも載っていて、
+                //   ここで上書きすると自分の値で相手のレーンを潰す)
                 if (netRollbackActive) {
                     // M52i: 未着レーンは予測で埋める (そろっていれば確定値がそのまま入る)
                     netTickPredicted = BuildNetInputs(ctx.tickIndex, ctx.inputs);
@@ -2554,50 +2420,41 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                     ApplyConfirmedInputs(ctx, net.InputsFor(ctx.tickIndex), nullptr);
                 }
             } else if (config.synthInput) {
-                // 合成入力 (M52g、--synth-input)。**verify の置換と同じ場所**に置くのが要点 —
-                // ここで入れた値がそのまま .rep へ記録され、検証では上の分岐で記録値として
-                // 戻ってくる。つまり「合成入力で録った .rep」は普通の .rep と区別なく再生でき、
-                // 検証側に --synth-input を渡す必要も無い
+                // 合成入力 (M52g、--synth-input)。verify の置換と同じ場所に置く = ここで入れた値が
+                // そのまま .rep へ記録される (検証側に --synth-input を渡す必要は無い)
                 for (uint32_t p = 0; p < ctx.playerCount; ++p) {
                     ctx.inputs[p] = SynthLaneInput(ctx.tickIndex, p);
                 }
             }
             // ---- UI の入力台本 (M75f、--ui-demo-input) ----
-            // 合成入力と同じ段 (verify / ネットの置換を受けない tick) でレーン 0 のマウスとキーを置く =
-            // .rep に載り、検証側では上の置換で記録値として戻ってくる (検証側に渡す必要は無い)
+            // 合成入力と同じ段でレーン 0 のマウスとキーを置く = .rep に載る (検証側に渡す必要は無い)
             if (config.uiDemoInput && !verifying && !(netEnabled && net.Running())) {
                 UiDemoScriptInput(ctx.tickIndex, ctx.inputs[0]);
             }
             // ---- 入力の上書き (M72f) ----
-            // ライブ / 合成の**後**に OR / 置換するので、OnTickEnd がそのままリングに載せる =
-            // 後からシークしても同じビットが再現する。verify / net では触らない
+            // ★ライブ / 合成の後に OR / 置換する = OnTickEnd がそのままリングに載せ、シークで再現する。
+            //   verify / net では触らない
             if (ttLive && !netEnabled) {
                 timeTravel.Overrides().Apply(ctx.tickIndex, ctx.inputs, ctx.playerCount);
             }
-            // ---- 固定 tick 本体 (M52d、決定台帳 2) ----
-            // (契約は TickRunner.h の TickServices)
-            // ここでの仕事は「この tick が消費する入力を確定させて呼ぶ」だけ
+            // ---- 固定 tick 本体 (M52d)。ここでの仕事は「この tick が消費する入力を確定させて呼ぶ」だけ ----
             const uint64_t ranTick = ctx.tickIndex;
             // ---- 自レーンの未来入力を確定させる (M52h) ----
-            // ★tick t を回す**直前**に t + delay を送る。ここに置くことで
-            //   「1 tick につきちょうど 1 回」が構造的に保証される — フレーム頭に置くと
-            //   tick が回らないフレームで同じ target を違う値で送り直してしまい、
-            //   相手が先に消費した値と食い違って即 desync する
+            // ★tick t を回す直前に t + delay を送る = 「1 tick につきちょうど 1 回」。フレーム頭に置くと
+            //   tick が回らないフレームで同じ target を違う値で送り直し、即 desync する
             if (netEnabled && net.Running()) {
                 const uint64_t target = ranTick + net.InputDelay();
                 net.SubmitLocalInput(target, NetLocalInput(target));
-                // M75b: 文字は 1 tick ぶんだけ送る。同じフレームで次の tick の target を
-                // 確定させるときに同じ文字をもう一度送ると、相手側で 2 回打たれる
+                // M75b: 文字は 1 tick ぶんだけ送る (次の target へ同じ文字を送ると相手側で 2 回打たれる)
                 for (uint16_t& c : netLiveInput.chars) {
                     c = 0;
                 }
                 netLiveInput.charCount = 0;
-                // マウス量も同じ (PointerDeltaCarry)。次の target へ同じ量を送ると相手側で 2 回回る
+                // マウス量も同じ (PointerDeltaCarry)
                 PointerDeltaCarry::ClearAfterTick(netLiveInput);
             }
-                    // ★クラッシュ .rep へは tick に**入る前**に入力を載せる (M52f)。
-            //   落ちるのは RunOneTick の中なので、tick 末に載せる作りだと
-            //   「まさに落ちた tick」が .rep に残らず、再生してもその tick へ入れない
+            // ★クラッシュ .rep へは tick に入る前に入力を載せる (M52f)。tick 末に載せると
+            //   「まさに落ちた tick」が .rep に残らない
             crashRing.OnTickBegin(ranTick, ctx.inputs, ctx.playerCount,
                                   ctx.hasSystemInput ? &ctx.systemInput : nullptr);
             if (crashTestKind != CrashTestKind::None
@@ -2606,9 +2463,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                               CrashTestKindName(crashTestKind),
                               static_cast<unsigned long long>(ranTick));
                 TriggerTestCrash(crashTestKind);
-                // ★ここへ戻ってきたら「落とすつもりが落ちなかった」= 検出器自身の故障。
-                //   黙って走り続けると bat が無限に待つ (実装中に踏んだ: Debug CRT の
-                //   不正パラメータがアサートダイアログで止まっていた)
+                // ★ここへ戻ってきたら検出器自身の故障。黙って走り続けると bat が無限に待つ
                 MYE_LOG_ERROR("[crash] --crash-test %s did NOT crash - the handler was not "
                               "exercised (this is a bug in the trigger)",
                               CrashTestKindName(crashTestKind));
@@ -2622,26 +2477,25 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             } else if (feelPreview.HasHashableState()) {
                 feelPreview.Clear(); // Stop 後に古いプレビューを残さない
             }
-            // ---- tick 末ハッシュは 1 回だけ (M52i、M52f 申し送り 6) ----
+            // ---- tick 末ハッシュは 1 回だけ (M52i) ----
             // クラッシュリング / ロールバック / タイムトラベルの 3 者が同じ 1 個を使う。
             // 撮る点は「構造変更が空 = .rep が記録するのと同じ点」
             const bool ttRing = timeTravel.Enabled() && !recorder.IsActive() && !verifying;
-            // 録画/検証は .rep の全 tick 照合が契約なので間引かない。CrashRing 単独の
-            // 通常プレイだけが hashInterval の checkpoint へ縮退する。
+            // 録画/検証は全 tick 照合が契約なので間引かない。CrashRing 単独の通常プレイだけ
+            // hashInterval の checkpoint へ縮退する
             const bool replayHash = recorder.IsActive() || verifying;
             const bool needTickHash = crashRing.NeedsHashAfterTick(ranTick) || netEnabled || ttRing
                 || replayHash;
             const uint64_t tickHash = needTickHash ? TickEndHash() : 0;
             if (crashRing.Enabled()) {
-                // checkpoint のハッシュ、または他機能のために撮った共有ハッシュを記録する。
-                // それ以外は 0 = 照合なし。入力はハッシュと無関係に全 tick 残る。
+                // checkpoint か共有ハッシュを記録する。それ以外は 0 = 照合なし (入力は全 tick 残る)
                 crashRing.OnTickEnd(simRefs, ranTick, tickHash);
             }
             if (netEnabled && net.Running()) {
                 if (netRollbackActive) {
                     // 投機記録 + 「次 tick が走る前」のスナップショット (M52i)。
-                    // ★ここでは .rep へ書かない / 相手へハッシュを主張しない —
-                    //   この tick はまだ覆りうる。確定は NetCommitConfirmed の仕事
+                    // ★ここでは .rep へ書かない / 相手へハッシュを主張しない (この tick はまだ覆りうる)。
+                    //   確定は NetCommitConfirmed の仕事
                     netRb.OnTickEnd(simRefs, ranTick, ctx.inputs, ctx.playerCount, tickHash,
                                     netTickPredicted, ctx.simulateScripts,
                                     ctx.hasSystemInput ? &ctx.systemInput : nullptr);
@@ -2652,8 +2506,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                         ctx.requestExit = true;
                     }
                 } else {
-                    // 素のロックステップ (M52h): 走った tick はその場で確定している。
-                    // desync 検出はこちらの経路でも同じように効く
+                    // 素のロックステップ (M52h): 走った tick はその場で確定している
                     netRb.NoteCommitted(ranTick, tickHash);
                     netRb.SetConfirmedTick(ranTick + 1);
                     if (ranTick % kNetHashCheckpoint == 0) {
@@ -2663,23 +2516,20 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                 }
             }
             // ---- タイムトラベルのリングへ記録 (M52e) ----
-            // 記録/検証中は .rep がその役なので載せない。simulateScripts は
-            // RunOneTick の中で app が決めた**その tick の実効値**を読む
+            // simulateScripts は RunOneTick の中で app が決めたその tick の実効値を読む
             if (ttRing) {
                 timeTravel.OnTickEnd(simRefs, ranTick, ctx.inputs, ctx.playerCount,
                                      ctx.simulateScripts, tickHash);
                 // ---- ステップ (M73a): 予算を使い切った tick の末で再ホールド ----
-                // ★OnTickEnd が scrubbedSinceLastTick_ を降ろした**後**に Hold が立て直す順序が
-                //   要点 (ホールド中の Inspector 編集を次の再開時の Fork が拾う)
+                // ★OnTickEnd が scrubbedSinceLastTick_ を降ろした後に Hold が立て直す順序が要点
+                //   (ホールド中の Inspector 編集を次の再開時の Fork が拾う)
                 if (timeTravel.ConsumeStepBudget()) {
                     timeTravel.Hold();
                 }
             }
             // ---- スナップショット往復ストレス (M52d、--snapshot-stress N) ----
-            // tick 境界 (= 構造変更が空でハッシュを撮ったのと同じ状態) で「撮る → 戻す →
-            // 撮り直す」。sim の意味論は変わらないので、これを挟んでも .rep の期待ハッシュは
-            // 全 tick 一致するはず。撮り直しのバイト比較まで見るのは、非対称な復元
-            // (撮れているのに戻していない項目) をその場で捕まえるため
+            // tick 境界で「撮る → 戻す → 撮り直す」。期待ハッシュは全 tick 一致するはず。
+            // 撮り直しのバイト比較は、撮れているのに戻していない項目をその場で捕まえるため
             if (config.snapshotStress > 0
                 && ctx.tickIndex % static_cast<uint64_t>(config.snapshotStress) == 0) {
                 const double tCap = clock.Now();
@@ -2701,15 +2551,13 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                 stressRestoreMs += (tEnd - tRes) * 1000.0;
             }
             // ---- 文字キューの消費 (M75b) ----
-            // この tick が文字を読み、記録 (.rep / リング / 投機記録) にも上で載った。同じフレームの
-            // 次の tick へ同じ文字を渡さない。ライブのキューも写した数だけ捨てる — verify / 合成入力で
-            // ライブ値を使わなかった tick でも捨てる (溜めると verify 明けに古い文字が出る)
+            // 同じフレームの次の tick へ同じ文字を渡さない。ライブのキューも写した数だけ捨てる —
+            // verify / 合成入力でライブ値を使わなかった tick でも捨てる (溜めると後で古い文字が出る)
             for (uint16_t& c : ctx.inputs[0].chars) {
                 c = 0;
             }
             ctx.inputs[0].charCount = 0;
-            // マウス量も 1 tick ぶんだけ (PointerDeltaCarry)。消さないと同じフレームの次の tick が
-            // 同じ量をもう一度足し、fps が 60 を割ったフレームで視点が跳ねる
+            // マウス量も 1 tick ぶんだけ (消さないと同じフレームの次の tick が同じ量をもう一度足す)
             PointerDeltaCarry::ClearAfterTick(ctx.inputs[0]);
             if (liveCharsPending > 0) {
                 input.ConsumeChars(liveCharsPending);
@@ -2731,9 +2579,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             // 追いつけない分は捨てる (スローモーション化を許容し、tick 爆発を防ぐ)
             accumulator = kFixedDt;
         }
-        // ★stall 中は実時間を溜めない。溜めると「相手を待っていた 2 秒」ぶんが
-        //   復帰した瞬間に早送りとして流れ、遊べたものではなくなる。待たされたのは
-        //   ゲームの都合ではないので、その時間は無かったことにする
+        // ★stall 中は実時間を溜めない (溜めると相手を待っていた時間ぶんが復帰時に早送りで流れる)
         if (netStalled && accumulator > kFixedDt) {
             accumulator = kFixedDt;
         }
@@ -2744,8 +2590,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             ctx.requestExit = true;
         }
         // ---- 上位へ見せる状態を更新する (M52i) ----
-        // ★書くのはここ 1 か所だけ。エディタの NetWindow も ABI v13 のスロットも
-        //   この POD を読むので、複数箇所で書くと「窓とスクリプトで値が違う」になる
+        // ★書くのはここ 1 か所だけ (NetWindow も ABI v13 のスロットもこの POD を読む)
         if (netEnabled) {
             netInfo.connected = net.Running();
             netInfo.localPlayer = net.LocalPlayerIndex();
@@ -2831,8 +2676,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             }
         }
         // ---- タイムトラベルの自動プローブ (M52e、--timetravel-selftest N) ----
-        // 「T まで進める → T-K へ戻す → 記録入力で T まで再シム → 元の T とハッシュ一致」を
-        // 複数の K で実走する。エディタ GUI を開かずに巻き戻しの正しさを機械判定する唯一の口
+        // 「T まで進める → T-K へ戻す → 記録入力で T まで再シム → 元の T とハッシュ一致」を複数の K で実走
         if (config.timeTravelProbeTicks > 0 && ttProbeStage == TtStage::Running
             && ctx.tickIndex >= static_cast<uint64_t>(config.timeTravelProbeTicks)) {
             const uint64_t here = ctx.tickIndex;
@@ -2842,8 +2686,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                          static_cast<unsigned long long>(timeTravel.FirstTick()),
                          static_cast<unsigned long long>(timeTravel.EndTick()),
                          timeTravel.SnapshotCount(), timeTravel.SnapshotBytes() / 1024);
-            // K は「スナップショット間隔より短い / ちょうど / 跨ぐ / 大きく跨ぐ」を混ぜる。
-            // 短い K は再シム 0 tick の縮退経路 (スナップショットそのものへ戻る) も踏む
+            // K は「スナップショット間隔より短い / ちょうど / 跨ぐ / 大きく跨ぐ」を混ぜる
+            // (短い K は再シム 0 tick の縮退経路も踏む)
             const uint64_t kList[] = { 1, 7, 30, 61, 120 };
             for (uint64_t k : kList) {
                 if (here < k || here - k < timeTravel.FirstTick()) {
@@ -2863,10 +2707,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                              static_cast<unsigned long long>(fwd.resimTicks));
             }
             // ---- ここから先はリング操作の「生のループ上での」検査 ----
-            // SeekTo を直接叩く上の検査では、スクラブ中に tick が止まることと、
-            // 再開したときに未来が捨てられることが確かめられない。この 2 つは
-            // 「ポーズ tick が黙ってリングの未来を食う」という一番痛い壊れ方の防波堤なので、
-            // 実際に RequestSeek を出してフレームを回して確認する
+            // スクラブ中に tick が止まることと、再開で未来が分岐へ移ることは SeekTo の直叩きでは
+            // 確かめられないので、実際に RequestSeek を出してフレームを回す
             ttPreScrubEnd = timeTravel.EndTick();
             ttScrubTarget = (here >= timeTravel.FirstTick() + 60) ? here - 60
                                                                   : timeTravel.FirstTick();
@@ -2901,8 +2743,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                          static_cast<unsigned long long>(ttPreScrubEnd),
                          timeTravel.BranchCount());
             // ---- ホールド (M73a): エディタの Pause と同じ口を叩いて tick が止まることを見る ----
-            // RequestSeek と違い復元も再シムも起きないので、止まった tick に現在地が留まり、
-            // ライブの終端も動かないはず
+            // 復元も再シムも起きないので、止まった tick に現在地が留まりライブの終端も動かないはず
             timeTravel.Hold();
             ttHoldTick = ctx.tickIndex;
             ttProbeFramesLeft = 3;
@@ -2918,9 +2759,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                          static_cast<unsigned long long>(ctx.tickIndex),
                          static_cast<unsigned long long>(timeTravel.EndTick()));
             // ---- ステップ (M73a): 予算 1 で再開 → 1 tick 走って再ホールド ----
-            // プローブ中は dt が固定 tick 長 (1 フレーム = 1 tick) なので、3 フレーム後に +1 で
-            // 止まっていれば「正確に 1 tick」、+3 なら再ホールドが効いていない。
-            // 再ホールドが境界チェックを要求している (= ホールド中の編集を次の Fork が拾う) ことも見る
+            // プローブ中は 1 フレーム = 1 tick なので、3 フレーム後に +1 で止まっていれば正確に 1 tick。
+            // 再ホールドが境界チェックを要求していることも見る
             timeTravel.RequestStep(1);
             ttProbeFramesLeft = 3;
             ttProbeStage = TtStage::Step;
@@ -2946,8 +2786,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             ctx.requestExit = true;
         }
         // ---- 分岐 (What-if) の自動プローブ (M72b、--whatif-selftest N) ----
-        // タイムトラベルのプローブが「戻れる」ことを見るのに対し、こちらは「戻って
-        // 別の未来を走らせても、元の未来が分岐として残り、行き来できる」ことを見る。
+        // 「戻って別の未来を走らせても、元の未来が分岐として残り、行き来できる」ことを見る。
         // 段の一覧は WiStage の宣言が正本
         if (config.whatIfProbeTicks > 0 && wiStage != WiStage::Done) {
             const auto wiCheck = [&](bool ok, const char* what) {
@@ -3019,8 +2858,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                         "the ghost covers [F, N] without truncation");
                 wiCheck(b != nullptr && !b->ghost.entities.empty() && b->ghost.MovingCount() > 0,
                         "the ghost has entities and some of them move");
-                // 復元先は焼いた時点のライブ tick (fork の直後)。その後もライブは進んでいるので
-                // 「いまの EndTick と等しい」ではなく「fork より後で、いまの EndTick 以下」
+                // 復元先は焼いた時点のライブ tick (fork の直後)。その後もライブは進むので
+                // 「fork より後で、いまの EndTick 以下」で判定する
                 wiCheck(timeTravel.LastSeek().outcome == SeekOutcome::Ok
                             && timeTravel.LastSeek().target > wiForkTick
                             && timeTravel.LastSeek().target <= timeTravel.EndTick(),
@@ -3049,16 +2888,14 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                         "the edit shows as a divergence at the fork tick");
                 wiCheck(timeTravel.HashAtTick(wiForkTick) == wiEditedHash,
                         "the live lane's state before F is the edited one");
-                // ★M52e で消えていた編集が、戻っても残ること (pinned スナップショット)
+                // 戻っても編集が残ること (pinned スナップショット)
                 const uint64_t here = ctx.tickIndex;
                 const SeekReport back = SeekTo(wiForkTick);
                 wiCheck(back.outcome == SeekOutcome::Ok && TimeTravel::HashOf(simRefs) == wiEditedHash,
                         "seeking back to F keeps the edit");
                 const SeekReport fwd = SeekTo(here);
                 wiCheck(fwd.outcome == SeekOutcome::Ok, "seeking forward again on the edited lane");
-                // M73b: 編集点の**手前**から前進で跨ぐ (帯のドラッグで踏む経路)。現在地からの
-                // 再シムでは編集前の状態で分岐点を通過してしまうので、SeekTo は間に編集点が
-                // あれば復元から行く。ここが赤いと「戻ってから進める」だけで嘘のタイムラインになる
+                // M73b: 編集点の手前から前進で跨ぐ (SeekTo は間に編集点があれば復元から行く)
                 const SeekReport before = SeekTo(wiForkTick - 11);
                 const SeekReport across = SeekTo(here);
                 wiCheck(before.outcome == SeekOutcome::Ok && across.outcome == SeekOutcome::Ok
@@ -3104,9 +2941,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                 wiStage = WiStage::OverrideHold;
             } else if (wiStage == WiStage::OverrideHold && --wiFramesLeft <= 0) {
                 wiCheck(ctx.tickIndex == wiProbeTick && timeTravel.Scrubbing(), "scrub hold before the override");
-                // ★押すのは**誰かが読むアクション**でないと世界が動かず、分岐は「同一」として
-                //   畳まれる (WatcherRun を押しても既定シーンでは何も起きなかった)。既定シーンの
-                //   スクリプトが読む "Jump" を優先し、無ければ先頭、それも無ければ Space の仮アクション
+                // ★押すのは誰かが読むアクションでないと世界が動かず、分岐は「同一」として畳まれる。
+                //   "Jump" を優先し、無ければ先頭、それも無ければ Space の仮アクション
                 InputActionDef def;
                 if (ctx.inputActions != nullptr) {
                     for (const InputActionDef& a : ctx.inputActions->Actions()) {
@@ -3191,8 +3027,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
         if (verifying && !player.failed && !player.HasTick(ctx.tickIndex)) {
             std::string verifyFailReason;
             if (JudgeReplayVerification(player, verifyStartTick, verifyFailReason)) {
-                // 未完了 tick (クラッシュ .rep の最後の 1 本) がある場合は必ず併記する。
-                // 「600 tick 一致」と「599 tick 一致 + 1 tick 未照合」を同じ文で出さない
+                // 未完了 tick (クラッシュ .rep の最後の 1 本) があれば必ず併記する
                 MYE_LOG_INFO("[replay] VERIFY PASS: %llu ticks hash-identical%s",
                              static_cast<unsigned long long>(player.verifiedTicks),
                              player.unverifiedTicks > 0
@@ -3213,23 +3048,17 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
         timings.tickMs = static_cast<float>((clock.Now() - tTicks) * 1000.0);
         timings.ticksThisFrame = ticks;
         // オーディオのフレーム更新 (M19: voice 回収 / M45e: 3D 定位)。
-        // ★この位置は意図的で、動かしてはいけない: フレーム末の transformSystem.Update()
-        //   (下の「ワールド行列は描画直前に一括更新」) より **前** なので、ここで読める
-        //   WorldMatrix は tick 内 (フェーズ 4) で確定した「直前 tick の値」そのものになる。
-        //   Runtime は vsync 無効で数千 fps 回るため、フレーム差分で速度を出すと値がノイズに
-        //   なる — M45e のドップラーは tick 差分で速度を取る前提でここに置いている。
-        //   M45e: AudioSource/AudioListener を先に処理して定位を確定させ、その後に
-        //   voice 回収を回す (回収でスロットが空くのは次フレームからで良い)
-        // M76e: Deep-Modal の非同期焼き結果の取り込み (+ GPU バックエンドなら 1 フレーム 1 ジョブの
-        // 推論もここで回す)。**audioSources.Update より前**に置くこと — 同 tick の接触が
-        // Request() した状態 (Ready/Baking) を、鳴らす側 (sub-06) が同じフレームで読めるようにする
+        // ★この位置を動かさない: フレーム末の transformSystem.Update() より前なので、ここで読める
+        //   WorldMatrix は直前 tick の値そのもの (M45e のドップラーは tick 差分で速度を取る前提)。
+        //   AudioSource/AudioListener を先に処理して定位を確定させ、その後に voice 回収を回す
+        // M76e: Deep-Modal の非同期焼き結果の取り込み。★audioSources.Update より前に置く
+        // (同 tick の接触が Request() した状態を、鳴らす側が同じフレームで読めるようにする)
         modalSounds.Pump();
-        // M73a: ホールド / スクラブ中は sim を止めている扱いで渡す (ctx.simulateScripts は直前 tick
-        // の値のまま残るので、そのまま渡すと playOnAwake の source が止まった世界で鳴り出す)
+        // M73a: ホールド / スクラブ中は sim を止めている扱いで渡す (ctx.simulateScripts は直前 tick の
+        // 値のまま残るので、そのまま渡すと playOnAwake の source が止まった世界で鳴り出す)
         audioSources.Update(scene.GetWorld(), audioSystem, soundLibrary, ctx.tickIndex,
                             ctx.fixedDt, ctx.simulateScripts && !timeTravel.Scrubbing());
-        // dt は**実時間**を渡す (M45f の BGM クロスフェードは絶対経過時間で進むため。
-        // 固定 dt を渡すと 6500fps ではフェードが 100 倍速で終わる)
+        // ★dt は実時間を渡す (M45f の BGM クロスフェードは絶対経過時間で進む)
         audioSystem.Update(static_cast<float>(dt));
         // ---- オンライン (M93、出力レーン): SDK を回し、ロビーの出来事を処理し、中継の送信側を流す ----
         if (online) {
@@ -3246,8 +3075,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             onlineSession.Update();
         }
         // ---- M94c: 再生中の手触りの評価 (ADR-035)。sim 状態 (Scene::Feel) と描画補間の係数の純関数で、
-        // 振動と描画 (カメラの揺れ・キック・画面効果) の両方がこの 1 回の結果を読む。
-        // 係数の条件は下の renderSystem.interpAlpha と同一 (補間しないときは最新 tick = 1.0) ----
+        // 振動と描画の両方がこの 1 回の結果を読む。★係数の条件は下の renderSystem.interpAlpha と揃える ----
         const bool feelInterpOk = lastTickSimulated && !recorder.IsActive() && !player.IsActive()
             && !timeTravel.Scrubbing() && !clientEnabled;
         const float feelAlpha = feelInterpOk
@@ -3258,11 +3086,9 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             feelScale.scale[kFeelChannelCamera] = 0.0f; // M94i: エディタの個人設定 (描画だけ)
         }
         const FeelFrameOutput feelOut = EvaluateFeel(scene.Feel(), feelAlpha, feelScale, &feelPreview);
-        // ---- パッド振動の適用 (M51h、出力レーン)。record/verify 中は 0 に落とす
-        // (オーディオ suspend と同型)。フォーカス喪失中も 0 (裏で振動し続けない)。
-        // 実際の XInputSetState は Input 側が値の変化時だけ発行する ----
+        // ---- パッド振動の適用 (M51h、出力レーン)。record/verify 中・フォーカス喪失中は 0 ----
         {
-            // M52e: スクラブ中も 0 (止まった世界の裏で振動し続けない = 出力レーンの抑止)
+            // M52e: スクラブ中も 0 (出力レーンの抑止)
             const bool vibSuspend = recorder.IsActive() || player.IsActive()
                 || !window.HasFocus() || timeTravel.Scrubbing();
             // M94c: 手触りの振動はモーターごとに SetPadVibration との max (足すと振り切れる)。
@@ -3272,26 +3098,20 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             input.ApplyVibration(vibSuspend ? 0.0f : vibLeft, vibSuspend ? 0.0f : vibRight);
 
             // ---- カーソルロックの適用 (M64a、出力レーン)。抑止条件は振動と同一 ----
-            // ★Escape は**エンジンが最後の逃げ道として横取りする**。エディタで Play 中に
-            //   ロックしたままだと Stop ボタンも押せなくなるため。手放した事実は
-            //   cursorLock.escapeReleased に残り、ゲームが SetCursorMode(0) を出し直す
-            //   まで再ロックしない (毎 tick 1 を書く実装に Escape を握り潰させない)。
-            // ★ここで読む入力は**表示側の判断にしか使わない** — ワールドハッシュには
-            //   1 bit も入らないので決定論の対象外で良い (HasFocus と同じ扱い)
+            // ★Escape はエンジンが最後の逃げ道として横取りする (エディタで Play 中にロックしたままだと
+            //   Stop ボタンも押せない)。ゲームが SetCursorMode(0) を出し直すまで再ロックしない。
+            //   ここで読む入力は表示側の判断にしか使わない (ハッシュに入らない)
             if (ctx.inputs[0].KeyDown(VK_ESCAPE) && cursorLock.mode != 0
                 && !cursorLock.escapeReleased) {
                 cursorLock.escapeReleased = true;
                 MYE_LOG_INFO("[input] cursor lock released by Escape "
                              "(call SetCursorMode(0) then (1) to re-acquire)");
             }
-            // ★バッチ実行 (--frames / --screenshot) でも掴まない。**人が座っていない
-            //   実行でデスクトップのカーソルを奪うのは事故** — CI とスクショ検証は
-            //   record/verify を通らない経路なので、この 1 条件が無いと素通りする
+            // ★バッチ実行 (--frames / --screenshot) でも掴まない (record/verify を通らない経路なので
+            //   この条件が無いと CI でデスクトップのカーソルを奪う)
             const bool batchRun = config.maxFrames > 0 || config.IsCaptureRun();
-            // エディタは Game ビューの中央へ固定する。Game ビューが見えていないときと、
-            // スクリプトが回っていないとき (エディタの Stop 後 / Pause 中) は掴まない —
-            // Stop するとスクリプトはもう 0 を出せないので、ここで外さないと隠れたまま残る。
-            // ★simulateScripts は Runtime では常に true (EngineContext の解説) = exe は変わらない
+            // エディタは Game ビューの中央へ固定する。Game ビューが見えていないときと、スクリプトが
+            // 回っていないとき (Stop 後 / Pause 中) は掴まない (Stop するとスクリプトはもう 0 を出せない)
             InputRect lockArea;
             const bool hasLockArea = app.GameMouseArea(lockArea);
             const bool lockAreaHidden = hasLockArea && (lockArea.w <= 0 || lockArea.h <= 0);
@@ -3302,7 +3122,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                                   hasLockArea ? &lockArea : nullptr);
         }
         // ---- ウィンドウの表示モードの適用 (v19、出力レーン) ----
-        // 要求が実際のモードと食い違った瞬間だけ切り替えて display.json へ書く (次の起動は最初からそのモード)。
+        // 要求が実際のモードと食い違った瞬間だけ切り替えて display.json へ書く。
         // スワップチェーンは SetMode が同期で起こす WM_SIZE を次フレームの ConsumeResize で拾う
         if (windowMode.mode != static_cast<int32_t>(window.Mode())) {
             const WindowMode wanted = static_cast<WindowMode>(windowMode.mode);
@@ -3333,11 +3153,9 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             // ワールド行列は描画直前に一括更新 (LocalTransform の純関数なので sim 状態に影響しない)
             transformSystem.Update(scene.GetWorld());
 
-            // M36b: 補間係数 (accumulator の残り比)。Play 中のみ有効 —
-            // 編集中 / record / verify は 1.0 固定 = 従来描画 (リプレイ透過の保証)
-            // ★ホールド / スクラブ中も 1.0 (M73a): accumulator は 0 に落とされるので α=0 =
-            //   「前 tick の行列」を描き続けてしまう (ステップ直後に 1 フレームだけ新しい位置 →
-            //   翌フレームからステップ前の位置、に見える)。止まっている間は最新 tick を出す
+            // M36b: 補間係数 (accumulator の残り比)。Play 中のみ有効 — 編集中 / record / verify は 1.0 固定。
+            // ★ホールド / スクラブ中も 1.0 (M73a): accumulator が 0 に落ちるので、α=0 のままだと
+            //   「前 tick の行列」を描き続けてしまう
             const bool interpOk = lastTickSimulated && !recorder.IsActive() && !player.IsActive()
                 && !timeTravel.Scrubbing() && !clientEnabled;
             renderSystem.interpAlpha = interpOk
@@ -3399,9 +3217,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                 renderSystem.SetViewLane(netInfo.localPlayer);
                 renderSystem.Render(scene.GetWorld(), device, *activePath, shaderManager, resources,
                                     target, cutOverride, &particleSystem, &vfxRenderer);
-                // M21: ゲーム内 UI を backbuffer に重ねる (Runtime 経路)。マウスは hover 表示用。
-                // ワールド追従 UI は直近 Render のカメラ (補間済み・ジッタ無し) + prevWorld で
-                // 3D パスと同じ絵の位置に射影する
+                // M21: ゲーム内 UI を backbuffer に重ねる (Runtime 経路)。ワールド追従 UI は直近 Render の
+                // カメラ (補間済み・ジッタ無し) + prevWorld で 3D パスと同じ位置に射影する
                 uilayout::UIWorldContext uiWc;
                 uiWc.viewProj = renderSystem.lastViewProjNoJitter;
                 uiWc.prevWorld = renderSystem.prevWorld;
@@ -3472,16 +3289,12 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                 running = false;
             }
             // ---- 反射プローブのベイク (M56e、--probe-bake) ----
-            // ★スクショ保存の**後**に置く。ベイクは RTV / ビューポート / ラスタライザを
-            //   総取り替えするので、撮影より前でやるとその日の PNG が説明のつかない形で
-            //   変わりうる。ここなら残るのは Present だけ = 撮影経路と完全に独立
+            // ★スクショ保存の後に置く (ベイクは RTV / ビューポート / ラスタライザを総取り替えする)
             if (probeBaker && !probeBaked
                 && ctx.frameIndex == static_cast<uint64_t>(config.probeBakeFrame)) {
                 probeBaked = true; // 成否によらず 1 回で打ち切る (自動リトライは決定性の敵)
                 // ---- M56f: シーンのプローブを全部焼いて描画へ載せる (--probe-bake-all) ----
-                // ★焼いた束の**面の向き**は M56e と同じ継ぎ目比で機械判定する。ここを
-                //   省くと「複数プローブを配列へ詰め替える」段が無検査になり、スライスの
-                //   取り違え (プローブ A の絵が B の箱で出る) が絵からしか分からなくなる
+                // 焼いた束の面の向きは M56e と同じ継ぎ目比で機械判定する (スライスの取り違えの検査)
                 if (config.probeBakeAll) {
                     if (probeBaker->BakeAll(scene.GetWorld(), device, forwardPath, shaderManager,
                                             resources, probeArray)) {
@@ -3524,9 +3337,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                 BakedProbe probe;
                 const DirectX::XMFLOAT3 pos = { config.probeBakePos[0], config.probeBakePos[1],
                                                 config.probeBakePos[2] };
-                // ★キャプチャは **Forward パス固定**。Deferred で撮ると共有 GBuffer 5 枚が
-                //   128^2 へ縮んで次フレームに戻される (メイン描画の TAA / SSR 履歴を巻き添えに
-                //   する) うえ、プローブの 128^2 に SSAO も SSR も意味が無い
+                // ★キャプチャは Forward パス固定 (Deferred で撮ると共有 GBuffer が 128^2 へ縮んで
+                //   メイン描画の TAA / SSR 履歴を巻き添えにする)
                 if (!config.probeBake) {
                     // --probe-bake-all だけ指定された = 位置指定の 1 個焼きは走らせない
                 } else if (probeBaker->Bake(scene.GetWorld(), device, forwardPath, shaderManager,
@@ -3540,8 +3352,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                             ? std::wstring(L"tests\\actual\\probe_faces.png")
                             : config.probeBakePng;
                         ProbeWriteFacesPng(faces, faceSize, png);
-                        // 「継ぎ目の段差 / 面の中の段差」が 1 前後なら面の向きは合っている。
-                        // max は輪郭が継ぎ目をまたぐだけで跳ねるので参考値にとどめる
+                        // 「継ぎ目の段差 / 面の中の段差」が 1 前後なら面の向きは合っている (max は参考値)
                         const bool seamOk = seam.seamRatio < kProbeSeamRatioLimit;
                         MYE_LOG_INFO("[probe] seam check %s: ratio %.3f (limit %.2f) = "
                                      "seam %.5f / interior %.5f, max seam %.4f, "
@@ -3650,13 +3461,10 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     // ---- 終了 (起動の逆順) ----
     input.ApplyVibration(0.0f, 0.0f); // M51h: 終了後に振動を残さない
     // M64a: 終了後にカーソルを掴んだまま / 隠したままにしない。
-    // ★ShowCursor は内部カウンタなので、ここを飛ばすと**デスクトップ全体で**
-    //   カーソルが消えたままになる (プロセスが死んでも OS は数え直さない)
+    // ★ShowCursor は内部カウンタなので、飛ばすとデスクトップ全体でカーソルが消えたままになる
     input.ApplyCursorLock(window.Hwnd(), false);
     app.OnShutdown(ctx);
-    // M65d: 実体 (acoustic) は renderSystem より後に宣言されている = 先に死ぬ。
-    // 描画はもう止まっているので実害は無いが、「所有者が死ぬ前に参照を切る」を
-    // 1 箇所で守っておく (reflectionProbes と同じ規約)
+    // M65d: acoustic は renderSystem より後に宣言されている = 先に死ぬ。所有者が死ぬ前に参照を切る
     renderSystem.acousticField = nullptr;
     renderSystem.disturbance = nullptr;
     renderSystem.disturbanceWorld = nullptr;
@@ -3682,12 +3490,10 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     device.Shutdown();
     window.Destroy();
     if (netEnabled) {
-        // ★抜ける前に最後の入力を撃ち切る。相手はこちらの最後の数 tick をまだ受け取って
-        //   いないかもしれず、黙って終了すると相手だけが stall タイムアウトで落ちる
+        // ★抜ける前に最後の入力を撃ち切る (黙って終了すると相手だけが stall タイムアウトで落ちる)
         net.Finish();
         if (netRollbackActive) {
-            // M52i: ロールバックの実測値。予測が当たっていれば rollbacks は 0 に近づき、
-            // ロスや相手の遅れが増えるほど伸びる = 回線品質の一次データにもなる
+            // M52i: ロールバックの実測値 (予測が当たっていれば rollbacks は 0 に近づく)
             MYE_LOG_INFO("[net] rollback: %llu rollback(s) / %llu re-simulated tick(s) / "
                          "max depth %llu / %llu predicted tick(s) / snapshots %.1f MB / "
                          "confirmed up to tick %llu",
@@ -3746,10 +3552,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     if (recorder.IsActive()) {
         recorder.Finish(); // maxFrames 等で先に抜けた場合も書き出す
     }
-    // M68a: 音響 × オーディオの run 総括。**probeMsAvg だけは run-to-run 比較から除く**
-    // (実時間なので機種と負荷で動く)。それ以外は同じコマンドなら一致するはずの値。
-    // ★ticks == 0 のときは 1 行も出さない — --no-audio では Update が丸ごと return して
-    //   統計が 1 つも進まないので、「ヘッドレスはゼロコスト」を出力でも示す
+    // M68a: 音響 × オーディオの run 総括。probeMsAvg だけは run-to-run 比較から除く (実時間)。
+    // ticks == 0 (--no-audio) のときは 1 行も出さない
     if (config.acousticAudioLogTicks > 0 && audioSources.AcousticStats().ticks > 0) {
         const AcousticAudioStats& acs = audioSources.AcousticStats();
         MYE_LOG_INFO("[acaudio] summary: ticks=%llu rebuilds=%d boxCells=%d probeMsAvg=%.3f "
@@ -3761,8 +3565,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                      acs.shotsSkipped, acs.shotsUnknownKey, acs.shotsDropped,
                      static_cast<double>(acs.roomT), acs.shotsPlayFailed);
     }
-    // M76f: Deep-Modal 衝突音の run 総括。**bakeMsAvg だけは run-to-run 比較から除く**
-    // (実時間なので機種と負荷で動く)。--no-audio では impacts も 0 のまま = 1 行も出ない
+    // M76f: Deep-Modal 衝突音の run 総括。bakeMsAvg だけは run-to-run 比較から除く (実時間)
     if (config.modalAudioLogTicks > 0 && audioSources.ModalStats().impacts > 0) {
         const ModalAudioStats& ms = audioSources.ModalStats();
         MYE_LOG_INFO("[modal] summary impacts=%d played=%d notReady=%d cooldown=%d belowMin=%d "
@@ -3771,9 +3574,8 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                      ms.poolFull, ms.playFailed, ms.bakes, static_cast<double>(ms.BakeMsAvg()));
     }
     if (config.rtDebugMode != rtdebug::kOff || config.rtGi || config.rtShadow || config.rtRefl) {
-        // M46b: BVH の規模とソフトウェアトラバーサルの実測値 (性能ゲートの一次データ)。
-        // M67d: restir = ReSTIR の 2 パス目 (off なら 0.000)。初期 reservoir の書き出しは
-        // 反射レイと同じディスパッチなので refl 側に含まれる
+        // M46b: BVH の規模とソフトウェアトラバーサルの実測値。M67d: restir = ReSTIR の 2 パス目
+        // (初期 reservoir の書き出しは反射レイと同じディスパッチなので refl 側に含まれる)
         MYE_LOG_INFO("[rt] mode %d: %d instances / %d triangles / build %.3f ms (CPU) / "
                      "trace %.3f ms / gi %.3f ms / temporal %.3f ms / svgf %.3f ms / "
                      "shadow %.3f ms (+ filter %.3f ms) / refl %.3f ms (+ denoise %.3f ms) "
@@ -3787,15 +3589,12 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                      renderSystem.RtRestirGpuMs());
     }
     if (config.ssr) {
-        // M56d: SSR の実測 (ヘッドレス撮影で数字を残す唯一の口。理由は下の [hzb] と同じ)。
-        // HZB も一緒に出す — SSR の総コストは「ピラミッド構築 + トレース」の和で、
-        // WARP でどちらが支配項かはこの 2 つを並べないと分からない
+        // M56d: SSR の実測 (ヘッドレス撮影で数字を残す口)。総コスト = ピラミッド構築 + トレース
         MYE_LOG_INFO("[ssr] --ssr: trace %.3f ms + hzb %.3f ms (GPU, last frame)",
                      renderSystem.SsrGpuMs(), renderSystem.HzbGpuMs());
     }
     if (probeBaker) {
-        // ★「--frames が baked フレームに届かず 1 度も焼かなかった」を黙って緑にしない。
-        //   ベイクは 1 フレームの中で完結するので、走らなかった = 指定が噛み合っていない
+        // ★「--frames が bake フレームに届かず 1 度も焼かなかった」を黙って緑にしない
         if (!probeBaked) {
             MYE_LOG_ERROR("[probe] --probe-bake never fired (frame %d was not reached; "
                           "%llu frames ran)",
@@ -3804,24 +3603,19 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
         } else {
             MYE_LOG_INFO("[probe] bake %.1f ms (CPU, one shot)", probeBaker->LastBakeCpuMs());
         }
-        // M56f: 束を捨てる前に指している側を必ず外す (ぶら下がりポインタ)。
-        // 描画はもう止まっているので順序が効くわけではないが、「所有者が死ぬ前に
-        // 参照を切る」を 1 箇所で守っておかないと、後でここに描画が挟まったときに死ぬ
+        // M56f: 束を捨てる前に指している側を必ず外す (所有者が死ぬ前に参照を切る)
         renderSystem.reflectionProbes = nullptr;
         probeArray.Clear();
         probeBaker->Shutdown();
     }
     if (config.hzbDebug != 0) {
-        // M56c: HZB の実測 (SSR (M56d) が「加速構造の元が取れるか」を判断する一次データ)。
-        // ProfilerWindow は GUI がある経路にしか無いので、ヘッドレス撮影で数字を残す口が
-        // ここしかない。値は最後に描いたフレームの全段ディスパッチ合計
-        // 表示段は DeferredPath 側で段数に頭打ちされるので、ここでは指定値をそのまま出す
-        // (「10 段しか無いのに 11 を指定した」が数字から読めるようにするため)
+        // M56c: HZB の実測 (最後に描いたフレームの全段ディスパッチ合計)。ヘッドレス撮影で数字を残す口。
+        // 表示段は DeferredPath 側で頭打ちされるので、ここでは指定値をそのまま出す
         MYE_LOG_INFO("[hzb] --hzb-debug %d: build %.3f ms (GPU, last frame)", config.hzbDebug,
                      renderSystem.HzbGpuMs());
     }
     if (stressCount > 0) {
-        // 1 枚のバイト数と往復の実測 (M52e のリング枚数 / M52i のロールバック予算の一次データ)
+        // 1 枚のバイト数と往復の実測
         MYE_LOG_INFO("[snapshot] %llu round-trips: %zu bytes/snapshot, "
                      "capture %.3f ms avg / restore %.3f ms avg",
                      static_cast<unsigned long long>(stressCount), stressBytes,
@@ -3829,7 +3623,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                      stressRestoreMs / static_cast<double>(stressCount));
     }
     if (crashRing.Enabled()) {
-        // 1 本の .rep がどこまで小さく収まっているかの一次データ (バンドルの上限見積り)
+        // 1 本の .rep がどこまで小さく収まっているか
         MYE_LOG_INFO("[crash] rep ring: %llu snapshots taken, last image %zu bytes "
                      "(snapshot %zu + %llu ticks)",
                      static_cast<unsigned long long>(crashRing.SnapshotCount()),

@@ -40,8 +40,7 @@ bool ModalSoundLibrary::SetBackendByName(const std::string& name)
         return true;
     }
     if (name == "d3d11cs") {
-        // M76 時点では GPU 実装 (D3d11ModalBackend) は差し込み口のみ (spec §3「後回し」)。
-        // 未実装名を静かに cpu へ丸めると「GPU を選んだつもり」のまま気付かれないので WARN する
+        // GPU 実装は差し込み口のみ。静かに cpu へ丸めると気付かれないので WARN する
         MYE_LOG_WARN("[modal] backend 'd3d11cs' is not implemented yet, falling back to cpu");
         SetBackend(std::make_unique<CpuModalBackend>());
         return true;
@@ -84,7 +83,6 @@ bool ModalSoundLibrary::ReloadModel()
         return false;
     }
     // Prepare() と Infer() の同時実行を避けるため、ワーカーの手持ちジョブが尽きるのを待つ
-    // (.dmnet のホットリロードはまれなので、数百 ms 級の主スレッド待ちは許容する)
     if (workerStarted_) {
         std::unique_lock<std::mutex> lk(mutex_);
         cv_.wait(lk, [this] { return jobQueue_.empty() && !busy_; });
@@ -154,8 +152,7 @@ bool ModalSoundLibrary::GatherGeometry(const ModalMeshRef& ref,
     if (resources_ == nullptr || ref.parts.empty()) {
         return false;
     }
-    // 先に全パーツの揃いを確かめる — 途中まで連結してから欠けに気付くと、欠けた形で
-    // 焼いた結果を表へ残しかねない (後から登録されたときに焼き直されない)
+    // ★先に全パーツの揃いを確かめる (欠けた形で焼いた結果を表へ残すと、後から登録されても焼き直されない)
     size_t vertTotal = 0;
     size_t idxTotal = 0;
     for (const ModalMeshPart& part : ref.parts) {
@@ -173,9 +170,8 @@ bool ModalSoundLibrary::GatherGeometry(const ModalMeshRef& ref,
     if (!ref.IsComposite()) {
         nameOut = firstName ? *firstName : std::string{};
     } else {
-        // 合成は先頭パーツ (整列済み) のモデルの .msfm 表へ相乗りさせる: "guid://<16hex>" の接頭辞を
-        // 流用すれば SourcePathForSubAssetKey がそのモデルファイルへ引ける (表の形式は不変)。
-        // GUID を持たない (builtin 等) なら別スキーム = ディスクに持たない (builtin 単体と同じ扱い)
+        // 合成は先頭パーツ (整列済み) のモデルの .msfm 表へ相乗りさせる ("guid://<16hex>" の接頭辞を流用)。
+        // GUID を持たない (builtin 等) なら別スキーム = ディスクに持たない
         char suffix[40];
         std::snprintf(suffix, sizeof(suffix), "%016llx",
                       static_cast<unsigned long long>(ref.id.value));
@@ -349,7 +345,7 @@ void ModalSoundLibrary::Clear()
 
 void ModalSoundLibrary::Shutdown()
 {
-    FlushDirtyTables(); // ライブラリ破棄時の明示 flush (reviewer round 1 指摘 3、spec sub-10)
+    FlushDirtyTables(); // ライブラリ破棄時の明示 flush
     if (workerStarted_) {
         {
             std::lock_guard<std::mutex> lk(mutex_);
@@ -370,8 +366,7 @@ bool ModalSoundLibrary::BakeSync(const ModalMeshRef& ref)
         return false;
     }
     const uint64_t id = ref.id.value;
-    // 既に Ready ならそのまま (プロセス内キャッシュ命中。2 回目の Request/BakeSync が
-    // 無駄に焼き直さないようにする)
+    // 既に Ready ならそのまま (プロセス内キャッシュ命中)
     const auto cached = cache_.find(id);
     if (cached != cache_.end() && cached->second.state == ModalState::Ready) {
         return true;
@@ -382,10 +377,8 @@ bool ModalSoundLibrary::BakeSync(const ModalMeshRef& ref)
     if (!GatherGeometry(ref, positions, indices, name)) {
         return false;
     }
-    // `.msfm` の表 (ディスクの cook キャッシュ) 命中を先に見る — Request() の非同期経路と
-    // 同じ TryLoadFromTable を通す (2 本目を書くと必ずずれる)。
-    // ★これが無いと `--modal-bake` の「2 回目は全部 cached」が成立しない
-    //   (焼き直しの時間が毎回かかる = 実測で発覚した欠陥、コミット前に確認)
+    // .msfm の表 (ディスクの cook キャッシュ) 命中を先に見る。Request() と同じ TryLoadFromTable を通す
+    // (これが無いと --modal-bake の「2 回目は全部 cached」が成立しない)
     if (TryLoadFromTable(id, name)) {
         return true;
     }
@@ -456,16 +449,10 @@ void ModalSoundLibrary::UpdateTableEntry(const std::wstring& srcPath, const std:
     } else {
         table.emplace(hit, meshName, map);
     }
-    // 毎回は保存しない (reviewer round 1 指摘 3)。1 モデルが N 個のサブメッシュを持つとき
-    // 焼くたびに SaveTable すると表全体 (N 枚ぶん) を N 回書き直す = O(N^2) のディスク I/O
-    // になる (実測: 最終 15.1 MB の表に対し累積 約 1.09 GB)。dirty だけ立てて、まとめて書く。
+    // 毎回は保存しない (表全体を N 回書き直す O(N^2) の I/O になる)。dirty だけ立てて、まとめて書く。
     dirtyTables_.insert(srcPath);
-    // reviewer round 2 指摘 4 + planner round 2 追補の規則 2「flush は損失の窓を区切る」:
-    // Shutdown()/Clear()/--modal-bake の 3 箇所だけが flush 点だと、長時間の Editor
-    // セッション中の異常終了で溜まった焼き結果が全部消える。かといって「N 件たまったら
-    // 全ての dirty テーブルを flush」にすると、複数モデルを並行して焼いているときに
-    // 無関係なモデルまで巻き込んで書き直す — 損失の単位を**モデル境界 (srcPath)** に揃え、
-    // この srcPath 自身の更新が kFlushEveryNUpdates 件たまったらこの表**だけ**を flush する
+    // この srcPath 自身の更新が kFlushEveryNUpdates 件たまったらこの表だけを flush する
+    // (損失の単位をモデル境界に揃える。ModalSoundLibrary.h の dirtyUpdateCounts_)
     if (++dirtyUpdateCounts_[srcPath] >= kFlushEveryNUpdates) {
         FlushOneTable(srcPath);
     }

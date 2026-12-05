@@ -58,8 +58,7 @@ std::vector<std::string> Tokenize(const std::string& text)
 
 bool ParseDouble(const std::string& s, double& out)
 {
-    // std::from_chars の double 対応は環境によりまちまちなので strtod を使う
-    // (このファイルは決定論の対象外 — オフラインツールの入力パースであり sim には無関係)
+    // strtod を使う (このファイルはオフラインツールの入力パースで、決定論の対象外)
     char* end = nullptr;
     out = std::strtod(s.c_str(), &end);
     return end != s.c_str() && *end == '\0';
@@ -112,8 +111,7 @@ bool LoadOffText(const std::string& text, TriangleSoup& out, std::string* error)
     if (first == "OFF" || first == "off") {
         ti = 1;
     } else if (first.size() > 3 && first.compare(0, 3, "OFF") == 0) {
-        // ModelNet のクセ: "OFF8 12 0" のようにヘッダと最初の数字がくっついている。
-        // ヘッダを剥がした残りをその数字トークンとして使い回す (ti は動かさない)
+        // "OFF8 12 0" 形: ヘッダを剥がした残りを数字トークンとして使い回す (ti は動かさない)
         tokens[0] = first.substr(3);
         ti = 0;
     } else {

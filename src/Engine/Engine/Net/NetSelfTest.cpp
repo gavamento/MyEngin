@@ -113,15 +113,11 @@ bool RunNetSelfTest()
         return cond;
     };
 
-    // ---- 1. 線上のレイアウト ----
-    // proto v2 (M52i) でヘッダへ確定 (tick, hash) の 16 バイトが増えた
+    // ---- 1. 線上のレイアウト (サイズの変遷: docs/history/physics-replay.md) ----
     check(sizeof(NetPacketHeader) == 64, "packet header is 64 bytes");
-    // M70b: NetIdentity に canvasW/H が入って 40 -> 48 / M75b: 基準解像度 + 計測表ハッシュで 64 /
-    // M81c: 出自 SimProvenance (48 バイト) を抱えて 96。payload もその分だけ太る
+    // M81c: NetIdentity が出自 SimProvenance (48 バイト) を抱えて 64 -> 96。payload もその分だけ太る
     check(sizeof(NetIdentity) == 96, "net identity is 96 bytes");
     check(sizeof(NetHandshakePayload) == 104, "handshake payload is 104 bytes");
-    // M64a: 生マウスデルタ (int32 x2) が入って 64 -> 72 / M70b: UI キャンバス 4 値で 88 /
-    // M75b: ゲーム面 + 文字キューで 112
     check(sizeof(InputSnapshot) == 112, "input snapshot is 112 bytes");
     check(kNetMaxPacket == 64 + 8 * 112, "max packet = header + 8 inputs");
     check(kNetProtoVersion == 6, "protocol version is 6 (M81c provenance in the handshake)");
@@ -218,9 +214,8 @@ bool RunNetSelfTest()
     }
 
     // ---- 5-6. 入力交換 (ロス無し / ロス 30%) ----
-    // 見たいのは「両側が tick ごとに**同じ kMaxPlayers 本**を持つこと」。
-    // これが .rep のバイト一致の必要条件そのもの (net_verify.bat が実プロセスで見る)。
-    // ロス有りは冗長送信 + キープアライブが効いているかの試験でもある
+    // 両側が tick ごとに同じ kMaxPlayers 本を持つこと (.rep のバイト一致の必要条件)。
+    // ロス有りは冗長送信 + キープアライブの試験でもある
     struct Trial {
         uint32_t loss;
         uint32_t ticks;
@@ -281,8 +276,7 @@ bool RunNetSelfTest()
 
     // ---- 7. 予測値の取り出し (M52i) ----
     // 「未着 tick の予測 = 直近の確定値の繰り返し」がリング越しに成立するか。
-    // ★ここは**実際に受信したレーン**で見る (自分で書き込んだ値では、リングの
-    //   stamp 管理が壊れていても素通りしてしまう)
+    // ★実際に受信したレーンで見る (自分で書いた値では stamp 管理の破損が素通りする)
     {
         NetSession host;
         NetSession join;
@@ -326,8 +320,7 @@ bool RunNetSelfTest()
     }
 
     // ---- 9. ロールバックのリング (M52i) ----
-    // **本物のワールドを撮って戻す**ところまで見る。器だけのテストにすると
-    // 「撮れているのに戻していない」型の非対称が丸ごと素通りする (M52d と同じ理由)
+    // ★本物のワールドを撮って戻すところまで見る (器だけだと「撮れているのに戻していない」が素通りする)
     {
         Scene scene;
         World& w = scene.GetWorld();

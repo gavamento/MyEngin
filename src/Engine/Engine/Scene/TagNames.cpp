@@ -139,8 +139,7 @@ const char* TagNames::Display(int i) const
     if (names_[i][0] != '\0') {
         return names_[i];
     }
-    // 空欄の表示名。呼び出しごとに書き換わる静的バッファは複数同時に使うと壊れるので、
-    // 番号ごとに固定の文字列を 1 回だけ作って持つ
+    // 空欄の表示名。番号ごとに固定の文字列を 1 回だけ作って持つ (共有の静的バッファは同時に使うと壊れる)
     static char fallback[kCount][12] = {};
     if (fallback[i][0] == '\0') {
         std::snprintf(fallback[i], sizeof(fallback[i]), "Tag %d", i);

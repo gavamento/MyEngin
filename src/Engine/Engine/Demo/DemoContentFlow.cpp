@@ -48,8 +48,7 @@ void RegisterFlowShowcaseContent(EngineContext& ctx)
 
 namespace {
 
-// flow シーン共通の骨格 (カメラ/太陽/床)。名前キーのマテリアルと builtin メッシュのみ =
-// シーンファイルがチェックアウト非依存になる (モデル由来のサブアセット ID は使わない)
+// flow シーン共通の骨格 (カメラ/太陽/床)。名前キーのマテリアルと builtin メッシュのみ
 void BuildFlowStage(Scene& s, RenderResources& res, bool withColliders)
 {
     const AssetID cube = res.meshes.Cube();
@@ -80,13 +79,12 @@ void BuildFlowStage(Scene& s, RenderResources& res, bool withColliders)
 }
 
 // UI テキスト要素 (kind=1)。矩形左上がアンカー点 + オフセットに置かれる (M51e 意味論)。
-// ★数値の単位は**キャンバス単位 (基準 1920x1080)** (M70b)。実 px ではない —
-//   960x540 の画面では canvasScale がちょうど 0.5 になる
+// ★数値の単位はキャンバス単位 (基準 1920x1080、M70b)。実 px ではない
 GameObject MakeUiText(Scene& s, const char* name, int anchor, float x, float y, float w, float h,
                       const char* text, float fontScale, int align)
 {
     GameObject go = s.CreateGameObject(name);
-    // M75a: 配置は RectTransform (旧 9-grid 引数を同じ式で変換)。**UIElement より先に**足す —
+    // M75a: 配置は RectTransform (旧 9-grid 引数を同じ式で変換)。★UIElement より先に足す —
     // AddComponent はアーキタイプを移すので、後から足すと ui のポインタが無効になる
     *go.AddComponent<RectTransformComponent>() =
         uilayout::FromLegacyRect(anchor, x, y, w, h, 0, /*hasUiAncestor*/ false);
@@ -98,8 +96,8 @@ GameObject MakeUiText(Scene& s, const char* name, int anchor, float x, float y, 
     return go;
 }
 
-// UI ボタン要素 (kind=2、M70c)。**focusable=1 が既定** — パッド/キーのフォーカスナビの
-// 候補になるのはこれだけで、押下判定とハイライトはエンジン (UIInteraction) が持つ
+// UI ボタン要素 (kind=2、M70c)。focusable=1 が既定 (フォーカスナビの候補)。
+// 押下判定とハイライトはエンジン (UIInteraction) が持つ
 GameObject MakeUiButton(Scene& s, const char* name, int anchor, float x, float y, float w,
                         float h, const char* label, float fontScale)
 {
@@ -140,7 +138,7 @@ void BuildFlowTitleScene(EngineContext& ctx)
 
     MakeUiText(s, "TitleText", 1, -800.0f, 240.0f, 1600.0f, 160.0f, "MyEngine FLOW DEMO", 6.0f,
                4);
-    // ★anchor 7 (下中央) に置く。anchor 4 + y=240 だと真下の TitleBest と**文字が重なる**
+    // ★anchor 7 (下中央) に置く。anchor 4 + y=240 だと真下の TitleBest と文字が重なる
     GameObject hint = MakeUiText(s, "TitleHint", 7, -600.0f, -170.0f, 1200.0f, 80.0f,
                                  "D-Pad / Arrows : MOVE   A / Enter : SELECT", 2.4f, 4);
     AttachScriptIfRegistered(s.GetWorld(), hint.Id(), "FlowMenu"); // C# 点滅 (別レーン)
@@ -148,14 +146,9 @@ void BuildFlowTitleScene(EngineContext& ctx)
                2.8f, 4);
 
     // ---- 操作できるメニュー (M70c) ----
-    // **エンジンが持つ UI 対話状態の唯一の replay 被覆**。ボタンを 2 個縦に並べるのは、
-    // 1 個だと uinav::FindNext が「移動先が無い」で毎回同じ答えを返し、フォーカス移動の
-    // 配線が検査にならないため。判定と描画のハイライトは両方エンジン側 (FlowTitleDriver は
-    // MyeUIClicked を読むだけ)
-    // ★**横に並べる**のは合成入力の都合でもある: SynthLaneInput の D-Pad 分布は
-    //   600 tick で Left 9 / Right 5 / Up 12 / Down 2 で、縦に積むと「上端でさらに上」
-    //   ばかりになりフォーカスが 1 度も動かない (実測)。横なら Left/Right の 14 回が
-    //   そのまま移動になる = 被覆が実際に成立する
+    // エンジンが持つ UI 対話状態の唯一の replay 被覆。
+    // ★ボタンは 2 個を横に並べる。1 個や縦積みだと合成入力 (SynthLaneInput) でフォーカスが
+    //   1 度も動かず、被覆が黙って消える
     MakeUiButton(s, "TitleStart", 4, -560.0f, 20.0f, 520.0f, 110.0f, "START", 3.0f);
     MakeUiButton(s, "TitleClearBest", 4, 40.0f, 20.0f, 520.0f, 110.0f, "CLEAR BEST", 3.0f);
 
@@ -297,8 +290,7 @@ void BuildNetDuelScene(EngineContext& ctx)
         mr->mesh = cube;
         mr->material = AssetID{ HashStr("duel_floor") };
     }
-    // 得点リング。**当たり判定は持たない** — 判定はスクリプト側の距離計算だけで完結させる
-    // (物理を挟むとデモの読み筋が「ネットの話」から離れる)。ここは目印
+    // 得点リング (目印)。当たり判定は持たない — 判定はスクリプト側の距離計算だけ
     GameObject ring = s.CreateGameObject("ScoreRing");
     ring.SetLocalPosition(0.0f, 0.02f, 0.0f);
     ring.SetLocalScale(6.4f, 0.04f, 6.4f);
@@ -317,14 +309,13 @@ void BuildNetDuelScene(EngineContext& ctx)
         auto* mr = go.AddComponent<MeshRendererComponent>();
         mr->mesh = cube;
         mr->material = AssetID{ HashStr(kMats[i]) };
-        // レーンの結び付けは PlayerInput のミラー (M52g) をそのまま使う。
-        // スクリプトは playerIndex を読んで v13 の GetAxisForPlayer を引く
+        // レーンの結び付けは PlayerInput のミラー (M52g)。スクリプトは playerIndex で GetAxisForPlayer を引く
         auto* pi = go.AddComponent<PlayerInputComponent>();
         pi->playerIndex = static_cast<int32_t>(i);
         AttachScriptIfRegistered(s.GetWorld(), go.Id(), "NetDuelDemo");
     }
 
-    // HUD。**ここだけがネット状態 (機種依存の値) を書いてよい場所**
+    // HUD。★ここだけがネット状態 (機種依存の値) を書いてよい場所
     GameObject hud = MakeUiText(s, "NetHud", 0, 32.0f, 32.0f, 1280.0f, 56.0f, "net", 4.0f, 0);
     AttachScriptIfRegistered(s.GetWorld(), hud.Id(), "NetHudDemo");
 }
@@ -395,9 +386,7 @@ void BuildLocalPlayersScene(EngineContext& ctx)
         mr->material = AssetID{ HashStr("mp_floor") };
     }
 
-    // ★**kMaxPlayers 体すべて置く**。--local-players 2 で走らせると 3 体目以降の
-    //   PlayerInput ミラーは全ゼロのまま = 「playerCount を超えたレーンは恒常ゼロ」が
-    //   ワールドハッシュの上で固定される (動かない 2 体も立派な検査対象)
+    // ★kMaxPlayers 体すべて置く (「playerCount を超えたレーンは恒常ゼロ」をハッシュの上で固定する)
     static const char* kMats[] = { "mp_p0", "mp_p1", "mp_p2", "mp_p3" };
     for (uint32_t i = 0; i < kMaxPlayers; ++i) {
         char name[32];
@@ -409,8 +398,7 @@ void BuildLocalPlayersScene(EngineContext& ctx)
         mr->material = AssetID{ HashStr(kMats[i]) };
         auto* pi = go.AddComponent<PlayerInputComponent>();
         pi->playerIndex = static_cast<int32_t>(i);
-        // 動きは C++ スクリプト側。**エンジンの ABI は 1 本も足していない** —
-        // ミラーは v11 の GetComponentField (名前ハッシュの汎用スロット) で読む
+        // 動きは C++ スクリプト側 (ミラーは v11 の GetComponentField で読む)
         AttachScriptIfRegistered(s.GetWorld(), go.Id(), "LocalPlayerDemo");
     }
 }

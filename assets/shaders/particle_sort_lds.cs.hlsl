@@ -1,9 +1,7 @@
 // M42追補: GPU alpha ソート ③ ブロック内ソート / ブロック内マージ (共有メモリ)
 // gSortPass.x == 0 … ブロックソート (k = 2..BLOCK をここで回し切る)
 // gSortPass.x != 0 … ブロック内マージ (その k について j = BLOCK/2..1 を回し切る)
-//
-// **これがハイブリッドの軽い側**。alive が BLOCK 以下なら pad == BLOCK になり、
-// 全域マージのパスは間接引数 0 グループで即帰るので、実質このディスパッチ 1 本で終わる。
+// alive が BLOCK 以下なら全域マージは 0 グループで即帰るので、実質このディスパッチ 1 本で終わる
 
 #include "particle_sort_common.hlsli"
 
@@ -39,8 +37,7 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     sIdx[t + MYE_PARTICLE_SORT_THREADS] = gIdx[base + t + MYE_PARTICLE_SORT_THREADS];
     GroupMemoryBarrierWithGroupSync();
 
-    // 2 つのモードを 1 つのループ入れ子で書く — 分岐の中にバリアを置くと
-    // 「varying flow control 内の同期」として fxc に蹴られうるため
+    // 2 つのモードを 1 つのループ入れ子で書く (分岐の中にバリアを置くと fxc に蹴られうる)
     const uint passK = gSortPass.x;
     const uint kBegin = (passK == 0u) ? 2u : passK;
     const uint kEnd = (passK == 0u) ? (uint)MYE_PARTICLE_SORT_BLOCK : passK;
@@ -48,10 +45,8 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
         const uint jBegin = (passK == 0u) ? (k >> 1) : ((uint)MYE_PARTICLE_SORT_BLOCK >> 1);
         for (uint j = jBegin; j > 0; j >>= 1) {
             const uint a = ParticleSortPairIndex(t, j);
-            // ★向きは**グローバル添字**で決める。k == BLOCK のとき隣り合うブロックが
-            //   逆向きに整うのが後段マージの前提で、ローカル添字だと全ブロックが同じ
-            //   向きに揃ってネットワークが破綻する (ここを間違えると絵が微妙に乱れるだけで
-            //   クラッシュもしないので、selftest のネットワーク照合が唯一の防波堤)
+            // ★向きはグローバル添字で決める。ローカル添字だと全ブロックが同じ向きに揃い、後段マージの前提
+            //   (隣り合うブロックが逆向き) が崩れる。絵が微妙に乱れるだけなので selftest の照合が唯一の防波堤
             SortCompareExchange(a, a | j, ((base + a) & k) == 0u);
             GroupMemoryBarrierWithGroupSync();
         }

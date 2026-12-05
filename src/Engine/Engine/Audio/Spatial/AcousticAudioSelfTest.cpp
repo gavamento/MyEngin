@@ -32,11 +32,9 @@ namespace mye {
 namespace {
 
 // ---- 土台 ----
-// L 字の 1 セル幅の廊下 (AcousticSelfTest の MakeLMaze と同じ間取り)。
+// L 字の 1 セル幅の廊下 (AcousticSelfTest の MakeLMaze の写し)。
 //   腕 1: x in [2,20], z = 2   /   腕 2: x = 20, z in [2,20]
-// ★写しにしてあるのは AcousticSelfTest.cpp の無名 namespace に閉じているため。
-//   間取りを変えるときは両方を直すこと (どちらも「回り込み」を測る土台で、
-//   別の形にすると 2 つのテストが別の主張になってしまう)
+// ★間取りを変えるときは両方を直す (どちらも「回り込み」を測る土台)
 AcousticGridDesc MakeMazeGrid()
 {
     AcousticGridDesc g;
@@ -115,7 +113,7 @@ bool RunAcousticAudioSelfTest()
     const AcousticAudioComponent kDefault; // 既定値。テストは基本これで呼ぶ
 
     // ---- (T1) 登録 ----
-    // ★TypeId は**登録順そのもの**。50 からずれたら既存シーンと .rep が壊れる側の変更が
+    // ★TypeId は登録順そのもの。50 からずれたら既存シーンと .rep が壊れる側の変更が
     //   混ざっている (途中挿入 or 登録漏れ) ので、番号を書き換えて通してはいけない
     {
         RegisterBuiltinComponents(); // 多重呼び出しは無害
@@ -123,14 +121,13 @@ bool RunAcousticAudioSelfTest()
         const ComponentDesc& d =
             ComponentRegistry::Get().Desc(AcousticAudioComponent::sTypeId);
         check((d.flags & kComponentNoHash) != 0, "T1: AcousticAudio is kComponentNoHash");
-        // NoHash = WorldHasher が丸ごと飛ばす = **AcousticAudio を足しても snapshot の版は動かない**。
-        // ★この検査が守っているのは「AcousticAudio のせいで版が動いていないこと」で、
-        //   他の理由で版を上げたときは値を追随させる (>= にすると主張が消えるので値で書く)
-        check(kSimSnapshotVersion == 82, // v82 = RenderCulling (M99f)、v75 = 地形に沿う層 (M96j)、v76 = 地形の跡の欄 (M96m)、v77 = 霧のノイズの欄、v78 = 霧の嵩、v79 = 押しのけの欄、v80 = CharacterInput (M97a)、v81 = 足首の傾きの上限 (M89q)。どれも AcousticAudio とは無関係
+        // NoHash = AcousticAudio を足しても snapshot の版は動かない。
+        // ★他の理由で版を上げたときは値を追随させる (>= にすると主張が消えるので値で書く)
+        check(kSimSnapshotVersion == 82, // v82 = RenderCulling (M99f)。これまでの版上げはどれも AcousticAudio とは無関係
               "T1: snapshot version matches engine (AcousticAudio is NoHash)");
     }
 
-    // ---- (T2) 同一原点なら波の場と probe が**ビット一致**する ----
+    // ---- (T2) 同一原点なら波の場と probe がビット一致する ----
     // ★これが「見える波 / 敵が聞く波 / 耳に届く音」が同じ距離場から出ていることの証明。
     //   Dial を 3 本目まで写した以上、写し間違いはここでしか捕まえられない
     {
@@ -249,7 +246,7 @@ bool RunAcousticAudioSelfTest()
         check(info.cls == AcousticPathClass::Occluded && info.dPath < 0.0f,
               "T6: a source past probeMaxRing is Occluded");
 
-        // グリッド外の音源 = Bypass。**io は 1 バイトも変わらない**
+        // グリッド外の音源 = Bypass。io は 1 バイトも変わらない
         AcousticProbe full;
         (void)UpdateAcousticProbe(field, kDefault, l, full);
         AudioSpatial before = MakeSpatial();
@@ -276,8 +273,7 @@ bool RunAcousticAudioSelfTest()
     }
 
     // ---- (T7) 到来方向 = 廊下の腕の向き ----
-    // ★企画の中核 (「戸口の方向から聞こえる」) が成立していることの機械証明。
-    //   最後の 1 歩しか見ないので「腕の向き」が厳密に書ける
+    // ★「戸口の方向から聞こえる」の機械証明。最後の 1 歩しか見ないので腕の向きが厳密に書ける
     {
         AcousticField field;
         field.DebugSetGrid(maze, MakeLMaze(maze));
@@ -333,8 +329,7 @@ bool RunAcousticAudioSelfTest()
     }
 
     // ---- (T9) クラス列: L 字を歩くと Occluded* -> Detour* -> Direct* ----
-    // ★実機ログでは --synth-input が部屋 A から出ないので遷移が撮れない (spec S8)。
-    //   「壁の向こう -> 回り込み -> 直達」が順に起きることの証明はここだけにある
+    // ★実機ログ (--synth-input) では遷移が撮れない。「壁の向こう -> 回り込み -> 直達」の順の証明はここだけ
     {
         AcousticField field;
         field.DebugSetGrid(maze, MakeLMaze(maze));
@@ -421,8 +416,7 @@ bool RunAcousticAudioSelfTest()
         check(lpfDown, "T10: the lpf coefficient never rises while the detour grows");
         check(aboveFloor, "T10: the lpf coefficient never dips below lpfFloor");
 
-        // ★この迷路 (12m 四方) で稼げる回り込みは最大 5m 弱なので、既定の bendFullM = 8 では
-        //   床に**着かない**。「床でちゃんと止まる」を固定するには飽和長を縮めるしかない
+        // ★この迷路で稼げる回り込みは最大 5m 弱 = 既定の bendFullM 8 では床に着かないので、飽和長を縮める
         AcousticAudioComponent steep = kDefault;
         steep.bendFullM = 4.0f; // 4 * (1 - 0.25) = 3m の回り込みで床
         AudioSpatial io = MakeSpatial();
@@ -444,7 +438,7 @@ bool RunAcousticAudioSelfTest()
         (void)UpdateAcousticProbe(openField, kDefault, CellCenter(free, 12, 2, 12), fp);
         check(fp.openness >= 0.95f, "T11: free space reads as fully open");
 
-        // 閉形式 == 自由空間の Dial。**分母の正しさはこれでしか担保できない**
+        // 閉形式 == 自由空間の Dial。分母の正しさはこれでしか担保できない
         bool formulaOk = true;
         const AcousticField::WaveField& f = fp.waveField;
         for (int32_t lz = 0; lz < f.sz && formulaOk; ++lz) {
@@ -513,8 +507,7 @@ bool RunAcousticAudioSelfTest()
     }
 
     // ---- (T13) 波 -> spatial の関係式 (M68b の MakeWaveShotPlay がここに乗る) ----
-    // ★**gain の 2 乗がエネルギー**。逆二乗をそのまま振幅に掛けると 10m で -52dB =
-    //   無音になる (spec S2)。ここが崩れると「波が届いているのに聞こえない」になる
+    // ★gain の 2 乗がエネルギー。崩れると「波が届いているのに聞こえない」になる
     {
         const float amp = 0.7f;
         const float cell = 0.5f;
@@ -569,8 +562,7 @@ bool RunAcousticAudioSelfTest()
     }
 
     // ---- (T16) I3DL2 の 13 パラメータ補間 ----
-    // ★端点が**厳密に**一致することが要点。t=1 で 1ulp ずれると「上書きしているのに
-    //   プリセットと違う」という、耳では絶対に気づけない差が残る
+    // ★端点が厳密に一致すること。1ulp ずれると「上書きしているのにプリセットと違う」が耳では気づけない
     {
         const AudioReverbParams small = AudioSystem::PresetReverbParams(3);  // SmallRoom
         const AudioReverbParams large = AudioSystem::PresetReverbParams(6);  // MEDIUMHALL
@@ -581,7 +573,7 @@ bool RunAcousticAudioSelfTest()
         check(std::memcmp(&at1, &large, sizeof(AudioReverbParams)) == 0,
               "T16: t=1 reproduces the large preset in all 13 fields");
 
-        // 中点と丸め。**合成値**を使うのは、実プリセットだと Room が両方 -1000 で
+        // 中点と丸め。合成値を使うのは、実プリセットだと Room が両方 -1000 で
         // 等しく、整数の混ぜ方を 1 ビットも検査できないため
         AudioReverbParams a = small;
         AudioReverbParams b = small;
@@ -594,7 +586,7 @@ bool RunAcousticAudioSelfTest()
               "T16: t=0.5 lands on the midpoint (integers included)");
         a.Reflections = 0;
         b.Reflections = 10;
-        // 3.6 -> 4。**切り捨てなら 3** になるので、四捨五入していることがここで固定される
+        // 3.6 -> 4。切り捨てなら 3 になるので、四捨五入していることがここで固定される
         check(LerpReverbParams(a, b, 0.36f).Reflections == 4,
               "T16: integer fields round to nearest instead of truncating");
 
@@ -631,8 +623,7 @@ bool RunAcousticAudioSelfTest()
     }
 
     // ---- (T18) 一発再生のキュー ----
-    // ★「早期 return より前に空にする」= 検証やタイムトラベルが明けた瞬間に
-    //   溜まった波が一斉に鳴らないことの証明 (spec A17)
+    // ★「早期 return より前に空にする」= 検証やタイムトラベルが明けた瞬間に溜まった波が一斉に鳴らない
     {
         Scene scene;
         AudioSystem audio; // Init を呼ばない = IsReady() false (デバイス非依存)
@@ -666,7 +657,7 @@ bool RunAcousticAudioSelfTest()
 
     // ---- 波の一発再生 (T19〜T21) の土台 ----
     // ★.sound.json を 4 本メモリ登録する。ファイルを置かないのは「tone -> 名前キー ->
-    //   アセット」の**規則**だけを検査したいから (ディスクの内容に依存させない)
+    //   アセット」の規則だけを検査したいから (ディスクの内容に依存させない)
     AudioSystem shotAudio; // Init しない (バス解決は既定へ落ちる)
     SoundLibrary shotLib;
     const uint64_t kToneClips[4] = { 1001ull, 1002ull, 1003ull, 1004ull };
@@ -697,9 +688,8 @@ bool RunAcousticAudioSelfTest()
     std::snprintf(tones.toneSound3, sizeof(tones.toneSound3), "step_metal");
 
     // ---- (T19) minWaveVolume ----
-    // ★呼吸 (0.07) が鳴らず carpet の足音 (0.12) が鳴る境が既定 0.10 (spec S4)。
-    //   捨てるときに PlayDesc へ 1 バイトも書かないことまで固定する (呼び出し側が
-    //   「戻り値を見ずに Play する」実装になっていたら、前の shot の音がもう一度鳴る)
+    // ★既定 0.10 = 呼吸 (0.07) は鳴らず carpet の足音 (0.12) は鳴る境。捨てるときに PlayDesc へ
+    //   1 バイトも書かないことも固定する (戻り値を見ずに Play する呼び出し側で前の音が再生される)
     {
         AcousticField field;
         field.DebugSetGrid(maze, MakeLMaze(maze));
@@ -779,7 +769,7 @@ bool RunAcousticAudioSelfTest()
     }
 
     // ---- (T20b) 積む側が決めた soundKey / mute (ImpactSynth: 床材ごとの足音 / 瓶の音) ----
-    // ★soundKey は tone マップより**強い**。解決できない soundKey は tone へ落とさない —
+    // ★soundKey は tone マップより強い。解決できない soundKey は tone へ落とさない —
     //   落とすと「.impact.json を消したら金属の足音が鳴り出す」という遠い非対称が入る
     {
         AcousticField field;
@@ -851,9 +841,8 @@ bool RunAcousticAudioSelfTest()
     }
 
     // ---- (T21) 波 -> spatial (+ Detour の追加リバーブ送り) ----
-    // ★maxDistance = maxRing * cellSize が「波が届く所でだけ聞こえる」の実装そのもの。
-    //   RolloffGain は全カーブで d >= maxDistance を厳密 0 にするので、距離判定を
-    //   別に書かなくても到達範囲が一致する
+    // ★maxDistance = maxRing * cellSize が「波が届く所でだけ聞こえる」の実装
+    //   (RolloffGain は全カーブで d >= maxDistance を厳密 0 にする)
     {
         const AcousticGridDesc free = MakeFreeGrid();
         AcousticField openField;
@@ -914,7 +903,7 @@ bool RunAcousticAudioSelfTest()
                   "T21: the minWaveVolume cut is judged before the curve (0.12 still plays)");
         }
 
-        // L 字の向こう側 = Detour。detourWet が**足し算**で乗ることを固定する
+        // L 字の向こう側 = Detour。detourWet が足し算で乗ることを固定する
         AcousticField mazeField;
         mazeField.DebugSetGrid(maze, MakeLMaze(maze));
         AcousticProbe mp;

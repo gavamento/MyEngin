@@ -13,7 +13,7 @@ class World;
 void AttachScriptIfRegistered(World& w, EntityID e, const char* name);
 
 // 名前で .physmat を引く (プリセットは起動走査で登録済み)。未登録なら未割当の AssetID。
-// 絶対パスのハッシュを組まない理由は定義側のコメント (M59a1 の申し送り 1)
+// 絶対パスのハッシュを組まない理由は定義側のコメント
 AssetID FindPhysMat(const char* name);
 
 } // namespace mye

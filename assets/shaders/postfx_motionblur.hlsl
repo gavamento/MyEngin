@@ -1,18 +1,12 @@
 // M44d/M55e: モーションブラー。速度ベクトルの方向へ 8 タップ平均を取る。
-//
-// 速度の出所は 2 つあり、**画素ごとに**選ぶ (M55e):
-//   ① GBuffer RT4 (画面速度、M55c) — その画素にジオメトリがある場合。
-//      カメラの動きと**オブジェクト自身の動き**が合成済みなので、静止カメラでも
-//      回転する物体がブレる。Deferred パスでしか存在しない。
-//   ② 深度再投影 (M44d の v1 方式) — velocity が無い場合 (Forward パス) と、
-//      **背景 / スカイ** (depth==1.0 = GBuffer を書いていないので RT4 は 0 のまま)。
-//      ここを分けないと「カメラを振っても空だけ止まって見える」ことになる。
-//
-// 再投影と選択規則は PostFxMath.h::ReprojectUv / motionblur::BlurVector とコメント同期 —
-// 変更時は両方更新 (RenderSelfTest の TestMotionBlurVelocity が CPU 側を検証)。
-// velocity の規約は M55c と同じ **velocity = 今 UV − 前 UV** で、ジッタは書き込み側で
-// 引き戻し済み — ここでは何も足し引きしない。
-// CB は PostProcess.cpp の MotionBlurCB と同一レイアウト。
+// 速度の出所は画素ごとに選ぶ (M55e):
+//   ① GBuffer RT4 (画面速度、M55c) — その画素にジオメトリがある場合 (Deferred のみ)
+//   ② 深度再投影 (M44d) — velocity が無い場合 (Forward) と、背景 / スカイ (depth==1.0 = RT4 は 0 のまま)。
+//      ここを分けないとカメラを振っても空だけ止まって見える
+// 再投影と選択規則は PostFxMath.h::ReprojectUv / motionblur::BlurVector と同一式 — 変更時は両方更新
+// (RenderSelfTest の TestMotionBlurVelocity が CPU 側を検証)。
+// velocity = 今 UV − 前 UV (ジッタは書き込み側で引き戻し済み)。
+// CB は PostProcess.cpp の MotionBlurCB と同一レイアウト
 
 cbuffer MotionBlurCB : register(b0)
 {

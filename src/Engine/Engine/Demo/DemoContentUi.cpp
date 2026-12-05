@@ -20,10 +20,9 @@ namespace mye {
 
 // ---- M75c: ゲーム内 UI のショーケース (--ui-demo) ----
 // golden 25 枚目 (ui_widgets) の被写体。Canvas Scaler の 3 モードと Canvas の sortOrder (M75c)、
-// 自動レイアウト (M75e)、ウィジェット (M75f) を載せる。積み増しはこのシーンの**末尾に**。
-// ★4 隅の箱は**どれも自分のキャンバス単位で 300x150**。基準 1024x768 (4:3) を 16:9 の画面で
-//   解くので Expand / Shrink / Match で実寸が変わる = 3 モードの差がそのまま絵に出る。
-//   基準を 16:9 にすると 3 モードが一致して何も写らない (UILayout.cpp の sx == sy の近道)
+// 自動レイアウト (M75e)、ウィジェット (M75f) を載せる。積み増しはこのシーンの末尾に。
+// ★4 隅の箱はどれも自分のキャンバス単位で 300x150。基準は 1024x768 (4:3) のままにする —
+//   16:9 にすると 3 モードが一致して何も写らない (UILayout.cpp の sx == sy の近道)
 void BuildUiShowcaseScene(EngineContext& ctx)
 {
     Scene& s = *ctx.scene;
@@ -49,7 +48,7 @@ void BuildUiShowcaseScene(EngineContext& ctx)
         cv->sortOrder = sortOrder;
         return go;
     };
-    // 単色パネル。anchor と pivot は同じ点 (角に寄せる置き方)。**RectTransform を先に**足す —
+    // 単色パネル。anchor と pivot は同じ点 (角に寄せる置き方)。★RectTransform を先に足す —
     // 後から足すと UIElement のポインタがアーキタイプ移動で無効になる
     auto panel = [&](const char* name, GameObject* parent, float ax, float ay, float x, float y,
                      float w, float h, DirectX::XMFLOAT4 color, int order) {
@@ -135,10 +134,9 @@ void BuildUiShowcaseScene(EngineContext& ctx)
     label("OverlayLabel", highSort, "SORT 5 ORDER -100", 2.5f, -99);
 
     // ---- M75e: 自動レイアウト (Layout Group / LayoutElement / ContentSizeFitter) ----
-    // ★M75e 以降の積み増しは**この関数の末尾へ**。前へ挿すと既存要素の entity.index (描画順の同値キー) が動く。
+    // ★積み増しはこの関数の末尾へ (前へ挿すと既存要素の entity.index = 描画順の同値キーが動く)。
     // 置き場所は既存の箱の隙間 (上辺中央 / 左の中段 / 右の中段) で、どれも既定キャンバスの要素。
-    // **RectTransform を先に**足す規則は他と同じ (panel が守る)。1 つのエンティティへ続けて AddComponent
-    // するとアーキタイプが移って前のポインタが無効になるので、書いてから次を足す
+    // ★1 つのエンティティへ続けて AddComponent すると前のポインタが無効になる。書いてから次を足す
 
     // (1) 水平 Group: 幅を制御 + 高さは広げる。MIN 120 (LayoutElement の min/preferred) / FLEX 1 / FLEX 2
     //     (余りを 1:2 で配る) / 入れ子の垂直 Group (Group 自身の集計 40 より LayoutElement の 120 が勝つ)。
@@ -202,7 +200,7 @@ void BuildUiShowcaseScene(EngineContext& ctx)
     }
 
     // (2) 垂直 Group + ContentSizeFitter (縦 = 推奨)。幅は Group が配り、折り返すテキストの高さは
-    //     **配られた幅で**測る (Unity の 2 パス)。パネルの高さは中身の合計に縮む (作者の値は 10)
+    //     配られた幅で測る (Unity の 2 パス)。パネルの高さは中身の合計に縮む (作者の値は 10)
     {
         GameObject col = panel("LayoutColumn", nullptr, 0.0f, 0.0f, 24.0f, 250.0f, 320.0f, 10.0f,
                                { 0.12f, 0.13f, 0.17f, 1.0f }, 10);
@@ -409,7 +407,7 @@ void BuildUiShowcaseScene(EngineContext& ctx)
         }
     }
 
-    // (2) Dropdown 300x40: 選択肢 4 つ・値 1。**開いた状態で始める** = golden に一覧 (手前に出る・高さが選択肢の
+    // (2) Dropdown 300x40: 選択肢 4 つ・値 1。開いた状態で始める = golden に一覧 (手前に出る・高さが選択肢の
     //     数に縮む・選択中の印) が写る。入力台本の最初の押下は Blocker に当たって閉じる
     {
         GameObject dd = uiwidgets::CreateDropdown(s, "WidgetDropdown", 2.0f);
@@ -471,8 +469,7 @@ void UiDemoScriptInput(uint64_t tick, InputSnapshot& lane0)
         { 100, 110, 1600, 624, 1600, 624, 0, 0 }, { 110, 130, 1600, 624, 1700, 624, 1, 0 },
         { 130, 140, 1700, 624, 1700, 624, 0, 0 },
         // 左→右: つまみを中心から 3 ずらして掴み、左へ (掴んだ位置を保つ)。つまみの中心は 1695 —
-        // 直前のドラッグで最後に押していた tick (p=129) の位置。★右端 (1705) はヒットの外 (半開区間) なので
-        // 1705 で押すと掴めずに溝を押したことになる (1 回踏んだ)
+        // 直前のドラッグで最後に押していた tick (p=129) の位置。★右端 (1705) はヒットの外 (半開区間)
         { 140, 150, 1698, 624, 1698, 624, 0, 0 }, { 150, 170, 1698, 624, 1450, 624, 1, 0 },
         { 170, 180, 1450, 624, 1450, 624, 0, 0 },
         // キー: 左→右がフォーカス中。右 / 右 / 左で値、下で右→左へ移り、右で値 (右→左なので減る)
@@ -556,10 +553,8 @@ void UiDemoScriptInput(uint64_t tick, InputSnapshot& lane0)
     lane0.mouseButtons = buttons;
     // M75g: ホイールも置き換える (キーと同じ理由 — 同じフレームの 2 本目の tick に残らないように)
     lane0.wheelDelta = wheel;
-    // ★キーは OR ではなく**丸ごと置き換える**。EngineLoop はライブ入力をフレーム頭に 1 回だけ写し、
-    //   同じフレームで回る 2 本目以降の tick は前の tick が書いた ctx.inputs[0] をそのまま受け取る。
-    //   OR だと前の tick で押したキーが消えず (--replay-fast は 1 フレームで何 tick も回る)、
-    //   同じキーの 2 回目が「押しっぱなし」になって pressed のエッジが立たない (1 回踏んだ)
+    // ★キーは OR ではなく丸ごと置き換える。同じフレームで回る 2 本目以降の tick は前の tick が書いた
+    //   ctx.inputs[0] を受け取るので、OR だと押したキーが消えず pressed のエッジが立たない
     for (uint8_t& k : lane0.keys) {
         k = 0;
     }

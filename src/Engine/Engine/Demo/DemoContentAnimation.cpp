@@ -95,7 +95,7 @@ void BuildPartsShowcaseScene(EngineContext& ctx)
     }
 
     // ---- 部位: 右腕の先端ジョイントに追従させる ----
-    // **source の直子に置く** (M48g の v1 規約)。ジョイント名は CesiumMan.glb のノード名
+    // ★source の直子に置く (M48g の v1 規約)。ジョイント名は CesiumMan.glb のノード名
     GameObject hand = s.CreateGameObject("HandSocket");
     hand.SetParent(GameObject(&w, skinned));
     {
@@ -129,9 +129,8 @@ void BuildPartsShowcaseScene(EngineContext& ctx)
         drop.AddComponent<RigidbodyComponent>();
     }
 
-    // ---- 範囲部位 (M49): ボーン無しの静的オブジェクトの「一部分」を部位にする ----
-    // 的 (Target) の上半分だけを WeakPoint にする。PartBounds が demo シーンに載ることで
-    // シリアライズ + WorldHash + (M49 の PartRaycastDemo で) RaycastParts がリプレイ被覆に入る
+    // ---- 範囲部位 (M49): 的 (Target) の上半分だけを WeakPoint にする ----
+    // PartBounds のシリアライズ + WorldHash + RaycastParts (PartRaycastDemo) のリプレイ被覆
     GameObject target = s.CreateGameObject("Target");
     target.SetLocalPosition(-0.9f, 0.5f, 0.4f);
     {
@@ -151,15 +150,13 @@ void BuildPartsShowcaseScene(EngineContext& ctx)
     }
 
     // ---- 部位 API (v9、M48h) をリプレイ被覆に入れる ----
-    // スクリプトが自分のサブツリーから "HandR" タグの部位を引いて飾りを取り付ける。
-    // これで「C ABI の FindPartsByTag → SetParent」が Debug/Release のハッシュ照合を
-    // 通ることまで機械検証される (DLL 未ロードならスキップ = 既定デモと同じ流儀)
+    // スクリプトが "HandR" タグの部位を引いて飾りを取り付ける (FindPartsByTag → SetParent)。
+    // DLL 未ロードならスキップ
     const ComponentTypeId attachDemo = ComponentRegistry::Get().FindByName("PartAttachDemo");
     if (attachDemo != kInvalidComponentType) {
         w.AddComponentRaw(actor.Id(), attachDemo);
     }
-    // 範囲部位レイキャスト (v10、M49) の恒久 probe。Target に付け、毎 tick RaycastParts を
-    // 実走して結果を sim 状態に書き戻す (詳細は PartRaycastDemo.cpp)
+    // 範囲部位レイキャスト (v10、M49) の恒久 probe。毎 tick RaycastParts の結果を sim 状態へ書く
     const ComponentTypeId rayDemo = ComponentRegistry::Get().FindByName("PartRaycastDemo");
     if (rayDemo != kInvalidComponentType) {
         w.AddComponentRaw(target.Id(), rayDemo);

@@ -8,8 +8,7 @@
 namespace mye {
 namespace {
 
-// 方位 8 分割の (cos, sin)。**表で持つのは決定論のため** — std::cos/std::sin は CRT 実装
-// 依存でビットが動きうる。8 分割なら値は 0 / ±1 / ±sqrt(2)/2 の 3 種しか出てこない
+// 方位 8 分割の (cos, sin)。★表で持つのは決定論のため (std::cos/std::sin は CRT 依存)
 constexpr float kSqrtHalf = 0.70710678f;
 constexpr float kAeroAzimuth[kAeroCapsuleSegments][2] = {
     { 1.0f, 0.0f },        { kSqrtHalf, kSqrtHalf },   { 0.0f, 1.0f },
@@ -60,10 +59,8 @@ void AccumulateSurfaceElement(const SurfaceElement& e, const AeroCoeffs& c, floa
     const float un = e.nx * ux + e.ny * uy + e.nz * uz;
     float fx = 0.0f, fy = 0.0f, fz = 0.0f;
     if (un > 0.0f) {
-        // 風上面だけが圧力を受ける (風下面は剥離して寄与しないとみなす Newton 流の平板モデル)。
-        // F = -Cn rho A un^2 n。sin^2(alpha) が (n.u)^2 として出るので三角関数を呼ばない。
-        // 力が **-n 方向 (面に垂直)** なので、傾いた面では流れに垂直な成分 = 揚力が
-        // 自動的に含まれる。全要素の和のモーメントが風見安定になる
+        // 風上面だけが圧力を受ける (Newton 流の平板モデル)。F = -Cn rho A un^2 n。
+        // 力が -n 方向 (面に垂直) なので、傾いた面では揚力成分が自動的に含まれる
         const float p = -c.normalCoeff * c.density * e.area * un * un;
         fx = e.nx * p;
         fy = e.ny * p;
@@ -98,8 +95,8 @@ void AccumulateShapeAero(const ShapePose& pose, float vx, float vy, float vz, fl
 {
     SurfaceElement e;
     switch (pose.shape) {
-    case collidershape::kSphere: { // 球: 面積分の閉形式。等方なのでトルクは出ない (回転由来のマグヌスは
-        // 等方空力 (M59b) 側の担当 — こちらは向きを見る抗力だけを受け持つ)
+    case collidershape::kSphere: { // 球: 面積分の閉形式。等方なのでトルクは出ない
+        // (マグヌスは等方空力 (M59b) 側の担当)
         const float R = pose.radius;
         if (R <= 0.0f) {
             return;
@@ -109,9 +106,7 @@ void AccumulateShapeAero(const ShapePose& pose, float vx, float vy, float vz, fl
         if (sp <= 0.0f) {
             return;
         }
-        // 風上半球の圧力を積むと F = (pi/2) R^2 Cn rho u^2 = 1/2 rho Cn (pi R^2) u^2。
-        // **平板と同じ Cn でも実効 Cd は半分**になる (AeroSampling.h の係数コメント)。
-        // 細かく分割した球を同じカーネルへ流すとこの値へ収束することを selftest が固定する
+        // 風上半球の圧力を積むと F = (pi/2) R^2 Cn rho u^2 (分割球の収束は selftest が固定)
         const float k = -0.5f * c.density * c.normalCoeff * kPi * R * R * sp;
         acc.fx += ux * k;
         acc.fy += uy * k;
@@ -158,8 +153,7 @@ void AccumulateShapeAero(const ShapePose& pose, float vx, float vy, float vz, fl
                 AccumulateSurfaceElement(e, c, pose.px, pose.py, pose.pz, acc);
             }
         }
-        // 端の半球は「面積 pi R^2 / 2 の円盤」に置き換える — 軸方向の流れに対する半球の
-        // 圧力積分がちょうどこの円盤と一致するため (傾いた流れでの横力は落ちる近似)
+        // 端の半球は「面積 pi R^2 / 2 の円盤」に置き換える (AeroSampling.h)
         const float capArea = 0.5f * kPi * R * R;
         for (int sign = 0; sign < 2; ++sign) {
             const float s = (sign == 0) ? 1.0f : -1.0f;

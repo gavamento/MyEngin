@@ -42,17 +42,15 @@ cbuffer PerFrame : register(b0)
     float    _fogPad2;
     float3   gSunColor;              // リニア・強度込み (平行光無し = 黒 + intensity 0)
     float    _fogPad3;
-    // ---- M54e: 局所ライト (スポット/点) のシャドウアトラス (末尾 append)。
-    //      0 = 従来と完全に同一の式 (Light.shadowFaces も 0 のまま)。
-    //      ★C++ ミラーは **2 つ** — ForwardPath.cpp の PerFrameCB と DeferredPath.cpp の
-    //      PerFrameCB。Deferred は透明後段でこのシェーダをそのまま使うので両方を揃える ----
+    // ---- M54e: 局所ライト (スポット/点) のシャドウアトラス (末尾 append)。0 = 従来と同一の式。
+    //      ★C++ ミラーは 2 つ (ForwardPath.cpp / DeferredPath.cpp の PerFrameCB。
+    //      Deferred は透明後段でこのシェーダをそのまま使う) ----
     int      gShadowAtlasEnabled;
     float    gShadowAtlasTexel; // 1/アトラス解像度
     float2   _atlasPad;
     ShadowTile gShadowTiles[MYE_MAX_SHADOW_TILES];
-    // ---- M57e: フロクセル・ボリュメトリック (末尾 append)。
-    //      0 = 従来と完全に同一の式 (ApplyFog をそのまま呼ぶ経路へ落ちる)。
-    //      ★C++ ミラーは M54e と同じく **2 つ** (ForwardPath.cpp / DeferredPath.cpp) ----
+    // ---- M57e: フロクセル・ボリュメトリック (末尾 append)。0 = 従来と同一の式。
+    //      C++ ミラーは M54e と同じ 2 つ ----
     int      gFroxelEnabled;
     float    gFroxelNearZ;   // グリッドの手前端 (カメラの near とは限らない)
     float    gFroxelFarZ;    // グリッドの奥端。ここから先は解析フォグが持つ
@@ -60,15 +58,12 @@ cbuffer PerFrame : register(b0)
     float4   gFroxelViewZRow;   // dot(float4(posW,1), これ) = view 深度 (view 行列の第 3 列)
     float2   gFroxelScreenSize; // SV_Position → uv。Forward 系に gScreenSize は無い
     float2   _froxelPad;
-    // ---- M65e: 音響の残光ボリューム (末尾 append)。
-    //      **w = 0 で従来と完全に同一の式**。★形は DeferredPath / ForwardPath の
-    //      PerFrameCB と共有 (RenderTypes.h の AcousticCB) — 片方だけ足すと
-    //      Deferred の透明後段だけがゴミを読む (M54e の轍) ----
+    // ---- M65e: 音響の残光ボリューム (末尾 append)。w = 0 で従来と同一の式。
+    //      ★形は RenderTypes.h の AcousticCB (DeferredPath / ForwardPath の PerFrameCB と共有) ----
     float4   gAcousticGridMin; // xyz = セル(0,0,0) の最小角のワールド座標
     float4   gAcousticInvSize; // xyz = 1/(dim*cellSize)
     float4   gAcousticParams;  // x=強さ y=法線押し出し[m] z=面の色の混ぜ具合 w=有効
-    // ---- 2026-09-12「描画だけ円」(末尾 append。front.z = 0 で従来と同一の式)。
-    //      形は RenderTypes.h の AcousticCB (C++ ミラーは 3 つとも同じ構造体) ----
+    // ---- 「描画だけ円」(末尾 append。front.z = 0 で従来と同一の式)。形は同じ AcousticCB ----
     float4   gAcousticFront;   // x=残光の残存率/tick y=cellSize z=有効 w=波の数
     float4   gAcousticWaves[MYE_ACOUSTIC_WAVE_SLOTS * 2]; // [2s]=(原点,半径) [2s+1]=(振幅,上限,tick/m,名残)
 };
@@ -100,7 +95,7 @@ Texture3D                gFroxelVolume  : register(t7); // M57e (rgb=積算内�
 // M65e: 残光ボリューム。番号の正本は acoustic_common.hlsli の MYE_ACOUSTIC_FWD_SRV_SLOT
 // (Forward の SRV 本数と剥がし忘れの注意も同 hlsli)
 Texture3D                gAcousticGlow  : MYE_ACOUSTIC_REG(MYE_ACOUSTIC_FWD_SRV_SLOT);
-// 2026-09-12「描画だけ円」: 見通しビット (Load で読む整数テクスチャ。番号の正本は同 hlsli)
+// 「描画だけ円」の見通しビット (Load で読む整数テクスチャ。番号の正本は同 hlsli)
 Texture3D<uint> gAcousticFrontMask : MYE_ACOUSTIC_REG(MYE_ACOUSTIC_FRONT_FWD_SRV_SLOT);
 SamplerState             gSampler       : register(s0);
 SamplerComparisonState   gShadowSampler : register(s1);
@@ -153,12 +148,9 @@ float4 PSMain(VSOut i) : SV_Target
                                  gAmbient, gLights, gLightCount, dirShadow, localShadow,
                                  gIblEnabled, gIblSpecMips, gIblIrradiance, gIblPrefiltered,
                                  gIblBrdfLut, gIblSampler, 1.0f); // SSAO は Deferred のみ
-    // M46i: 自己発光。ライティングに依らず放射する分を足す (フォグより前 =
-    // 遠くの発光もフォグに減衰される)。gEmissive=0 なら加算項がちょうど 0
+    // M46i: 自己発光 (フォグより前 = 遠くの発光もフォグに減衰される)。gEmissive=0 なら加算項がちょうど 0
     color += albedo.rgb * gEmissive;
-    // ---- M65e: 音響の残光 (gAcousticParams.w == 0 で従来とビット恒等) ----
-    // ★足すのは**フォグより前**。残光は面から出ていく放射なので霧が掛かる側に居るのが正しい。
-    // ★サンプラは s2 (IBL 用 LINEAR/CLAMP) を流用 = サンプラは 1 つも増えない
+    // ---- M65e: 音響の残光 (w == 0 で従来とビット恒等)。足す位置とサンプラの正本: acoustic_common.hlsli ----
     if (gAcousticParams.w != 0.0f) {
         const float glow = AcousticSample(gAcousticGlow, gIblSampler, i.posW, n,
                                           gAcousticGridMin.xyz, gAcousticInvSize.xyz,

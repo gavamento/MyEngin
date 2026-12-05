@@ -20,14 +20,11 @@
 namespace mye {
 namespace {
 
-// ヘッダ走査のために先読みするバイト数。**data チャンクのヘッダ**さえ入っていればよいので、
-// LIST/INFO 付きの wav でも 64KB あれば実用上十分 (本体は読まない = 数百 MB でも即座に開く)
+// ヘッダ走査のために先読みするバイト数 (data チャンクのヘッダまで入っていればよい)
 constexpr size_t kWavHeaderProbeBytes = 64 * 1024;
 
-// stb_vorbis に渡すアリーナ。**非 NULL を渡した時だけ alloca を通らなくなる**
-// (stb_vorbis.c:930 の temp_alloc は alloc_buffer が無いと alloca へ落ちる)。
-// ワーカースレッドの既定スタックは 1MB しかないので、ここを NULL にすると
-// 素性の分からない ogg でスタックオーバーフローし得る
+// stb_vorbis に渡すアリーナ。★NULL にすると stb_vorbis が alloca へ落ち、
+//   ワーカースレッド (既定スタック 1MB) でスタックオーバーフローし得る
 constexpr int kVorbisArenaBytes = 1024 * 1024;
 
 } // namespace
@@ -106,9 +103,7 @@ bool MusicSource::Open(const std::wstring& path)
     vorbis_ = stb_vorbis_open_memory(oggBytes_.data(), static_cast<int>(oggBytes_.size()), &err,
                                      &alloc);
     if (vorbis_ == nullptr) {
-        // アリーナ不足だけは救う (setup ぶんも同じアリーナから取るため、
-        // チャンネル数やブロックサイズによっては 1MB を超える)。
-        // その場合 alloca 経路へ戻るので、ワーカーのスタック消費は増える
+        // アリーナ不足だけは救う (alloca 経路へ戻るので、ワーカーのスタック消費は増える)
         arena_.clear();
         arena_.shrink_to_fit();
         vorbis_ = stb_vorbis_open_memory(oggBytes_.data(), static_cast<int>(oggBytes_.size()), &err,
@@ -189,8 +184,7 @@ int64_t MusicSource::ReadWav(int16_t* dst, int64_t frames)
     if (scratch_.size() < need) {
         scratch_.resize(need);
     }
-    // 常に絶対位置で seek する — 短い読み取りやエラーでストリーム位置がずれても
-    // 次のブロックが必ず正しい場所から読める
+    // 常に絶対位置で seek する (短い読み取りやエラーでストリーム位置がずれても次が正しく読める)
     file_.clear();
     file_.seekg(static_cast<std::streamoff>(info_.dataOffset +
                                             static_cast<size_t>(pos_) * bpf),
@@ -229,7 +223,7 @@ int64_t MusicSource::ReadOgg(int16_t* dst, int64_t frames)
 
 namespace {
 
-// ★ここはすべて **XAudio2 のオーディオスレッド**で走る。やってよいのは SetEvent だけで、
+// ★ここはすべて XAudio2 のオーディオスレッドで走る。やってよいのは SetEvent だけで、
 //   SubmitSourceBuffer / Stop / GetState / DestroyVoice を呼ぶと自己デッドロックする。
 //   mu_ も取らない — 取ると「メインが mu_ を持ったまま DestroyVoice」で相互待ちになる。
 class MusicVoiceCallback : public IXAudio2VoiceCallback {
@@ -256,8 +250,7 @@ public:
 // スロット
 // ---------------------------------------------------------------------------
 
-// 1 スロット = 1 曲。**アドレスが動いてはいけない** (オーディオスレッドが cb と ring を
-// 直接見ているため) ので MusicStreamer は unique_ptr の固定配列で持つ。
+// 1 スロット = 1 曲。★アドレスが動いてはいけない (オーディオスレッドが cb と ring を直接見ている)
 struct MusicStreamer::Slot {
     IXAudio2SourceVoice* voice = nullptr;
     MusicVoiceCallback cb; // ★voice より長生きすること (DestroyVoice まで参照される)
@@ -323,7 +316,7 @@ void MusicStreamer::Init(IXAudio2* xaudio)
 void MusicStreamer::Shutdown()
 {
     // ★破棄順はここが唯一の正。崩すとオーディオスレッドが消えたメモリを読む:
-    //   1. ワーカーを殺し切る (**voice を触る前に**)
+    //   1. ワーカーを殺し切る (voice を触る前に)
     if (worker_.joinable()) {
         if (quit_ != nullptr) {
             SetEvent(static_cast<HANDLE>(quit_));
@@ -366,7 +359,7 @@ void MusicStreamer::ReleaseSlot(Slot& s)
         s.voice->Stop(0);
         s.voice->FlushSourceBuffers(); // 提出済み buffer の参照を切る
         // DestroyVoice はオーディオスレッドが voice を離すまでブロックする。
-        // **これより後でしかリングを解放してはいけない**
+        // これより後でしかリングを解放してはいけない
         s.voice->DestroyVoice();
         s.voice = nullptr;
     }
@@ -401,7 +394,7 @@ int MusicStreamer::AcquireSlot()
         }
     }
     // 全スロット使用中 = クロスフェードの最中にさらに次の曲が来た。
-    // **一番小さく鳴っている方**を捨てる (聞こえている音への影響が最小)
+    // 一番小さく鳴っている方を捨てる (聞こえている音への影響が最小)
     int victim = -1;
     float lowest = 0.0f;
     for (int i = 0; i < kSlots; ++i) {
@@ -425,8 +418,7 @@ void MusicStreamer::FillSlot(Slot& s)
     }
     XAUDIO2_VOICE_STATE st = {};
     s.voice->GetState(&st, XAUDIO2_VOICE_NOSAMPLESPLAYED);
-    // ★リングが空になったまま供給が続いている = ワーカーが間に合わず音が途切れている。
-    //   ストリーミングの唯一の実害なので必ず表に出す (1 再生につき 1 度だけ)
+    // リングが空のまま供給が続いている = ワーカーが間に合っていない。1 再生につき 1 度だけ warn する
     if (s.playing && s.feeding && st.BuffersQueued == 0 && !s.underrun) {
         s.underrun = true;
         MYE_LOG_WARN("[music] ring underrun (%d x %d ms could not keep up)", kMusicRingBlocks,
@@ -524,7 +516,7 @@ bool MusicStreamer::Play(const MusicRequest& r, IXAudio2SubmixVoice* dest)
         ReleaseSlot(s);
         return false;
     }
-    // リングは開いた時に 1 度だけ確保する。**再生中に resize してはいけない**
+    // リングは開いた時に 1 度だけ確保する。再生中に resize してはいけない
     // (オーディオスレッドが読んでいるバッファのアドレスが動く)
     s.ring.assign(static_cast<size_t>(s.blockFrames) * s.channels * kMusicRingBlocks, 0);
     s.loop = ResolveMusicLoop(r.loopStartFrame, r.loopEndFrame, s.src.TotalFrames());
@@ -580,8 +572,7 @@ bool MusicStreamer::Play(const MusicRequest& r, IXAudio2SubmixVoice* dest)
     s.appliedVolume = s.gain * s.volume;
     s.voice->SetVolume(s.appliedVolume);
 
-    // ★リングを満たしてから Start する。先読み 0 で始めると出だしが途切れる。
-    //   ここだけメインスレッドでデコードするが、0.8 秒ぶんで数 ms 程度
+    // リングを満たしてから Start する (先読み 0 で始めると出だしが途切れる)。ここだけメインでデコードする
     FillSlot(s);
     if (FAILED(s.voice->Start(0))) {
         ReleaseSlot(s);
@@ -645,8 +636,7 @@ void MusicStreamer::Update(float dt)
         }
         Slot& s = *p;
         if (s.fadeDir != 0) {
-            // ★絶対経過時間で進める。ゲインを毎フレーム掛け足す実装にすると
-            //   6500fps では丸め誤差が積もってフェード長そのものが変わる
+            // ★絶対経過時間で進める (正本: MusicMath.h の CrossfadeGains)
             s.fadeElapsed += dt > 0.0f ? static_cast<double>(dt) : 0.0;
             const MusicFade g = MusicCrossfadeGains(s.fadeElapsed, s.fadeLength);
             s.gain = s.fadeDir < 0 ? g.from : g.to;
@@ -698,7 +688,7 @@ uint64_t MusicStreamer::CurrentKey() const
 }
 
 // ---------------------------------------------------------------------------
-// ワーカースレッド (**ECS も World も一切読まない** — 決定論契約 7)
+// ワーカースレッド (ECS も World も一切読まない — 決定論契約 7)
 // ---------------------------------------------------------------------------
 
 void MusicStreamer::WorkerLoop()
@@ -706,9 +696,8 @@ void MusicStreamer::WorkerLoop()
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     HANDLE handles[2] = { static_cast<HANDLE>(bufferEnd_), static_cast<HANDLE>(quit_) };
     for (;;) {
-        // タイムアウトを置くのは起床イベントを取りこぼしても必ず追いつくため
-        // (ブロック 200ms に対して 50ms は十分に細かい)。
-        // **バッファ毎のログは出さない** — logging::SetCurrentFrame はメインスレッド専用
+        // タイムアウトは起床イベントを取りこぼしても追いつくため。
+        // ★バッファ毎のログは出さない (logging::SetCurrentFrame はメインスレッド専用)
         const DWORD w = WaitForMultipleObjects(2, handles, FALSE, 50);
         if (w == WAIT_OBJECT_0 + 1) {
             break; // quit_

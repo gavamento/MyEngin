@@ -18,14 +18,8 @@ struct stb_vorbis; // external/stb/stb_vorbis.c (マクロ設定は Audio/StbVor
 
 namespace mye {
 
-// ストリーミング元。**.wav = ディスクから逐次読み / .ogg = 圧縮バイト列を持って逐次デコード**。
-//
-// ogg を圧縮のままメモリに置くのは、展開後 PCM が 10 倍前後に膨らむため
-// (5MB の ogg → 50MB の PCM)。「全展開しない」ことがストリーミングの本体なので、
-// wav はファイルハンドルを開いたまま必要なフレームだけ seek + read する。
-//
-// **XAudio2 にもスレッドにも依存しない**ので、selftest が「全展開デコーダ (DecodeWav) と
-// サンプル単位で一致するか」をデバイス無しで検証できる。
+// ストリーミング元。.wav = ディスクから逐次読み / .ogg = 圧縮バイト列を持って逐次デコード
+// (どちらも全展開しない)。XAudio2 にもスレッドにも依存しない = selftest がデバイス無しで叩ける
 class MusicSource {
 public:
     MusicSource() = default;
@@ -65,7 +59,7 @@ private:
     std::vector<char> arena_; // stb_vorbis のアリーナ (alloca 回避。MusicStream.cpp の注記参照)
 };
 
-// BGM 1 曲ぶんの再生指定 (M45f)。SE と違い **クリップ表 (PCM 全展開) には載せない** —
+// BGM 1 曲ぶんの再生指定 (M45f)。SE と違い クリップ表 (PCM 全展開) には載せない —
 // ディスク / 圧縮バイト列から逐次デコードして鳴らす
 struct MusicRequest {
     std::wstring path;          // .wav / .ogg の実ファイル
@@ -77,28 +71,25 @@ struct MusicRequest {
     int64_t loopEndFrame = 0;   // 同 loopEndSample。end <= start は「末尾まで」
 };
 
-// BGM ストリーマ。**ワーカースレッド 1 本 + スロット 2 個 (A/B = クロスフェード用)**。
+// BGM ストリーマ。ワーカースレッド 1 本 + スロット 2 個 (A/B = クロスフェード用)。
+// 背景: docs/history/audio-acoustic-ui-script.md「Audio/MusicMath.h / MusicStream.h / MusicStream.cpp」
 //
-// スレッド分担 (ここを崩すと即クラッシュするので変えないこと):
+// ★スレッド分担 (崩すと即クラッシュする):
 //   - メインスレッド: voice の生成/破棄、ファイルを開く/閉じる、Start/Stop、ゲイン (フェード)
 //   - ワーカー      : リングの補充 (デコード + SubmitSourceBuffer) のみ
-//   - オーディオスレッド (XAudio2 のコールバック): **SetEvent 1 発だけ**。
+//   - オーディオスレッド (XAudio2 のコールバック): SetEvent 1 発だけ。
 //     ここから SubmitSourceBuffer / Stop / GetState / DestroyVoice を呼ぶと自己デッドロックする
 //   - ワーカーは ECS も World も一切読まない (決定論契約 7)
 //
-// 排他は mu_ 1 本 (スロット状態と voice ポインタの両方を守る)。
-// **コールバックは mu_ を取らない**ので、mu_ を持ったまま DestroyVoice を呼んでも
-// デッドロックしない (DestroyVoice はオーディオスレッドが voice を離すまでブロックする)。
-//
-// 不変条件: コールバック実体と PCM リングは DestroyVoice() より長生きすること。
-// → スロットは std::array<unique_ptr<Slot>> で持つ (**再確保で move する std::vector は禁止**。
-//   オーディオスレッドが読んでいるバッファの足元が消える)。
+// 排他は mu_ 1 本 (スロット状態と voice ポインタ)。コールバックは mu_ を取らないので、
+// mu_ を持ったまま DestroyVoice を呼んでもデッドロックしない。
+// ★コールバック実体と PCM リングは DestroyVoice() より長生きさせる。スロットは
+//   std::array<unique_ptr<Slot>> で持つ (再確保で move する std::vector は禁止)
 class MusicStreamer {
 public:
     static constexpr int kSlots = 2;
 
-    // ★コンストラクタ/デストラクタとも **定義は .cpp** に置くこと。Slot が不完全型のまま
-    //   ここで = default すると unique_ptr の削除子が実体化できずコンパイルが通らない
+    // コンストラクタ / デストラクタの定義は .cpp に置く (Slot が不完全型なのでここで = default できない)
     MusicStreamer();
     ~MusicStreamer();
     MusicStreamer(const MusicStreamer&) = delete;
@@ -109,19 +100,17 @@ public:
     void Shutdown();
     bool Ready() const { return xaudio_ != nullptr; }
 
-    // dest = 送り先サブミックス (BGM バス)。**同じ key が既に鳴っていれば何もせず true**
-    // (シーン遷移で同じ BGM が指定されたときに曲を頭出しし直さないため = BGM 引き継ぎ)
+    // dest = 送り先サブミックス (BGM バス)。同じ key が既に鳴っていれば何もせず true (BGM 引き継ぎ)
     bool Play(const MusicRequest& r, IXAudio2SubmixVoice* dest);
     void Stop(float fadeSeconds); // フェードアウト (0 以下で即時)
-    // 即時停止 + voice 破棄。**バスグラフ再構築と suspend の前に必ず呼ぶ** —
-    // 送り先サブミックスが消えるので voice を残してはいけない
+    // 即時停止 + voice 破棄。★バスグラフ再構築と suspend の前に必ず呼ぶ (送り先サブミックスが消える)
     void StopNow();
 
     // メインスレッド。フェード進行と、鳴り終わった/フェードし切ったスロットの回収。
     // dt = 実時間秒 (フェードは絶対経過時間で進める)
     void Update(float dt);
 
-    // エディタ UI 用。**ABI へは絶対に出さない** (決定論契約 5: 再生状態を sim へ戻さない)
+    // エディタ UI 用。ABI へは絶対に出さない (決定論契約 5: 再生状態を sim へ戻さない)
     bool Playing() const;
     uint64_t CurrentKey() const;
 

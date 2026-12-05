@@ -12,9 +12,8 @@
 
 namespace mye {
 
-// 推論バックエンドの抽象 (ユーザー判断: 最初は C++ CPU 実装、将来 GPU Compute Shader
-// 実装 (D3d11ModalBackend、本サブでは差し込み口のみ) へ差し替えられる形にする)。
-// **同じ fixture selftest を両バックエンドが通る**想定 (許容誤差だけ違ってよい)。
+// 推論バックエンドの抽象 (今は CPU 実装だけ。GPU Compute Shader 実装は差し込み口のみ)。
+// 同じ fixture selftest を全バックエンドが通る想定 (許容誤差だけ違ってよい)。正本: docs/adr/ADR-020 決定 2
 class ModalInferenceBackend {
 public:
     virtual ~ModalInferenceBackend() = default;
@@ -22,18 +21,15 @@ public:
     virtual const char* Name() const = 0; // "cpu" / "d3d11cs"
 
     // true: Infer をワーカースレッドで呼んでよい (CPU 実装)。
-    // false: Infer はメインスレッド専用 (GPU の immediate context 前提) —
-    //   呼び出し側 (ModalSoundLibrary::Pump) が 1 フレーム 1 ジョブで吸収する
+    // false: Infer はメインスレッド専用 (ModalSoundLibrary::Pump が 1 フレーム 1 ジョブで回す)
     virtual bool RunsOnWorkerThread() const = 0;
 
-    // モデル差し替えごとに 1 回。重みの展開・配置など、Infer より前にやっておける
-    // 前処理はここで済ませる。false は Infer を一切呼ばないこと (未 Prepare 状態)
+    // モデル差し替えごとに 1 回 (重みの展開など)。false を返したら Infer を呼ばない
     virtual bool Prepare(const DmNet& net, std::string* err) = 0;
 
     // 32^3 ボクセル → ネット出力 (192 チャンネル × 16^3 cell、[channel][cell] の
     // channel-major 順、cell index は modal::CellIndexOf と同じ = cx が最内)。
-    // out192x4096 のサイズは呼び出し側 (ModalFeatureMap::BuildFeatureMap) が保証しない —
-    // 実装が resize すること
+    // out192x4096 は実装が resize する (呼び出し側はサイズを保証しない)
     virtual bool Infer(const modal::VoxelGrid& in, std::vector<float>& out192x4096,
                        std::string* err) = 0;
 };

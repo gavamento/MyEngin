@@ -56,8 +56,7 @@ bool RunTimeTravelSelfTest()
                 t->position.x += 1.0f;
             }
         }
-        // M52g: レーン 2 本で積む。レーン 1 に別の目印を入れて「レーン 0 の値が
-        // 全レーンへ配られていないか」までここで固定する
+        // レーン 2 本で積み、レーン 1 に別の目印を入れる (レーン 0 の値が全レーンへ配られていないか。M52g)
         InputSnapshot in[2] = {};
         in[0].mouseX = static_cast<int32_t>(tick); // 入力の同一性を後で照合するための目印
         in[1].mouseX = static_cast<int32_t>(tick) + 1000;
@@ -295,8 +294,7 @@ bool RunTimeTravelSelfTest()
     check(ring2.Entry(119) == nullptr, "ticks we can no longer reach are dropped");
     check(ring2.HashAtTick(120) != 0, "the new first tick keeps a valid start hash");
     check(ring2.BranchCount() == 0, "a branch whose fork tick left the ring is pruned");
-    // 追い出し後も「最寄り探索 → その tick の入力が揃っている」が崩れないこと。
-    // ここが崩れると再シムが途中で入力を見失う (シークが Failed になる)
+    // 追い出し後も「最寄り探索 → その tick の入力が揃っている」が崩れないこと (崩れるとシークが Failed)
     bool inputsIntact = true;
     if (ring2.SnapshotAtOrBefore(135, snapTick) == nullptr) {
         inputsIntact = false;
@@ -458,10 +456,8 @@ bool RunTimeTravelSelfTest()
     }
 
     // ---- ホールドとステップ (M73a) ----
-    // エディタの Pause = Hold (tick を止める)、Step = RequestStep(1) → 1 tick →
-    // ConsumeStepBudget が真 → Hold。要点は「ホールド中の Inspector 編集を再開時の Fork が
-    // 拾う」= Hold が境界チェックを要求すること (上の「ポーズ tick」の検査と対になる —
-    // ホールドはポーズ tick を積まないので、第 3 条件の代わりに scrubbedSinceLastTick_ で拾う)
+    // Pause = Hold、Step = RequestStep(1) → 1 tick → ConsumeStepBudget が真 → Hold。
+    // 要点は「ホールド中の Inspector 編集を再開時の Fork が拾う」= Hold が境界チェックを要求すること
     {
         TimeTravel ringHold;
         ringHold.Configure(cfg);

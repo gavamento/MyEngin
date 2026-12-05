@@ -7,19 +7,15 @@
 
 namespace mye {
 
-// 入力の上書き (M72f、What-if の「入力を変えて分岐する」)。
+// 入力の上書き (M72f、What-if の「入力を変えて分岐する」)。設計の正本: docs/adr/ADR-018
 //
-// ライブレーンの tick [fromTick, toTick) が走るとき、その tick の入力レーン lane に
-// キー / ボタンを OR し、軸を置換する。置く場所は EngineLoop の入力置換チェーン
-// (verify / net / synth) の**後ろ** = ここで入れた値がそのままリングの entry に記録されるので、
-// 後からシークしても同じビットが再現する (合成入力と同じ扱い)。
-// ★verify / net では絶対に適用しない (EngineLoop 側のゲート)。sim の外で ctx.inputs を確定させる
-//   操作なので、ハッシュ / .rep / snapshot の版には影響しない。
-// ★意味論は「ライブレーンの to-do」: レーンを切り替えて同じ tick をもう一度走らせると
-//   また効く。消したければ Clear
-// ★文字キュー (M75b の chars / charCount) とゲーム面 (mouseSurfX/Y, surfW/H) は上書きしない。
-//   文字は「押し続ける」の意味論を持たない (毎 tick 同じ文字を積むと InputField に連打される) し、
-//   面を上書きすると記録済みの当たり判定の土俵がその区間だけ別物になる
+// ライブレーンの tick [fromTick, toTick) が走るとき、入力レーン lane にキー / ボタンを OR し、軸を置換する。
+// 適用は EngineLoop の入力置換チェーン (verify / net / synth) の後ろ = リングの entry に記録され、
+// 後からシークしても同じビットが再現する。
+// ★verify / net では適用しない (EngineLoop 側のゲート)。ハッシュ / .rep / snapshot の版には影響しない。
+// ★意味論は「ライブレーンの to-do」: レーンを切り替えて同じ tick をもう一度走らせるとまた効く。消すなら Clear
+// ★文字キュー (chars / charCount) とゲーム面 (mouseSurfX/Y, surfW/H) は上書きしない
+//   (文字は毎 tick 積むと連打になる / 面を変えると記録済みの当たり判定の土俵が別物になる)
 struct InputOverride {
     enum : uint32_t {
         kSetPadLX = 1u << 0,

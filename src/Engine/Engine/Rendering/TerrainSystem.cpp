@@ -20,17 +20,15 @@ using DirectX::XMVECTOR;
 
 namespace mye {
 
-// Renderer 層のミラー定数の突合。層規約 (Renderer は Engine を読めない) で 2 箇所に
-// 分かれているので、両方を読める唯一の場所であるここで機械的に止める
+// 背景: docs/history/engine-core.md「TerrainSystem.cpp — 実装の罠」
+// Renderer 層のミラー定数の突合 (Renderer は Engine を読めないので、両方を読めるここで止める)
 static_assert(kTerrainLayerCount == TerrainAsset::kMaxLayers,
               "TerrainPass.h の kTerrainLayerCount と TerrainAsset::kMaxLayers が食い違っている");
 
 namespace {
 
 // texel 座標を地形の範囲へクランプして高さを引く。
-// **TerrainData::HeightAtTexel を直接呼ばない**: あちらの引数は uint32_t なので
-// x-1 (x==0) が 0xFFFFFFFF に化け、std::min のクランプで「反対側の端」に落ちる。
-// 中心差分は必ず境界を跨ぐので、ここを符号付きで受けるのが唯一の正しい入口
+// ★TerrainData::HeightAtTexel を直接呼ばない (引数が uint32_t なので x-1 が「反対側の端」に落ちる)
 float HeightClamped(const TerrainAsset::TerrainData& d, int32_t x, int32_t z)
 {
     const int32_t cx = std::clamp(x, 0, static_cast<int32_t>(d.heightW) - 1);
@@ -38,8 +36,7 @@ float HeightClamped(const TerrainAsset::TerrainData& d, int32_t x, int32_t z)
     return d.HeightAtTexel(static_cast<uint32_t>(cx), static_cast<uint32_t>(cz));
 }
 
-// レイヤが 1 枚も無い地形の色 (M58c の暫定サーフェスと同値。authored sRGB)。
-// ここを変えると「レイヤ未設定の地形」の絵が変わる = M58c の golden とは別物になる
+// レイヤが 1 枚も無い地形の色 (authored sRGB)。変えると「レイヤ未設定の地形」の golden が動く
 constexpr float kNoLayerColor[3] = { 0.40f, 0.43f, 0.33f };
 
 } // namespace
@@ -89,8 +86,7 @@ bool BuildChunkLayout(const TerrainAsset::TerrainData& data, int32_t chunkTiles,
             c.tilesX = std::min(ct, tilesX - c.tileX0);
             c.tilesZ = std::min(ct, tilesZ - c.tileZ0);
 
-            // 高さの min/max は担当タイルの**頂点**範囲 (= タイル数 + 1) で取る。
-            // 1 本足りないと隣接チャンクと共有する縁の頂点が AABB から溢れる
+            // 高さの min/max は担当タイルの頂点範囲 (= タイル数 + 1) で取る (縁の頂点を AABB に含める)
             float hMin = 0.0f;
             float hMax = 0.0f;
             bool first = true;
@@ -130,8 +126,7 @@ void TerrainLodSamples(uint32_t tile0, uint32_t tiles, uint32_t stride, std::vec
     for (uint32_t t = 0; t < tiles; t += stride) {
         out.push_back(tile0 + t);
     }
-    // 末尾は必ずチャンクの端。stride で割り切れないぶんは最後のセルが短くなるだけで、
-    // 縁の texel 位置は LOD に依らず同じ = 同 LOD の隣接チャンクが縁を共有できる
+    // 末尾は必ずチャンクの端 (縁の texel 位置は LOD に依らず同じ)
     out.push_back(tile0 + tiles);
 }
 
@@ -200,8 +195,7 @@ float ComputeMaxLodEdgeGap(const TerrainAsset::TerrainData& data,
         if (c.tilesX == 0 || c.tilesZ == 0) {
             continue;
         }
-        // 内側の縁だけ。隣接チャンクは同じ行/列なので縁に沿った texel 範囲が一致する =
-        // 片側から測れば両側ぶんを見たことになる
+        // 内側の縁だけ。片側から測れば両側ぶんを見たことになる (縁に沿った texel 範囲が一致する)
         if (c.tileX0 > 0) {
             edgeGap(c.tileX0, true, c.tileZ0, c.tilesZ);
         }
@@ -262,9 +256,7 @@ void BuildChunkMesh(const TerrainAsset::TerrainData& data, const TerrainChunk& c
             const float v = static_cast<float>(tz) * invZ;
             const float h = HeightClamped(data, tx, tz);
 
-            // 中心差分。境界の texel は片側差分に縮む (クランプの結果) が、
-            // それは**地形の外周でだけ**起きる — チャンク境界は地形の内側なので
-            // 隣り合うチャンクが同じ texel から同じ法線を出す = 継ぎ目が出ない
+            // 中心差分 (片側差分に縮むのは地形の外周だけ。チャンク境界では両側が同じ法線を出す)
             const float hl = HeightClamped(data, tx - 1, tz);
             const float hr = HeightClamped(data, tx + 1, tz);
             const float hb = HeightClamped(data, tx, tz - 1);
@@ -278,20 +270,17 @@ void BuildChunkMesh(const TerrainAsset::TerrainData& data, const TerrainChunk& c
             }
 
             MeshVertex& mv = outVerts[static_cast<size_t>(iz) * vx + ix];
-            // 中心原点 (組み込みプリミティブと同じ規約)。エンティティのワールド行列が
-            // 地形の**中心**を置く = Inspector で位置 0 のまま原点に収まる
+            // 中心原点 (組み込みプリミティブと同じ規約)
             mv.position = { (u - 0.5f) * data.worldSizeX, h, (v - 0.5f) * data.worldSizeZ };
             mv.normal = n;
-            // UV は地形全体を [0,1] に張った正規化座標。レイヤごとの繰り返しは
-            // シェーダ側で tiling を掛ける (M58d)。MeshVertex に 2 セット目 UV は足さない
+            // UV は地形全体を [0,1] に張った正規化座標 (レイヤごとの繰り返しはシェーダ側の tiling)
             mv.uv = { u, v };
         }
     }
 
     // 巻き順は builtin plane (0,1,2 / 0,2,3 で法線 +Y) に合わせる。
-    // ここを裏返すと裏面カリングで地形が丸ごと消える。
-    // **セル数は LOD 後の格子** (vx-1, vz-1) — chunk.tilesX を使うと間引いた分だけ
-    // index が頂点数を飛び越す (LOD 0 では偶然一致するので気付けない)
+    // ★セル数は LOD 後の格子 (vx-1, vz-1)。chunk.tilesX を使うと index が頂点数を飛び越す
+    //   (LOD 0 では偶然一致するので気付けない)
     outIndices.reserve(static_cast<size_t>(vx - 1) * (vz - 1) * 6);
     for (uint32_t iz = 0; iz + 1 < vz; ++iz) {
         for (uint32_t ix = 0; ix + 1 < vx; ++ix) {
@@ -309,11 +298,7 @@ void BuildChunkMesh(const TerrainAsset::TerrainData& data, const TerrainChunk& c
     }
 
     // ---- スカート (M58e) ----
-    // LOD が違う隣接チャンクは縁の高さが食い違う (粗い側は制御点間を直線で結ぶ)。
-    // 縁の帯を真下へ伸ばしておくと、その食い違いぶんが必ず面で埋まる = クラックが出ない。
-    // **インデックス縫合を採らなかった理由**: 隣の LOD を見て縁の三角形を組み替える方式は
-    // 「隣が誰か」をメッシュ生成に持ち込む = チャンクのメッシュがカメラ位置の関数になり、
-    // キャッシュが毎フレーム崩れる。スカートはメッシュがカメラから独立したまま済む
+    // LOD が違う隣接チャンクは縁の高さが食い違うので、縁の帯を真下へ伸ばして面で埋める
     if (skirtDepth <= 0.0f) {
         return;
     }
@@ -328,10 +313,8 @@ void BuildChunkMesh(const TerrainAsset::TerrainData& data, const TerrainChunk& c
     }
 
     std::vector<uint32_t> rim;
-    // rim = 縁の頂点 index 列。**周回の向きを 4 辺で揃えてある**ので、下の 1 つの
-    // 三角形パターンだけで 4 辺すべてが「チャンクの外向き」になる
-    // (-X は z 昇順 / +Z は x 昇順 / +X は z 降順 / -Z は x 降順)。
-    // 向きを間違えると裏面カリングで消え、**隙間が塞がっていないようにしか見えない**
+    // rim = 縁の頂点 index 列。★周回の向きを 4 辺で揃える (-X は z 昇順 / +Z は x 昇順 / +X は z 降順 /
+    //   -Z は x 降順)。間違えると裏面カリングで消え、隙間が塞がっていないように見える
     auto emitSkirt = [&](const std::vector<uint32_t>& top) {
         if (top.size() < 2) {
             return;
@@ -407,15 +390,13 @@ TerrainSurface BuildTerrainSurface(const TerrainAsset::TerrainData& data,
 {
     TerrainSurface s;
 
-    // 平坦法線の 1x1 (128,128,255)。**シェーダに分岐を持たせない**ための受け皿で、
-    // 法線マップ未設定のレイヤはこれをサンプルする (*2-1 して ~(0,0,1) = 摂動なし)。
-    // 分岐で逃がすと ddx/ddy が非一様フローに入り、PerturbNormal の勾配が壊れる
+    // 平坦法線の 1x1 (128,128,255)。法線マップ未設定のレイヤはこれをサンプルする
+    // (シェーダの分岐で逃がすと ddx/ddy が非一様フローに入り、PerturbNormal の勾配が壊れる)
     const AssetID flatNormal = textures.CreateSolid("terrain://flatnormal", 128, 128, 255, 255);
     const AssetID white = textures.White();
 
-    // スプラットマップは `.mterr` の中にしかない生成物なので生画素から作る。
-    // ★名前に**中身のハッシュ**を混ぜる: TextureLibrary は同名先勝ちなので、パスだけを
-    //   キーにすると M58f のブラシで焼き直しても古い重みが出続ける
+    // スプラットマップは `.mterr` の中の生画素から作る。
+    // ★名前に中身のハッシュを混ぜる (TextureLibrary は同名先勝ちなので、焼き直しても古い重みが出続ける)
     if (!data.splat.empty()) {
         const uint64_t contentHash = HashBytes(data.splat.data(), data.splat.size());
         char name[64] = {};
@@ -486,10 +467,8 @@ const TerrainSystem::Entry* TerrainSystem::Acquire(const char* source,
         abs += L'\\';
     }
     abs += Utf8ToWide(source);
-    // キーは正規化済み絶対パス + 組み立てパラメータ全部。粒度や LOD/スカートを変えたら
-    // 別インスタンス = Inspector でスライダを動かした瞬間に組み直る。
-    // ★skirtDepth は**ビットパターン**で混ぜる (to_wstring(float) はロケール依存の桁落ちで
-    //   別の値が同じキーに化けうる)
+    // キーは正規化済み絶対パス + 組み立てパラメータ全部 (変えたら別インスタンス)。
+    // ★skirtDepth はビットパターンで混ぜる (to_wstring(float) は別の値が同じキーに化けうる)
     uint32_t skirtBits = 0;
     std::memcpy(&skirtBits, &params.skirtDepth, sizeof(skirtBits));
     wchar_t suffix[64] = {};
@@ -528,10 +507,7 @@ const TerrainSystem::Entry* TerrainSystem::Acquire(const char* source,
     }
     ExpandLayoutForSkirt(entry.layout, lodCount, skirt);
 
-    // メッシュ名はパスキーのハッシュから作る。パスをそのまま名前にすると
-    // チェックアウト先で AssetID が変わる (= M51j でシーンをコミットできなくした穴と同じ) が、
-    // 地形メッシュはランタイム生成物でシーンに保存されないので実害は無い。
-    // それでも短く固定長にしておくと、ホットリロードで同名再登録 = 差し替えになる
+    // メッシュ名はパスキーのハッシュから作る (短く固定長。ホットリロードで同名再登録 = 差し替えになる)
     const uint64_t pathHash = HashStr(WideToUtf8(key));
     std::vector<MeshVertex> verts;
     std::vector<uint32_t> indices;
@@ -583,8 +559,7 @@ uint32_t TerrainSystem::Collect(World& world, MeshLibrary& meshes, TextureLibrar
                 continue;
             }
             const auto* tc = static_cast<const TerrainComponent*>(arch.GetPtr(ti, row));
-            // M58e: LOD を使うかどうかはコンポーネントの lodDistance だけで決まる。
-            // 0 (既定) なら段数 1 = M58d までと同じ 1 本のメッシュ = 絵は 1 画素も変わらない
+            // M58e: LOD を使うかどうかは lodDistance だけで決まる。0 (既定) なら段数 1
             TerrainBuildParams params;
             params.chunkTiles = tc->chunkTiles;
             params.lodCount = (tc->lodDistance > 0.0f) ? kTerrainLodCount : 1u;
@@ -603,15 +578,13 @@ uint32_t TerrainSystem::Collect(World& world, MeshLibrary& meshes, TextureLibrar
                 item.entity = e;
                 item.chunkIndex = ci;
                 item.surface = entry->surface; // M58d (地形単位の値をチャンクへ複製)
-                // M96 sub-13: 跡の見た目は資産ではなくエンティティの欄 (同じ地形資産を雪にも砂にも使える)
+                // M96: 跡の見た目は資産ではなくエンティティの欄 (同じ地形資産を雪にも砂にも使える)
                 const DirectX::XMFLOAT3 trailLinear =
                     SrgbToLinear(DirectX::XMFLOAT3{ tc->trailColor.x, tc->trailColor.y, tc->trailColor.z });
                 item.surface.trailColorStrength = { trailLinear.x, trailLinear.y, trailLinear.z,
                                                     std::clamp(tc->trailStrength, 0.0f, 1.0f) };
                 item.surface.trailBendDepth = tc->trailBendDepth;
-                // viewZ はチャンク AABB 中心のカメラ空間深度 (RenderItem と同じ規約)。
-                // 地形はエンティティ原点が全チャンクで共通なので、原点を使うと
-                // どのチャンクも同じ深度になり LOD (M58e) もソートも成立しない
+                // viewZ はチャンク AABB 中心のカメラ空間深度 (エンティティ原点は全チャンクで共通なので使えない)
                 const TerrainChunk& c = entry->layout.chunks[ci];
                 const DirectX::XMVECTOR centerLS =
                     DirectX::XMVectorSet((c.localMin.x + c.localMax.x) * 0.5f,
@@ -621,8 +594,7 @@ uint32_t TerrainSystem::Collect(World& world, MeshLibrary& meshes, TextureLibrar
                 const DirectX::XMVECTOR centerVS =
                     DirectX::XMVector3TransformCoord(centerLS, DirectX::XMMatrixMultiply(w, v));
                 item.viewZ = DirectX::XMVectorGetZ(centerVS);
-                // M58e: LOD はチャンクの viewZ だけで決まる純関数。**メッシュを選ぶのは
-                // ここ 1 箇所**で、描画側 (TerrainPass) は LOD の存在を知らない
+                // M58e: LOD はチャンクの viewZ だけで決まる純関数。メッシュを選ぶのはここ 1 箇所
                 item.lod = std::min(SelectTerrainLod(item.viewZ, tc->lodDistance),
                                     entry->lodCount - 1);
                 item.mesh = entry->chunkMeshes[static_cast<size_t>(ci) * entry->lodCount

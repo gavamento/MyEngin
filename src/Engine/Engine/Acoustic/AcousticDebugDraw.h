@@ -13,35 +13,22 @@ class AcousticField;
 struct DebugLineCmd;
 
 // ---- 音響デバッグ可視化 (M65b) ----
-// **`Physics\PhysicsDebugDraw.h` と同じ型**: World と場を読むだけ / 出力は debugLines への
-// 一方通行 / トグルはエディタ全体で 1 個のグローバル。
-//
-// ★**トグルも出力も sim 状態ではない**。立てても倒しても RunOneTick の結果は 1 ビットも
-//   変わらない。だから記録中に線を出しても .rep は割れないし、既定 off なので
-//   既存のスクショ回帰にも一切出てこない。
-//
-// 残光は届いたセルを光らせるだけなので、**波が壁を貫通せず角を曲がったこと (どこから回り込んだか)
-// を線の向きとして人間が確かめられるのはこれだけ**。
+// 背景: docs/history/audio-acoustic-ui-script.md「Acoustic/AcousticDebugDraw.h」
+// Physics\PhysicsDebugDraw.h と同じ型 (World と場を読むだけ / 出力は debugLines への一方通行 /
+// トグルはグローバル 1 個)。トグルも出力も sim 状態ではない (.rep に影響しない、既定 off)。
 struct AcousticDebugFlags {
-    // 直近に確定したリング (= 今の波面) のセル。各セルから**親の方角へ**短い線を引くので、
-    // 「どこから回り込んできたか」が線の向きとして読める
-    bool frontier = false;
-    // 占有セルのうち**開セルに面しているものだけ**十字で描く。全部描くと箱が塗り潰される
-    bool occupancy = false;
+    bool frontier = false;   // 今の波面のセル。各セルから親の方角へ短い線 (回り込みの向き)
+    bool occupancy = false;  // 占有セルのうち開セルに面しているものだけ十字
     bool waveOrigin = false; // 音源セルの大きい十字 (音色で色分け)
-    bool listener = false;   // 聴者の十字 + 最後に聞いた位置への線 (まだ何も聞いていなければ十字だけ)
-    // ボリュームの AABB ワイヤ (M65h)。「高さが壁より 0.5m 高いだけで波が壁を
-    // 飛び越える」罠 (M65b 申し送り 1) を目視で防ぐための 12 本
-    bool bounds = false;
+    bool listener = false;   // 聴者の十字 + 最後に聞いた位置への線
+    bool bounds = false;     // ボリュームの AABB ワイヤ (壁より高いと波が壁を飛び越える、の目視用)
     bool Any() const { return frontier || occupancy || waveOrigin || listener || bounds; }
 };
 
 AcousticDebugFlags& GetAcousticDebugFlags();
 
-// 線を out へ**追記**する (クリアは呼び出し側 = TickRunner が tick 頭で 1 回)。
-// field が空 (ボリュームが無い) なら何もしない。
-// ★出力量は cap で頭打ちにしてある — 128x32x128 の占有を素直に全部描くと
-//   1 フレームで 150 万本積んで描画側が死ぬ
+// 線を out へ追記する (クリアは TickRunner が tick 頭で 1 回)。ボリュームが無ければ何もしない。
+// 出力量は cap で頭打ち (128x32x128 の占有を全部描くと 150 万本になる)
 void BuildAcousticDebugLines(World& world, const AcousticField& field,
                              const AcousticDebugFlags& flags, std::vector<DebugLineCmd>& out);
 

@@ -19,10 +19,8 @@ namespace {
 // 壊れたデータ (親循環など) でも必ず停止する上限。正常なシーンの UI 階層はこれより浅い
 constexpr int kMaxDepth = 64;
 
-// UI ノードか (RectTransform か UIElement を持つ)。M75a で RectTransform だけの空ノード
-// (Unity の「空の RectTransform」= グループ用コンテナ) も階層の基準になれるようにした。
-// M75c: UICanvas だけのノードも含める — 含めないと RectTransform を付け忘れた Canvas の子が
-// Canvas を読み飛ばして既定キャンバスへ落ちる
+// UI ノードか (RectTransform / UIElement / UICanvas のどれかを持つ)。RectTransform だけの空ノードも
+// 階層の基準になる。★UICanvas だけのノードも含める (含めないと Canvas の子が既定キャンバスへ落ちる)
 bool IsUiNode(World& world, EntityID e)
 {
     return world.GetComponent<UIElementComponent>(e) != nullptr
@@ -31,10 +29,9 @@ bool IsUiNode(World& world, EntityID e)
 }
 
 // ---- 決定論の ln / exp (M75c: Canvas Scaler の Match) ----
-// UCRT の log / pow は CPU の命令セット (FMA3 の有無) で経路が変わるので、2 台で最後の ULP が
-// 揃う保証が無い。キャンバス寸法と倍率は sim のヒットテストに入るので、四則演算と frexp /
-// ldexp / floor (どれも正確) だけで組んだ double の級数で解く。精度は 1e-15 程度 (セルフテストが
-// std::pow と 1e-6 以内で照合する)。**加算順を変えないこと** (順序が変わると ULP が動く)
+// UCRT の log / pow は CPU (FMA3 の有無) で経路が変わるので、四則演算と frexp / ldexp / floor だけで
+// 組んだ double の級数で解く (キャンバス寸法と倍率は sim のヒットテストに入る)。
+// ★加算順を変えない (順序が変わると ULP が動く)
 constexpr double kLn2 = 0.69314718055994530942;
 
 double DetLn(double x) // x > 0
@@ -95,16 +92,11 @@ double DetPow(double base, double exponent)
     return DetExp(exponent * DetLn(base));
 }
 
-// 「UI 専用オブジェクト」判定 (完全自動追従の基準)。
-// ★全エンティティは基本アーキタイプ (Name/LocalTransform/WorldMatrix/Hierarchy) を持つので
-//   「Transform の有無」では判定できない (最初の実装で全 screen UI が追従して全滅した)。
-// 許容 = 基本 4 種 + エディタ帳簿 (FileId/Active/Prefab*) + スクリプト状態
-// (kComponentScriptState — ボタンにロジックを付けても UI 専用のまま) + **kComponentUiAux**
-// (M75a: UIElement / RectTransform / 以後の UI コンポーネント群。型名の列挙をやめてフラグに
-// したのは、UI コンポーネントを足すたびにここへ 1 行足し忘れると screen UI が丸ごと
-// ワールド追従に落ちて消えるため)。
-// それ以外 (メッシュ/コライダー/ライト/スキーマ等の実体コンポーネント) を 1 つでも持てば
-// 「3D オブジェクト」= その上の UIElement はオブジェクトに追従する。
+// 「UI 専用オブジェクト」判定 (ワールド追従の基準)。
+// 許容 = 基本 4 種 + エディタ帳簿 (FileId/Active/Prefab*) + スクリプト状態 (kComponentScriptState) +
+// UI コンポーネント群 (kComponentUiAux)。それ以外の実体コンポーネント (メッシュ / コライダー / ライト等) を
+// 1 つでも持てば「3D オブジェクト」= その上の UIElement はオブジェクトに追従する。
+// ★UI コンポーネントを足したら kComponentUiAux を付ける (忘れると screen UI がワールド追従に落ちて消える)
 bool IsUiOnlyEntity(World& world, EntityID e)
 {
     const Archetype* arch = world.GetArchetype(e);
@@ -136,8 +128,7 @@ namespace {
 // ワールド追従の基準点を解決して base (0 サイズ矩形 = 射影点) と out.scale を書く。
 // 戻り値: 追従したか (false = screen 基準へ)。追従したが描けない
 // (コンテキスト無し / カメラ背面でクランプ OFF) ときは out.visible=false。
-// ★射影は scalar 演算のみ — sim レーン (UIHitTest / FocusNav) が同じ経路を通るため
-//   SIMD (XMMatrix*) を混ぜると Debug/Release でビットが割れる
+// ★射影は scalar 演算のみ (sim レーンも通る。SIMD を混ぜると Debug/Release でビットが割れる)
 // el は UIElement (無ければ nullptr = RectTransform だけのノード。クランプ/距離スケール無し)
 bool ResolveWorldBase(World& world, EntityID e, const UIElementComponent* el, int screenW,
                       int screenH, const UIWorldContext* wc, UIRect& base, UIResolved& out)
@@ -204,8 +195,7 @@ UIResolved ResolveImpl(World& world, EntityID e, int screenW, int screenH,
                        const UIWorldContext* wc, int depth, LayoutScratch& scratch)
 {
     UIResolved out;
-    // M75c: Canvas を持つ要素は RectTransform に依らず常にキャンバス全面 (Unity の Canvas の
-    // RectTransform が駆動されて編集できないのと同じ)。祖先は別のキャンバスなので辿らない
+    // M75c: Canvas を持つ要素は RectTransform に依らず常にキャンバス全面。祖先は別のキャンバスなので辿らない
     if (world.GetComponent<UICanvasComponent>(e) != nullptr) {
         const CanvasInfo c = CanvasOfEntity(world, e, screenW, screenH);
         out.rect = { 0.0f, 0.0f, static_cast<float>(c.w), static_cast<float>(c.h) };
@@ -235,7 +225,7 @@ UIResolved ResolveImpl(World& world, EntityID e, int screenW, int screenH,
                 out.visible = false; // 親 (world 追従) が背面 → 子ごと消える
                 return out;
             }
-            base = parent.rect; // 親の**未回転**矩形。回転は親の xform が持つ
+            base = parent.rect; // 親の未回転矩形。回転は親の xform が持つ
             out.scale = parent.scale; // 距離スケールは子のオフセット/サイズにも掛かる
             parentResolved = true;
         }
@@ -262,9 +252,9 @@ UIResolved ResolveImpl(World& world, EntityID e, int screenW, int screenH,
     UIRect r;
     if (!(parentResolved
           && ResolveLayoutChild(world, parentE, e, base, out.scale, scratch, r))) {
-        // M75f: Slider の fillRect / handleRect はアンカーを value から導く (Unity は書き込むが、ここでは
-        // Layout Group と同じく書かない)。M75g: Scrollbar のつまみ / ScrollRect の中身 / Dropdown の一覧の
-        // 高さも同じ口で導く。ウィジェットの無い要素は rt をそのまま使う
+        // M75f: Slider の fillRect / handleRect はアンカーを value から導く (RectTransform へは書かない)。
+        // M75g: Scrollbar のつまみ / ScrollRect の中身 / Dropdown の一覧の高さも同じ口で導く。
+        // ウィジェットの無い要素は rt をそのまま使う
         RectTransformComponent slid;
         const RectTransformComponent& use =
             (rtp != nullptr && uiwidgets::WidgetDrivenTransform(world, e, rt, slid)) ? slid : rt;
@@ -302,9 +292,8 @@ UIResolved ResolveImpl(World& world, EntityID e, int screenW, int screenH,
     }
     const bool identity = rt.rotation == 0.0f && rt.scale.x == 1.0f && rt.scale.y == 1.0f;
     if (!identity) {
-        // ローカル: pivot を中心に S → R。y 下向きなので標準の回転行列がそのまま
-        // 「画面上で時計回り」になる。sin/cos は <cmath> の float 版 (BuildSimWorldContext の
-        // std::tan と同じ扱い = CRT 依存だが Debug/Release で同じ関数を呼ぶ)
+        // ローカル: pivot を中心に S → R。y 下向きなので標準の回転行列が「画面上で時計回り」になる。
+        // sin/cos は <cmath> の float 版 (BuildSimWorldContext の std::tan と同じ扱い)
         const float rad = rt.rotation * (3.14159265358979323846f / 180.0f);
         const float cs = std::cos(rad);
         const float sn = std::sin(rad);
@@ -357,9 +346,8 @@ RectTransformComponent FromLegacyRect(int anchor, float x, float y, float w, flo
     rt.sizeDelta = { w, h };
     rt.rotation = 0.0f;
     rt.scale = { 1.0f, 1.0f };
-    // space=1 (親矩形基準) → 親。space=0 (画面基準) → UI 祖先の下にいるなら「親ではなく
-    // キャンバス」を明示 (basis=1)。ルートなら basis=0 でも結果はキャンバスなので Unity 風の
-    // 既定 (親基準) に寄せておく = 後で親の下へ動かしたときに付いてくる
+    // space=1 (親矩形基準) → 親。space=0 (画面基準) → UI 祖先の下にいるなら basis=1 (キャンバス) を明示。
+    // ルートは basis=0 (結果は同じキャンバス。後で親の下へ動かしたときに付いてくる)
     rt.basis = (space == 1) ? 0 : (hasUiAncestor ? 1 : 0);
     return rt;
 }
@@ -425,7 +413,7 @@ CanvasInfo CanvasSize(int screenW, int screenH, const CanvasDesc& desc)
     }
     const float sx = static_cast<float>(screenW) / static_cast<float>(refW);
     const float sy = static_cast<float>(screenH) / static_cast<float>(refH);
-    float s = (sx < sy) ? sx : sy; // Expand = min。★16:9 では sx と sy が**同じ float** になる
+    float s = (sx < sy) ? sx : sy; // Expand = min。★16:9 では sx と sy が同じ float になる
     if (desc.scaleMode == kScaleShrink) {
         s = (sx > sy) ? sx : sy;
     } else if (desc.scaleMode == kScaleMatch) {
@@ -511,8 +499,7 @@ int32_t CanvasSortOrder(World& world, EntityID canvas)
 
 CanvasInfo CanvasOfInput(const InputSnapshot& in)
 {
-    // 未確定 (0) は CanvasSize の退化経路へそのまま流す = 基準解像度 + scale 1。
-    // M70b の読み手の「canvasW == 0 なら kCanvasRefW」と同じ答えになる
+    // 未確定 (0) は CanvasSize の退化経路へそのまま流す = 基準解像度 + scale 1
     return CanvasSize(in.surfW, in.surfH);
 }
 

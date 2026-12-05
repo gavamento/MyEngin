@@ -21,8 +21,7 @@ constexpr uint32_t kListenerColor = 0x40FF90FFu;  // 聴者 (緑)
 constexpr uint32_t kHeardColor = 0xFFD040FFu;     // 最後に聞いた位置への線 (黄)
 constexpr uint32_t kBoundsColor = 0x40C8FFFFu;    // ボリューム境界 (明るい水色、M65h)
 
-// 音色 0..3 の色。**ここが色の正本** (PhysMatLibrary.h の acousticTone が参照する)。
-// 残光ボリュームは音色を持たない (acoustic_common.hlsli) ので、音色が色で見えるのはこの線だけ
+// 音色 0..3 の色の正本 (PhysMatLibrary.h の acousticTone が参照する)
 constexpr uint32_t kToneColors[4] = {
     0x60C0FFFFu, // 0 = 低い / 鈍い音 (水色)
     0xFFFFFFFFu, // 1 = 中庸 (白)
@@ -30,7 +29,7 @@ constexpr uint32_t kToneColors[4] = {
     0xFF60C0FFu, // 3 = 金属質 (桃)
 };
 
-// 1 フレームに積む線の上限。**この cap が無いと 128x32x128 の占有で 150 万本になる**
+// 1 フレームに積む線の上限 (無いと 128x32x128 の占有で 150 万本になる)
 constexpr size_t kMaxOccupancyLines = 24000;
 constexpr size_t kMaxFrontierLines = 24000;
 
@@ -58,8 +57,7 @@ void PushCross(std::vector<DebugLineCmd>& out, float x, float y, float z, float 
     PushLine(out, x, y, z - arm, x, y, z + arm, rgba);
 }
 
-// エネルギー 0..1 を色の明るさに乗せる。**アルファは触らない** (線が消えると
-// 「届いていない」と誤読するため — 弱い波は暗い色で描く)
+// エネルギー 0..1 を色の明るさに乗せる。アルファは触らない (線が消えると「届いていない」と誤読する)
 uint32_t ScaleColor(uint32_t rgba, float t)
 {
     const float k = std::clamp(t, 0.15f, 1.0f);
@@ -88,8 +86,6 @@ void BuildAcousticDebugLines(World& world, const AcousticField& field,
     const float arm = g.cellSize * 0.35f;
 
     // ---- ボリューム境界 (M65h): グリッド AABB の 12 辺 ----
-    // 壁の上端とボリューム上面の位置関係を目視するためのもの。特に「ボリュームが壁より
-    // 高い = 波が壁の上を飛び越える」事故は、この箱と壁を見比べるのが最短の検出手段
     if (flags.bounds) {
         const float x0 = g.minX, y0 = g.minY, z0 = g.minZ;
         const float x1 = g.minX + static_cast<float>(g.dimX) * g.cellSize;
@@ -112,8 +108,7 @@ void BuildAcousticDebugLines(World& world, const AcousticField& field,
         PushLine(out, x0, y0, z1, x0, y1, z1, kBoundsColor);
     }
 
-    // ---- 占有: 開セルに面している閉セルだけ ----
-    // 「内部まで全部描く」と箱が塗り潰されて、肝心の壁の形が見えなくなる
+    // ---- 占有: 開セルに面している閉セルだけ (全部描くと壁の形が見えなくなる) ----
     if (flags.occupancy) {
         size_t drawn = 0;
         for (int32_t cz = 0; cz < g.dimZ && drawn < kMaxOccupancyLines; ++cz) {
@@ -177,8 +172,7 @@ void BuildAcousticDebugLines(World& world, const AcousticField& field,
                     if (pd == AcousticField::kNoParent) {
                         PushLine(out, wx, wy - arm, wz, wx, wy + arm, wz, c);
                     } else {
-                        // ★線の向き = 親の方角。「どこから回り込んできたか」が
-                        //   そのまま絵になる (M65f の AI が読む向きと同じ 1 バイト)
+                        // 線の向き = 親の方角 (AI が読む向きと同じ 1 バイト)
                         const acoustic::Neighbor& nb = acoustic::kNeighbors[pd];
                         PushLine(out, wx, wy, wz, wx + static_cast<float>(nb.dx) * arm,
                                  wy + static_cast<float>(nb.dy) * arm,

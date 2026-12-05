@@ -11,16 +11,12 @@
 
 namespace mye {
 
-// Deep-Modal (ACM MM 2020, Jin et al.) の後処理 + 合成を担う**純関数**の対。
-// I/O もデバイスも World も ECS も踏まない — 呼び出し側 (sub-06 の CollectModalImpacts /
-// Inspector プレビュー / selftest) がどれも同じ経路を通ることを保証する。
-//
-// ★ここは「特徴 + 力 + 材質 → PCM」の 2 段だけ。ネット推論 (.dmnet → ModalCellFeature) は
-//   ModalInferenceBackend (sub-05) が別に持つ。衝突からの差し込み・再生制御 (回転プール /
-//   3D / 遮蔽 / リバーブ) は AudioSourceSystem (sub-06) が既存の Play 経路へ渡す。
+// Deep-Modal (ACM MM 2020, Jin et al.) の後処理 + 合成を担う純関数の対
+// (I/O もデバイスも World も踏まない)。ここは「特徴 + 力 + 材質 → PCM」の 2 段だけで、
+// 推論は ModalInferenceBackend、衝突からの差し込みと再生制御は AudioSourceSystem が持つ
 
 // 1 発の衝突音を表す「モード集合」。BuildModes の出力であり ModalSynthRender の入力。
-// count ≤ kModalBands (1 帯域につき生存できるモードは最大 1 本、spec §4.1 手順 7)
+// count ≤ kModalBands (1 帯域につき生存できるモードは最大 1 本)
 struct ModalModeSet {
     int32_t count = 0;
     float freqHz[kModalBands] = {};
@@ -34,11 +30,9 @@ struct ModalModeSet {
     uint64_t transientSeed = 0;        // 決定論的ノイズ用シード
 };
 
-// BuildModes に渡す材質・サイズパラメータ。World も PhysMat も直接渡さない —
-// 呼び出し側が PhysMat から抜き出した「値」だけを渡すことで、この関数をデバイスも
-// ワールドも無しの純関数のまま selftest から直接叩ける (sub-01 の設計方針)
+// BuildModes に渡す材質・サイズパラメータ (純関数に保つため、PhysMat ではなく値だけを渡す)
 struct ModalPostParams {
-    float young = 0.0f;         // Pa。0 = 参照材質のまま (σ1 = 1、spec §4.1 手順 6)
+    float young = 0.0f;         // Pa。0 = 参照材質のまま (σ1 = 1)
     float density = 1000.0f;    // kg/m^3
     float sizeL = 0.3f;         // m (対象の代表長さ、AABB の最長辺相当)
     float alpha = 0.0f;         // Rayleigh 減衰の質量項 [1/s]
@@ -54,12 +48,11 @@ struct ModalPostParams {
 // クリップ長 (ModalClipSeconds) もこれを基準に「聞こえなくなるまで」を切る
 constexpr float kModalTailAmp = 1.0f / 32768.0f;
 
-// ModalSynthRender の固定サンプルレート (mono/int16 と同じく spec §4.1 で固定)
+// ModalSynthRender の固定サンプルレート (出力は mono / int16)
 constexpr int kModalSampleRate = 44100;
 
 // 特徴マップ 1 cell + 接触の力ベクトル (ローカル軸) + 材質パラメータ → 鳴らすモード集合。
-// spec §4.1 の手順 1-7 を**この順で 1 関数に** (順序を変えると聴感が変わるだけでなく、
-// スケール則の相対誤差検査 (selftest) が壊れる)。純関数、乱数不使用
+// 手順 1-7 (番号は ModalSynth.cpp のコメント) をこの順で行う。純関数、乱数不使用
 void BuildModes(const ModalCellFeature& feature, const float k[3], const DmNetHeader& hdr,
                 const ModalPostParams& post, ModalModeSet& out);
 
@@ -67,9 +60,8 @@ void BuildModes(const ModalCellFeature& feature, const float k[3], const DmNetHe
 // T = clamp(max_i ln(a_i / kModalTailAmp) / c_i, 0.05, 2.0)
 float ModalClipSeconds(const ModalModeSet& modes);
 
-// モード集合 → PCM (mono/44100/int16)。2 次再帰共振器 (double 状態、位相 0) を
-// kModalBands 本まで加算し、1ms の線形アタックと tanh ソフトクリップ (|x| > 0.8 のみ) を
-// 経て量子化する。**同じ入力は常にビット単位で同じ結果になる** (乱数不使用)
+// モード集合 → PCM (mono / 44100 / int16)。2 次再帰共振器を kModalBands 本まで加算し、1ms の線形
+// アタックと tanh ソフトクリップ (|x| > 0.8 のみ) を経て量子化する。同じ入力はビット単位で同じ結果
 void ModalSynthRender(const ModalModeSet& modes, AudioClip& out);
 
 } // namespace mye

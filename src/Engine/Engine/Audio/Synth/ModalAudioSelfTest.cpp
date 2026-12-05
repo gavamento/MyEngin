@@ -109,9 +109,8 @@ bool RunModalAudioSelfTest()
             check(std::fabs(impacts[0].excessImpulse - 5.0f) < 1.0e-3f,
                   "(1) excessImpulse == impulse - RestingImpulse");
             // 回転前 (identity): ワールド (1,0,0) はローカルでも X 軸に乗る。
-            // ★符号は E が ea (小 index) か eb (大 index) かで反転する (spec §4.1「法線」の
-            //   nE = n / -n)。ここではどちらの割当でも通るよう絶対値で見る。
-            // ★k は生の excessImpulse ではなく圧縮カーブ C(J) を通した値 (spec sub-10 A)
+            // ★符号は E が ea (小 index) か eb (大 index) かで反転する (spec §4.1「法線」) ので絶対値で見る。
+            // ★k は生の excessImpulse ではなく圧縮カーブ C(J) を通した値
             const float compressed = ModalImpulseCurve(impacts[0].excessImpulse);
             check(std::fabs(std::fabs(impacts[0].k[0]) - compressed) < 1.0e-2f
                       && std::fabs(impacts[0].k[2]) < 1.0e-2f,
@@ -327,7 +326,7 @@ bool RunModalAudioSelfTest()
               "(8) Update empties the queue before the IsReady/suspended early-out");
     }
 
-    // ---- (9) ModalImpulseCurve: C(ref)=ref、単調増加、C(0)=0、式そのものと一致 (spec sub-10 A) ----
+    // ---- (9) ModalImpulseCurve: C(ref)=ref、単調増加、C(0)=0、式そのものと一致 ----
     {
         check(ModalImpulseCurve(0.0f) == 0.0f && ModalImpulseCurve(-1.0f) == 0.0f,
               "(9) C(J<=0) == 0 (defensive against a domain that never occurs in practice)");

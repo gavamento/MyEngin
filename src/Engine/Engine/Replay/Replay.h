@@ -15,28 +15,16 @@ namespace mye {
 //   MyeReplayHeader
 //   埋め込み sim スナップショット (snapshotSize バイト、0 なら無し)
 //   tick 毎: InputSnapshot × playerCount + (flags.bit0 のとき) SystemInputTick + uint64 worldHash
-// InputSnapshot / WorldHasher のレイアウトが変わったら version を上げること。
 //
-// ★**worldHash == 0 は「期待値なし」の予約値** (M52f)。
-//   クラッシュ .rep の未完了 tick と、負荷を抑えるため checkpoint 外にした tick は
-//   期待ハッシュを持たない。ここに嘘の値を書くと、再現しなかったときに
-//   MISMATCH という別の事故に化けるので、値そのもので「照合しない」を表す。
-//   検証側 (TickRunner) は 0 のレコードを照合せず unverifiedTicks へ数える。
-//   ★通常の ReplayRecorder は実ハッシュを書き、CrashRing は checkpoint 外へ意図的に 0 を書く。
-//     実ハッシュが偶然 0 になる確率は 2^-64 で、その場合も「その 1 tick が未照合に
-//     なる」だけで誤検出にはならない (安全側に倒れる)。
+// ★worldHash == 0 は「期待値なし」の予約値 (M52f)。クラッシュ .rep の未完了 tick と checkpoint 外の tick が
+//   使う。検証側 (TickRunner) は 0 のレコードを照合せず unverifiedTicks へ数える。嘘の値は書かない
 
-// .rep のフォーマット版。ネットのハンドシェイク (M52h) でも照合するので、
-// Replay.cpp の中に閉じずにここへ出してある。
-// 版で弾く理由: ヘッダの inputSize は同サイズの別レイアウトを検出できず、WorldHasher の意味が
-// 変わった旧 .rep は全 tick で MISMATCH になる — 「読めない」と言わせるほうが診断として正しい。
-// v4 (M52d): ヘッダに snapshotSize (開始時点の sim 状態の埋め込み) と playerCount (入力レーン数)
-// v5 (M64a): InputSnapshot 64 -> 72 バイト (生マウスデルタ mouseDeltaX/Y)
-// v6 (M70b): InputSnapshot 72 -> 88 バイト (UI キャンバスの 4 値)
-// v7 (M70c): WorldHasher に UI 対話状態の節 (InputSnapshot は不変)
-// v8 (M75b): InputSnapshot 88 -> 112 バイト (ゲーム面 px + 面の寸法、文字キュー) + WorldHasher の UI 節に changed / ドラッグ状態
+// .rep のフォーマット版。ネットのハンドシェイク (M52h) でも照合する。
+// ★InputSnapshot のレイアウトか WorldHasher の意味が変わったら上げる
+//   (ヘッダの inputSize は同サイズの別レイアウトを検出できない)。
 // v9 (M81b): ヘッダへ flags / SessionConfig / SimProvenance / 開始 SnapshotMeta、tick レコードへ
 //            SystemInputTick (flags.bit0 のとき)。v8 も読める (新項目は「不明」= 0)
+// v8 までの版の一覧と理由: docs/history/physics-replay.md「Replay/Replay.h — .rep の版」
 inline constexpr uint32_t kReplayFileVersion = 9;
 inline constexpr uint32_t kReplayOldestReadableVersion = 8;
 
@@ -96,21 +84,19 @@ inline uint64_t ReplayTickRecordBytes(uint32_t playerCount, uint32_t flags)
 // tick 数を求めて読む (切れたレコードは捨てる)。一括モードと逐次モードの出力は 1 バイトも違わない。
 class ReplayRecorder {
 public:
-    // snapshot 非 null で「開始時点の sim 状態」をヘッダ直後へ埋め込む (M52f が使う)。
-    // 埋め込みの有無は再生側が header.snapshotSize で判断する。
-    // playerCount = 入力レーン数 (M52g)。1 なら v4 以前と 1 バイトも変わらない列になる。
+    // snapshot 非 null で「開始時点の sim 状態」をヘッダ直後へ埋め込む (再生側は header.snapshotSize で判断)。
+    // playerCount = 入力レーン数 (M52g)。
     // session.role が Server / Client ならヘッダ flags.bit0 が立ち、tick レコードに SystemInputTick が付く。
-    // ★snapshot を埋めるとき rngState / rngInc は**そのスナップショットの World RNG と同じ値**を渡すこと
-    //   (Load が blob と突き合わせ、食い違えば拒否する。真値を 2 つ持っても食い違えないようにする)
+    // ★snapshot を埋めるとき rngState / rngInc はそのスナップショットの World RNG と同じ値を渡すこと
+    //   (Load が blob と突き合わせ、食い違えば拒否する)
     // streamFlushTicks > 0: 逐次モード。ファイルを開けなければ IsActive() が false のまま (エラーログ付き)
     void Start(const std::wstring& path, uint64_t rngState, uint64_t rngInc, uint32_t entityCount,
                uint32_t playerCount = 1, const std::byte* snapshot = nullptr,
                size_t snapshotSize = 0, const SessionConfig& session = SessionConfig{},
                const SimProvenance& provenance = SimProvenance{},
                const SnapshotMeta& startMeta = SnapshotMeta{}, uint32_t streamFlushTicks = 0);
-    // lanes は playerCount 本の配列。**Start で宣言した本数と一致すること** —
-    // ここが食い違うとファイルの tick レコード長と中身がずれる。
-    // systemInput は flags.bit0 の記録でだけ使われる (null はイベント無しの tick)
+    // lanes は playerCount 本の配列。★Start で宣言した本数と一致すること (tick レコード長がずれる)。
+    // systemInput は flags.bit0 の記録でだけ使う (null = イベント無しの tick)
     void RecordTick(const InputSnapshot* lanes, uint32_t playerCount, uint64_t worldHash,
                     const SystemInputTick* systemInput = nullptr);
     // ファイル書き出し (逐次モードでは tickCount の書き戻しと close)。書き損じていれば false
@@ -142,12 +128,10 @@ public:
     bool RecoveredUnfinished() const { return recovered_; }
     uint64_t RngState() const { return header_.rngState; }
     uint64_t RngInc() const { return header_.rngInc; }
-    // 1 tick あたりの入力レーン数 (M52g)。**EngineLoop はこの値を ctx.playerCount へ
-    // 採用する** — レコード長はファイル側で決まっているので、--local-players の指定より
-    // .rep が優先される
+    // 1 tick あたりの入力レーン数 (M52g)。EngineLoop はこの値を ctx.playerCount へ採用する
+    // (--local-players の指定より .rep が優先)
     uint32_t PlayerCount() const { return header_.playerCount; }
-    // 埋め込みスナップショット (空 = 無し)。EngineLoop はこれがあれば
-    // シーンロードの代わりに Restore して再生を始められる (M52f)
+    // 埋め込みスナップショット (空 = 無し)。あれば EngineLoop はシーンロードの代わりに Restore して始める
     const std::vector<std::byte>& Snapshot() const { return snapshot_; }
     const MyeReplayHeader& Header() const { return header_; }
     // flags.bit0: この記録はシステム入力を持つ。EngineLoop / HeadlessSim は ctx.hasSystemInput へ写す
@@ -194,16 +178,13 @@ private:
     bool active_ = false;
 };
 
-// --replay-verify の合否 (EngineLoop / HeadlessSim 共通)。照合した tick が 0 本の「合格」を作らない:
-// 1 tick も比べていないものは通ったとは言えない。startTick = スナップショット復元後の tick
-// (記録の範囲 [StartTick, StartTick + TickCount) の外なら、スナップショットと startMeta.tick の食い違い)。
-// 不合格なら理由を reason へ書く (合格のときは空)
+// --replay-verify の合否 (EngineLoop / HeadlessSim 共通)。照合した tick が 0 本なら不合格にする。
+// startTick = スナップショット復元後の tick (記録の範囲 [StartTick, StartTick + TickCount) の外なら、
+// スナップショットと startMeta.tick の食い違い)。不合格なら理由を reason へ書く (合格のときは空)
 bool JudgeReplayVerification(const ReplayPlayer& player, uint64_t startTick, std::string& reason);
 
-// .rep 2 本の突き合わせ (M52h、--rep-diff A B)。
-// ネット対戦の 2 プロセスが**本当に同じ tick 列を回したか**を機械判定するための道具。
-// ★`fc /b` で済ませない理由は M52a と同じ: 割れたときに「どの tick の どのレーンの
-//   どのフィールドか」まで出ないと、原因の切り分けにそのまま何時間も溶ける。
+// .rep 2 本の突き合わせ (M52h、--rep-diff A B)。ネット対戦の 2 プロセスが同じ tick 列を回したかの機械判定。
+// 割れたら「どの tick の どのレーンの どのフィールドか」まで出す
 struct ReplayDiffResult {
     bool same = false;
     uint64_t firstDiffTick = 0; // same=false かつ tick 列で割れたときのみ意味を持つ

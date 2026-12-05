@@ -72,52 +72,23 @@ private:
     std::unordered_map<uint64_t, PrefabAsset> assets_;
 };
 
-// プレハブ操作 (Engine 層の自由関数)。
+// プレハブ操作 (Engine 層の自由関数)。設計と制限の正本は docs/adr/ADR-011 / ADR-012。
 //
 // ---- オーバーライドの保存モデル (M48e) ----
-// 上書きは Scene の override リスト (`Scene::GetOverrides`) に **保存型** で持ち、
-// エンティティ JSON の `"overrides"` キーで往復する。ライブ diff (現在値 != ベース値) は
-// 記録の無いレガシーシーンのフォールバックとしてのみ残る。
-//
-// 記録の更新はライブ diff の**スナップショット**として行う。ライブ diff が真になるのは
-// 「ベースが現行と一致していると分かっているタイミング」だけなので、そこで撮って保存する:
-//   - 編集直後 (UndoStack::CaptureAfter → RecordOverridesSubtree)
-//   - ベース更新の直後 (PropagateBaseChange / ApplyInstance)
-//   - ロード直後のレガシー移行 (RefreshNonOverridden)
-// 逆に「シーンを閉じている間にベースが変わった」場合はライブ diff が誤判定するため、
-// ロード時は保存済みリストだけを信じて非 override をベース最新値へ更新する
-// (これが M13 のライブ diff 方式にあった欠陥の修理そのもの)。
-//
-// v1 の制限: 値が偶然ベースと一致する上書きは記録されない (ライブ diff 由来の性質)。
+// 上書きは Scene の override リストに**保存型**で持つ (ライブ diff はレガシーシーンの
+// フォールバックだけ)。★記録を撮るのは「ベースが現行と一致している」3 箇所に限る:
+// 編集直後 (UndoStack::CaptureAfter) / ベース更新の直後 / ロード直後のレガシー移行。
 //
 // ---- 構造上書き = コンポーネントの追加/削除 (M50c) ----
-// override キーに `"+Component"` / `"-Component"` を追加し、コンポーネント単位の構造変更を
-// 上書きとして追跡する (エンティティ = 子の増減の追跡は v2 のまま非対応)。
-//   - キーはライブ diff からの**純導出** (OverridesAgainstBase) — RecordOverrides の
-//     全置換スナップショット方式とそのまま両立する
-//   - 追跡対象 = ReadEntityComponents の removeMissing 除外集合のミラー
-//     (NoSerialize / Hidden / Name / LocalTransform 以外。C# スクリプト状態は含む)
-//   - PropagateBaseChange: "-C" 付き欠落は復活させない / "+C" 付き既存はベース値で
-//     クロバーしない。レコード無し (レガシー) は従来どおり復活
-//   - シーン文書 version 2→3: v3 は「キー不在 = ベース追随」が構造にも及ぶ契約 —
-//     ベースにあり実体に無く "-C" の無い comp はロード時にベース値で追加される。
-//     v2 以前の文書はロード時に構造キーをレコードへマージするだけで実体は不変
-//     (v2 では削除と閉間ベース成長が区別できず、どちらも "-C" になる — 一度きりの制限)
-//   - 旧エンジンは "+/-" キーを素通しで保存・復元するだけ (不活性)。ReplayFile /
-//     WorldHash / ABI の bump は無し (レコードはハッシュ対象外)
-// 制限: ベースに追加された C# comp は伝播/復元で既定値のまま生える (フィールドは
-// managed 側が持つため充填できない — 既存ギャップ、スコープ外)
+// override キー `"+Component"` / `"-Component"`。キーはライブ diff からの純導出で、
+// 追跡対象は ReadEntityComponents の removeMissing 除外集合のミラー。
+// シーン文書 v3 は「キー不在 = ベース追随」が構造にも及ぶ (v2 以前は実体に触らない)。
 //
 // ---- 入れ子インスタンスの ID ドメイン (M48c) ----
-// プレハブは **展開保存** される (シーンにもアセットにも実体が丸ごと入る) ので、入れ子は
-// 「再帰インスタンス化」ではなく「境界を尊重したタグ付け」で成立する。規約は 3 つ:
-//   1. `PrefabLink.localId` は **自分が直接所属するインスタンスのベース** のドメインの値。
-//      内側インスタンスのメンバは内側ベースの番号を保つ (参照ではなくデータなので remap 不要)
-//   2. 内側ルートは `PrefabInstance{prefabHash=内側, outerLocalId=外側ベースでの位置}` と
-//      `PrefabLink{localId=1}` (内側ドメイン) を同時に持つ
-//   3. 所属境界は `FindInstanceRoot` (最近祖先) が唯一の定義。列挙 (CollectInstanceMembers)・
-//      抽出・タグ付けはすべてこの境界に一致させる — 内側のメンバは外側のメンバではない
-// v1 の制限: 外側ベースが内側ルートに掛けた変更は再伝播しない (3 層マージ非対応)
+//   1. `PrefabLink.localId` は**自分が直接所属するインスタンスのベース**のドメインの値
+//   2. 内側ルートは `PrefabInstance{内側, outerLocalId}` と `PrefabLink{localId=1}` を同時に持つ
+//   3. ★所属境界は `FindInstanceRoot` (最近祖先) が唯一の定義。列挙・抽出・タグ付けは
+//      すべてこの境界に一致させる
 namespace Prefab {
 
 // scene のサブツリー root を「プレハブローカル形式」へ変換する:

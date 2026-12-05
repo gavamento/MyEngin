@@ -86,8 +86,7 @@ bool RunWorldHasherSelfTest()
     PersistStore& persist = scene.Persist();
 
     // ---- UI 対話状態の節 (M75b で changed / ドラッグ欄が増えた) ----
-    // 足した欄が本当に畳まれ、--hash-diff が欄の名前まで指せることを固定する。
-    // 畳み忘れると「ドラッグ量の基準がずれても replay が緑」になる (UIElement は NoHash)
+    // 足した欄が畳まれ、--hash-diff が欄の名前まで指せること (UIElement は NoHash なので畳み忘れは緑のまま)
     {
         UIInteractionState& ui = scene.UI();
         const SimSources uiRefs{nullptr, &time, &persist, nullptr, nullptr, &ui};
@@ -116,8 +115,7 @@ bool RunWorldHasherSelfTest()
               "the dragging latch is part of the hash");
         ui.dragging = 0;
 
-        // EntityID の generation も 1 行として出る。ハッシュにだけ畳んでダンプに行を出さないと、
-        // generation だけの差が「total は違うのに値の差 0 件」と報告される
+        // EntityID の generation も 1 行として出る (出さないと「total は違うのに値の差 0 件」になる)
         ++ui.hovered.generation;
         HashDump regen;
         HashWorldDump(w, uiRefs, 42, regen);
@@ -133,8 +131,7 @@ bool RunWorldHasherSelfTest()
     }
 
     // ---- 3 出口の total 一致 ----
-    // 走査が 3 実装に分かれると、診断だけ古い規則で歩いて嘘の行を指すようになる。
-    // 「同一実装の 3 出口」であることをここで毎回固定する
+    // 「同一実装の 3 出口」であること (走査が分かれると診断だけ古い規則で嘘の行を指す)
     const uint64_t hPlain = HashWorld(w, {nullptr, &time, &persist});
     std::vector<EntityHash> ents;
     uint64_t hDetailed = 0;
@@ -152,8 +149,7 @@ bool RunWorldHasherSelfTest()
           "the dump covers the world RNG, TimeControl and PersistStore rows");
 
     // ---- 1 フィールドの変異は 1 行だけ報告される ----
-    // 畳み込み列は 1 つ割れると以降が全部ずれるので、件数は値列で数える設計。
-    // ここが崩れると「割れた場所」が数百行のノイズに埋もれて診断の意味が消える
+    // 畳み込み列は 1 つ割れると以降が全部ずれるので、件数は値列で数える
     {
         auto* t = w.GetComponent<LocalTransform>(beta.Id());
         check(t != nullptr, "LocalTransform is a base component of every entity");
@@ -177,8 +173,7 @@ bool RunWorldHasherSelfTest()
     }
 
     // ---- String64 の終端以降 (M48i の罠) ----
-    // ハッシュは FieldTypeSize 分まるごと読むので、終端の先の残骸でも割れる。
-    // ダンプが同じバイト範囲を出していないとこの差は診断から消える
+    // ハッシュは FieldTypeSize 分まるごと読むので終端の先の残骸でも割れる。ダンプも同じバイト範囲を出すこと
     {
         // Name も LocalTransform と同じ基本アーキタイプの一部 (World のコンストラクタ)
         auto* nc = w.GetComponent<NameComponent>(beta.Id());
@@ -231,8 +226,7 @@ bool RunWorldHasherSelfTest()
     }
 
     // ---- 行がずれる差 (エンティティ増減) は構造差として報告する ----
-    // 値列だけ比べていると、途中で 1 体増えた瞬間に以降の全行が「別フィールド同士」の
-    // 比較になり、差分が意味のない大量出力に化ける。突き合わせ不能はそう言う
+    // 行の突き合わせができない差は、大量の値差分ではなく構造差だと言うこと
     {
         GameObject gamma = scene.CreateGameObjectTracked("Gamma");
         (void)gamma;

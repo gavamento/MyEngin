@@ -14,9 +14,8 @@ namespace {
 constexpr uint64_t kNoTick = ~0ull;
 constexpr uint32_t kJoinRetryMs = 100;
 
-// セッション内経過 ms の基準。steady_clock の起点 (= 起動時刻) からの ms を 32bit へ
-// 落として使う。**これは実時間だが sim レーンには 1 バイトも届かない** —
-// 用途は「いつ送るか」「いつ諦めるか」だけで、tick が消費する入力には影響しない
+// セッション内経過 ms の基準 (steady_clock の ms を 32bit へ落とす)。実時間だが sim レーンには
+// 届かない — 用途は「いつ送るか」「いつ諦めるか」だけ
 uint32_t MonoMs()
 {
     const auto now = std::chrono::steady_clock::now().time_since_epoch();
@@ -24,9 +23,8 @@ uint32_t MonoMs()
         std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
 }
 
-// セッション ID の種。**乱数規則 (規則 8) の対象外** — ここで欲しいのは決定論ではなく
-// 「前回実行の残党パケットと区別できること」で、値そのものは .rep にもハッシュにも入らない。
-// 同一ホストで 2 プロセスがほぼ同時に立つので、粗い時計 1 本だと衝突しうる。
+// セッション ID の種。乱数規則 (規則 8) の対象外 — 値は .rep にもハッシュにも入らない
+// (前回実行の残党パケットと区別できればよい)。同一ホストの 2 プロセスで衝突しないよう、
 // 単調時計 + 壁時計 + ローカルポートの 3 本を混ぜる
 uint64_t MakeSessionId(uint16_t localPort)
 {
@@ -102,12 +100,9 @@ NetReject CompareNetIdentity(const NetIdentity& a, const NetIdentity& b)
     if (((a.configBits ^ b.configBits) & ~static_cast<uint32_t>(kNetCfgAllowGameMismatch)) != 0) {
         return NetReject::ConfigBits;
     }
-    // M70b: キャンバスは「実 px ÷ 一様スケール」を整数へ丸めた値なので、同じアスペクトなら
-    // 解像度が違っても厳密に同じ float になる (== で比べてよい。近似比較にすると
-    // 「ほぼ同じアスペクト」を通してしまい、弾く意味が薄れる)
+    // M70b: キャンバスは整数へ丸めた値なので、同じアスペクトなら厳密に同じ float (== で比べる)
     if (a.canvasW != b.canvasW || a.canvasH != b.canvasH) return NetReject::Canvas;
-    // M75b: 基準解像度と計測表。キャンバスの後・ワールドハッシュの前 — 「画面の違い」を
-    // 先に言い、シーンの違いは最後に言う (ワールドハッシュはほぼ何が違っても割れるので)
+    // M75b: 基準解像度と計測表。ワールドハッシュはほぼ何が違っても割れるので最後に言う
     if (a.referenceW != b.referenceW || a.referenceH != b.referenceH) {
         return NetReject::ReferenceSize;
     }
@@ -170,8 +165,7 @@ bool NetSession::Start(const NetConfig& cfg, const NetIdentity& localId, uint64_
         state_ = NetState::Failed;
         return false;
     }
-    // ロス注入の乱数。**sim の RNG とは完全に別のストリーム**で、ワールドハッシュにも
-    // .rep にも影響しない (捨てるのは「いつ届くか」だけ)
+    // ロス注入の乱数。sim の RNG とは別のストリーム (ワールドハッシュにも .rep にも影響しない)
     lossRng_.Seed(static_cast<uint64_t>(socket_.LocalPort()) * 0x9E3779B9ull + 1,
                   static_cast<uint64_t>(cfg_.role));
 
@@ -212,8 +206,7 @@ void NetSession::SendTo(NetMsg type, const void* payload, size_t payloadSize, ui
     }
     if (lossy && cfg_.lossPercent > 0 && (lossRng_.NextU32() % 100u) < cfg_.lossPercent) {
         ++packetsDropped_;
-        return; // --net-loss: 送らずに捨てる (2 者間なら送信側で落とすのと受信側で
-                // 落とすのは等価。送信側でやると受信経路に検証用の分岐が入らない)
+        return; // --net-loss: 送らずに捨てる (2 者間なら受信側で落とすのと等価)
     }
     uint8_t buf[kNetMaxPacket] = {};
     NetPacketHeader h;
@@ -248,8 +241,8 @@ void NetSession::SendHandshake(NetMsg type, NetReject reason, uint32_t assignedI
 
 void NetSession::SendInputPacket(uint64_t upToTick)
 {
-    // 相手の未確認 tick を必ず再送窓に含める。直近だけを送ると、1 パケットの
-    // 欠落が冗長数を超えた後は相手が永久に進めなくなる。
+    // ★相手の未確認 tick を必ず再送窓に含める。直近だけを送ると、1 パケットの
+    //   欠落が冗長数を超えた後は相手が永久に進めなくなる
     const uint64_t first = std::max(startTick_, peerNextNeededTick_);
     if (first > upToTick) {
         return;
@@ -287,9 +280,8 @@ void NetSession::SendInputPacket(uint64_t upToTick)
 
 void NetSession::StoreInput(uint64_t tick, uint32_t player, const InputSnapshot& in)
 {
-    // リングの外 (消費済み or 遠すぎる未来) は捨てる。
-    // ★ここを素通しにすると、512 tick 前の残党パケットが同じスロットへ書き込んで
-    //   「今まさに要る tick」を静かに壊す
+    // ★リングの外 (消費済み or 遠すぎる未来) は捨てる。素通しにすると、512 tick 前の
+    //   残党パケットが同じスロットへ書き込んで「今まさに要る tick」を静かに壊す
     if (tick < nextNeededTick_ || tick >= nextNeededTick_ + kNetRingTicks) {
         return;
     }
@@ -324,7 +316,7 @@ void NetSession::HandlePacket(const NetAddress& from, const uint8_t* data, int s
         std::memcpy(&p, body, sizeof(p));
         if (state_ == NetState::Running) {
             // ★Accept が落ちた場合、参加側は Join を撃ち続ける。同じ相手なら撃ち返す
-            //   (ここを無視すると「接続できているのに参加側だけ待ち続ける」で固まる)
+            //   (無視すると参加側だけ待ち続けて固まる)
             if (from == peer_) {
                 SendHandshake(NetMsg::Accept, NetReject::None, 1);
             } else {
@@ -415,8 +407,7 @@ void NetSession::HandlePacket(const NetAddress& from, const uint8_t* data, int s
             static_cast<size_t>((h.confirmTick / kNetHashCheckpoint) % kNetPeerHashRing);
         peerHashTick_[slot] = h.confirmTick;
         peerHashValue_[slot] = h.confirmHash;
-        // 「いま相手がどこまで確定したか」は**後退させない** — 冗長送信で古いパケットが
-        // 後から届くので、単純代入だと進捗表示が行ったり来たりする
+        // 相手の確定点は後退させない (冗長送信で古いパケットが後から届く)
         if (peerConfirmHash_ == 0 || h.confirmTick >= peerConfirmTick_) {
             peerConfirmTick_ = h.confirmTick;
             peerConfirmHash_ = h.confirmHash;
@@ -469,9 +460,8 @@ void NetSession::Poll()
     if (state_ != NetState::Running) {
         return;
     }
-    // ★キープアライブ兼再送。**これが無いと相互デッドロックする** — 自分が stall して
-    //   いる間は SubmitLocalInput が呼ばれない = 1 パケットも出ないので、相手が待って
-    //   いる tick を載せたパケットが落ちていた場合、誰も送り直さないまま双方が固まる
+    // ★キープアライブ兼再送。無いと相互デッドロックする — stall 中は SubmitLocalInput が
+    //   呼ばれず 1 パケットも出ないので、落ちたパケットを誰も送り直さない
     const uint32_t now = NowMs();
     if (hasSubmitted_ && now - lastSendMs_ >= kNetKeepAliveMs) {
         SendInputPacket(lastSubmitted_);
@@ -644,9 +634,8 @@ void NetSession::Finish()
     if (state_ != NetState::Running) {
         return;
     }
-    // ★最後の入力を撃ち切ってから抜ける。相手はこちらの最後の数 tick をまだ受け取って
-    //   いないかもしれず、ここで黙って終了すると相手だけが stall タイムアウトで落ちる。
-    //   終了時だけは冗長回数を厚くして最後の入力を届ける
+    // ★最後の入力を撃ち切ってから抜ける (黙って終了すると相手だけが stall タイムアウトで落ちる)。
+    //   終了時だけ冗長回数を厚くする
     for (int i = 0; i < 16 && hasSubmitted_; ++i) {
         SendInputPacket(lastSubmitted_);
     }

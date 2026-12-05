@@ -13,11 +13,9 @@
 namespace mye {
 
 // タグ名の表。`assets\project_settings.json` の `"tags"` 配列 (最大 kMaxTags = 64 要素) を読む。
-// 物理レイヤー (Editor/PhysicsLayerNames) と同じ read-modify-write で、保存時に他キーを壊さない。
-// ★エディタ専用ではなく **Engine 層に置く** — スクリプトの ABI (TagIndex) が名前から番号を
-//   引くため。sim が見るのは番号だけで、名前はその番号へ着く手段にすぎない
-//   (名前を変えても既存シーンの TagComponent::mask は切れない)。
-// ★名前の空欄は「未使用の番号」。TagIndex は空欄には一致しない (Display は "Tag N" を返す)
+// 保存は read-modify-write (他キーを壊さない)。Engine 層に置くのは、スクリプトの ABI (TagIndex) が
+// 名前から番号を引くため。sim が見るのは番号だけ。
+// 名前の空欄は「未使用の番号」。TagIndex は空欄には一致しない (Display は "Tag N" を返す)
 class TagNames {
 public:
     static constexpr int kCount = kMaxTags;
@@ -26,8 +24,7 @@ public:
     static TagNames& Get(); // プロセス内シングルトン (PhysicsLayerNames 前例)
 
     // 冪等 (同じ assetsRoot なら再読込しない)。保存直後は force で撮り直す。
-    // ★スクリプトからも呼ばれうるが、実際に書き換わるのは root が変わった最初の 1 回だけ —
-    //   EngineLoop が起動時に先に読むので、tick 中に表が書き換わることはない
+    // EngineLoop が起動時に先に読むので、tick 中に表が書き換わることはない
     void Load(const std::wstring& assetsRoot, bool force = false);
     bool Save(const std::wstring& assetsRoot) const;
     // 編集中の表が保存済みの内容と食い違うか (PhysicsLayerNames::DiffersFromDisk と同じ理屈)
@@ -46,8 +43,8 @@ private:
 
 // タグによる RT の一括 ON/OFF 規則 (project_settings.json の `"rayTracingTags"`)。
 // 個別設定 (RayTracingComponent) が無い物にだけ効く。評価の規則は RtScope.h の ResolveRtScope。
-//   scene*    = BVH に**入る**か (反射に映る / RT の影を落とす)
-//   receiver* = RT の GI / 影 / 反射を**受ける**か
+//   scene*    = BVH に入るか (反射に映る / RT の影を落とす)
+//   receiver* = RT の GI / 影 / 反射を受けるか
 //   *On / *Off のどちらにも無いタグは規則なし。同じ物が両方に当たれば OFF が勝つ
 // 保存はタグ番号の配列 ("sceneOn": [0, 3]) — 名前ではなく番号にするのは TagComponent と同じ理由
 struct RtTagRules {

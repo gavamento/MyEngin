@@ -64,26 +64,19 @@ struct EngineConfig {
     std::wstring screenshotPath; // 空でなければ screenshotFrame で PNG 保存 (検証用)
     int64_t screenshotFrame = 60;
     int64_t screenshotEvery = 0; // >0 で N フレーム毎に連番保存 (ライブ検証用)
-    // --render-stats-dump: 空でなければ screenshotFrame のフレームを描いた直後に、ビュー別の描画統計と
-    // GPU 時間を JSON で書いて終了する (M90a)。決定的撮影・バッチ実行の扱いは --screenshot と同じ
+    // --render-stats-dump (M90a): 空でなければ screenshotFrame のフレームを描いた直後に、ビュー別の描画統計と
+    // GPU 時間を JSON で書いて終了する。決定的撮影・バッチ実行の扱いは --screenshot と同じ
     std::wstring renderStatsDumpPath;
-    // --debug-draw-log <path> (M93e、dogfooding #11): DebugDrawLine が積んだ線分を tick ごとにテキストで追記する。
-    // ヘッドレス (--warp --no-audio) の記録 / 検証でも、スクリプトの射線や物理・AI の可視化を後から追えるようにする。
-    // 描画レーンの写しなので sim とハッシュには一切関係しない (書いても書かなくても .rep は同じ)。
+    // --debug-draw-log <path> (M93e): DebugDrawLine の線分を tick ごとにテキストで追記する (sim とハッシュには無関係)。
     // 1 行 = "tick ax ay az bx by bz rrggbbaa" (ワールド座標、色は 0xRRGGBBAA の 16 進)
     std::wstring debugDrawLogPath;
     // 撮影 / 計測を目的としたバッチ実行か (--screenshot または --render-stats-dump)
     bool IsCaptureRun() const { return !screenshotPath.empty() || !renderStatsDumpPath.empty(); }
-    // ---- 決定的スクショ (M52c) ----
-    // --screenshot 指定 (連番の --shot-every を除く) で**自動 on**。フレームの dt を実時間
-    // ではなく固定 tick 幅に固定し (= frame 番号がそのまま tick 番号)、非同期テクスチャの
-    // デコードを撮影前に待ち切る。これが無いと「1 フレームに何 tick 回ったか」と
-    // 「テクスチャが間に合ったか」が実時間で変わり、同条件 2 回の PNG が一致しない
-    // (M52c で実測)。--shot-realtime で従来の実時間駆動へ戻せる
+    // ---- 決定的スクショ (M52c)。背景: docs/history/engine-core.md「EngineLoop.h — EngineConfig」 ----
+    // --screenshot 指定 (--shot-every を除く) で自動 on。dt を固定 tick 幅にし (frame 番号 == tick 番号)、
+    // 非同期テクスチャのデコードを撮影前に待ち切る。--shot-realtime で実時間駆動へ戻す
     bool shotRealtime = false;
-    // --font-embedded: UI のフォントアトラスを内蔵 8x8 (ASCII) に固定する。
-    // golden PNG を「そのマシンに入っている TTF」から切り離すためのもので、
-    // 英語版 Windows Server の CI ランナーには日本語 TTF が無い = 探索させると別の絵になる
+    // --font-embedded: UI のフォントアトラスを内蔵 8x8 (ASCII) に固定する (golden を機体の TTF から切り離す)
     bool fontEmbedded = false;
     // true: シーンをバックバッファへ直接描画 (Runtime / M1 デモ)。
     // false: 描画は app の OnRenderViews に委ねる (エディタは SceneView/GameView の RT へ描く)
@@ -98,21 +91,18 @@ struct EngineConfig {
     float postFxBloomIntensity = 0.6f;
     bool postFxFxaa = true;
     // M55e: モーションブラー強度のグローバル既定 (--motion-blur N)。0 = off。
-    // シーンカメラに CameraPostFx があればそちらが勝ち、SceneView は常に強制 0。
-    // これが無いと「既定 off の機能を撮影して確かめる」手段が Inspector 操作しかない
+    // シーンカメラの CameraPostFx が勝ち、SceneView は常に 0
     float postFxMotionBlur = 0.0f;
 
     // ---- ジョブシステム (M25) ----
     bool useJobs = true; // false で全並列を直列化 (決定論ゲート / 計測比較用)
 
     // ---- sim 索引 (M51a) ----
-    // false で World クエリキャッシュ / Scene fileId 索引を素通しして線形経路に落とす
-    // (決定論ゲート / 障害切り分け用)。結果はキャッシュ有無でビット同一
+    // false で World クエリキャッシュ / Scene fileId 索引を素通しする (切り分け用)。結果はビット同一
     bool useSimCache = true;
 
     // ---- アセットクックキャッシュ (M51b) ----
-    // false で cache\cooked\ を読み書きせず毎回フルパース (障害切り分け / A-B 計測用)。
-    // 登録される内容はクック有無でビット同一 (CookedCacheSelfTest + replay_verify が保証)
+    // false で cache\cooked\ を使わず毎回フルパース (切り分け / A-B 計測用)。登録内容はビット同一
     bool useCookCache = true;
 
     // ---- Compute.ForEach (M91) ----
@@ -120,27 +110,22 @@ struct EngineConfig {
     bool computeForceCpu = false;
 
     // ---- シェーダのバイトコードキャッシュ ----
-    // false で cache\shaders\ を読み書きせず毎回 D3DCompile (障害切り分け / A-B 計測用)。
-    // バイトコードはコンパイル結果そのものなので、描画結果はキャッシュ有無でビット同一
+    // false で cache\shaders\ を使わず毎回 D3DCompile (切り分け / A-B 計測用)。描画結果はビット同一
     bool useShaderCache = true;
 
-    // ---- レイトレのデバッグ表示 (M46b、--rt-debug N) ----
-    // 0=off 1=BVH ヒートマップ 2=ヒット法線 3=インスタンス ID
-    // 4=生 GI (1spp) 5=蓄積 GI 6=履歴長 (M46c/M46d) 7=SVGF 後 8=推定分散 (M46e)。
-    // Deferred パスのみ効く。
-    // 終了時に BVH の規模とトラバーサルの GPU 時間をログに出す (性能実測用)
+    // ---- レイトレのデバッグ表示 (M46b、--rt-debug N)。Deferred のみ ----
+    // 0=off 1=BVH ヒートマップ 2=ヒット法線 3=インスタンス ID 4=生 GI (1spp) 5=蓄積 GI
+    // 6=履歴長 7=SVGF 後 8=推定分散。終了時に BVH の規模とトラバーサルの GPU 時間をログに出す
     int rtDebugMode = 0;
-    // M55c: velocity バッファ (GBuffer RT4) の可視化 (--velocity-debug)。0=off。
-    // Deferred パスのみ効く。velocity の中身を直接見る目視口
+    // M55c: velocity バッファ (GBuffer RT4) の可視化 (--velocity-debug)。0=off。Deferred のみ
     int velocityDebug = 0;
-    // M56c: HZB (min-Z ピラミッド) の可視化 (--hzb-debug N)。0=off / N=ミップ N-1 を表示。
-    // min-Z 表示は Deferred のみ (--hzb-debug-max の max-Z 表示は Forward でも出る)。**0 のときはピラミッドを組みもしない** (--ssr が on なら組む)。
-    // 「本当に段が積めているか」を直接見る目視口
+    // M56c: HZB の可視化 (--hzb-debug N)。0=off / N=ミップ N-1 を表示。min-Z 表示は Deferred のみ
+    // (--hzb-debug-max の max-Z 表示は Forward でも出る)。0 のときはピラミッドを組まない (--ssr が on なら組む)
     int hzbDebug = 0;
     // --hzb-debug-max: hzbDebug の表示をオクルージョン用 max-Z + 隠れた物の AABB にする
     bool hzbDebugMax = false;
     // GPU オクルージョンカリング (--no-occlusion で off)。Deferred / Forward の不透明 (影・半透明は対象外)。
-    // 描かれる画素は off と同じで、A/B 比較 (img-diff) と原因の切り分け用
+    // 描かれる画素は off と同じ (A/B 比較と切り分け用)
     bool occlusionCulling = true;
     // 視錐台・距離・画面サイズのカリングの CLI 上書き (--no-frustum-culling / --no-distance-culling /
     // --no-size-culling / --cull-max-distance / --cull-min-screen-size)。occlusion は上の occlusionCulling が正本
@@ -160,142 +145,101 @@ struct EngineConfig {
     // (render_bench の検証用。sim には触れない)。負 = 切り替えない。
     // カット直後のフレームでオクルージョンの履歴が全部外れても欠けないことの確認に使う
     int64_t renderBenchCutFrame = -1;
-    // M56d: SSR (--ssr)。**Deferred のみ** (GBuffer と HZB が前提)。
-    // シーンカメラに CameraPostFx があればそちらの ssrOn が勝つ (TAA と同じ規則)。
-    // on にすると HZB (min-Z ピラミッド) も一緒に組まれる
+    // M56d: SSR (--ssr)。Deferred のみ。シーンカメラの CameraPostFx.ssrOn が勝つ。on で HZB も組まれる
     bool ssr = false;
-    // M56e: 反射プローブのシーンキャプチャ (--probe-bake X,Y,Z)。
-    // probeBakeFrame でちょうど **1 回だけ** 焼き、6 面を PNG に落として面の向きを
-    // 機械判定する。★自動ベイクにしない — 「見えたら焼く」にすると撮影ごとに焼き上がりが
-    // 変わって決定的撮影 (M52c) が根元から壊れるため、常に明示指示だけで走らせる
+    // M56e: 反射プローブのシーンキャプチャ (--probe-bake X,Y,Z)。probeBakeFrame で 1 回だけ焼き、
+    // 6 面を PNG に落とす。★自動ベイクにしない (撮影ごとに焼き上がりが変わり決定的撮影が壊れる)
     bool probeBake = false;
     float probeBakePos[3] = { 0.0f, 3.0f, 8.0f }; // --render-demo の反射パッチの真上あたり
     int probeBakeFrame = 3;                       // 撮影 (--shot-frame) と同じ既定
     std::wstring probeBakePng;                    // 空 = tests\actual\probe_faces.png
-    // M56f: シーン中の ReflectionProbeComponent を**全部**焼いて描画へ載せる
-    // (--probe-bake-all)。--probe-bake と同じく probeBakeFrame でちょうど 1 回だけ走る。
-    // ★撮影に映したいならベイクのフレームを **--shot-frame より前**にすること —
-    //   ベイクはスクショ保存の**後**に走るので、同じフレームを指定すると間に合わない
+    // M56f: シーン中の ReflectionProbeComponent を全部焼いて描画へ載せる (--probe-bake-all)。
+    // ★ベイクはスクショ保存の後に走る。撮影に映すならベイクのフレームを --shot-frame より前にする
     bool probeBakeAll = false;
-    // M55d: TAA (--taa)。**Deferred のみ** (画面速度が GBuffer RT4 にしかない)。
-    // シーンカメラに CameraPostFx があればそちらの taaOn が勝つ (ポスプロ設定と同じ規則)
+    // M55d: TAA (--taa)。Deferred のみ。シーンカメラの CameraPostFx.taaOn が勝つ
     bool postFxTaa = false;
-    // M46d: テンポラル蓄積 (--rt-no-temporal で off = 1spp 生のまま。A/B 計測用)。
-    // 乱数列の freeze は既定でスクショ/リプレイ時に自動 on (M46c)。
-    // --rt-freeze-seed で常時 on、--rt-anim-seed でその自動 on を解除する
-    // (蓄積のデノイズ効果をスクリーンショットに写すには後者が要る)
+    // M46d: テンポラル蓄積 (--rt-no-temporal で off = 1spp 生のまま)。乱数列の freeze は
+    // スクショ/リプレイ時に自動 on。--rt-freeze-seed で常時 on、--rt-anim-seed で自動 on を解除
+    // (蓄積のデノイズ効果をスクショに写すには後者が要る)
     bool rtTemporal = true;
     bool rtFreezeSeed = false;
     bool rtAnimSeed = false;
-    // M46e: SVGF 空間フィルタ (--rt-no-svgf で off)。rtTemporal=false では元から動かない
+    // M46e: SVGF 空間フィルタ (--rt-no-svgf で off)。rtTemporal=false では動かない
     bool rtSvgf = true;
-    // M46f: レイトレ GI を最終画像へ合成する (--rt-gi)。Deferred パスのみ。
-    // off なら BVH の構築も転送も走らないので既定の描画経路は一切変わらない
+    // M46f: レイトレ GI を最終画像へ合成する (--rt-gi)。Deferred のみ。off なら BVH の構築も転送も走らない
     bool rtGi = false;
-    // タグによる RT の ON 規則の CLI 上書き (--rt-receiver-tags / --rt-scene-tags "0,3")。
+    // 汎用タグによる RT の ON 規則の CLI 上書き (--rt-receiver-tags / --rt-scene-tags "0,3")。
     // RtTagRules の receiverOn / sceneOn だけを差し替え、OFF 規則はプロジェクト設定のまま。
-    // *Set が false なら project_settings.json の "rayTracingTags" を使う。
-    // **書き戻さない** (--particle-backend と同じ「その実行だけ」の上書き)
+    // *Set が false なら project_settings.json の "rayTracingTags"。設定へ書き戻さない
     bool rtReceiverTagsSet = false;
     uint64_t rtReceiverTagMask = 0;
     bool rtSceneTagsSet = false;
     uint64_t rtSceneTagMask = 0;
-    // M46g: 平行光の影をレイトレで作る (--rt-shadow)。Deferred パスのみ。同上
+    // M46g: 平行光の影をレイトレで作る (--rt-shadow)。Deferred のみ
     bool rtShadow = false;
-    // M46h: スペキュラ環境項をレイトレ反射で置き換える (--rt-refl)。Deferred パスのみ。同上
+    // M46h: スペキュラ環境項をレイトレ反射で置き換える (--rt-refl)。Deferred のみ
     bool rtRefl = false;
-    // M67d: ReSTIR 反射 (--rt-restir)。**--rt-refl と併用する**もので、単体では
-    // (デバッグ 12 / 14 を除いて) 何も起きない。off なら反射シェーダの uniform 分岐が
-    // M67d 以前の経路を走るので絵はビット一致する
+    // M67d: ReSTIR 反射 (--rt-restir)。--rt-refl と併用する (単体ではデバッグ 12 / 14 以外何も起きない)。
+    // off なら絵は M67d 以前とビット一致
     bool rtRestir = false;
-    // M67f: 空間再利用。**既定 off** (sub-06 round 2 の計測 = spec §7 U7)。
-    // `--rt-restir-spatial` で on、`--rt-restir-no-spatial` で明示 off (既定と同じだが
-    // 意図を書き残せるので残す)。どちらも --froxel-no-temporal と同じ流儀で
-    // **--rt-restir を一緒に立てる** (単体で渡して「何も起きない」より事故が少ない)
+    // M67f: 空間再利用。既定 off。--rt-restir-spatial で on / --rt-restir-no-spatial で明示 off。
+    // どちらも --rt-restir を一緒に立てる
     bool rtRestirSpatial = false;
-    // M67f: --rt-restir-visray。候補ごとに可視レイを撃って遮蔽された候補を捨てる。
-    // 既定 off = 光漏れを許容 (v1 の既知バイアス)。**可視レイはタップの中でしか撃たない**
-    // ので、これを渡したら --rt-restir と一緒に空間再利用も立てる (でないと無効果)
+    // M67f: --rt-restir-visray。候補ごとに可視レイを撃つ (既定 off = 光漏れを許容)。
+    // 可視レイはタップの中でしか撃たないので、--rt-restir と空間再利用も一緒に立てる
     bool rtRestirVisRay = false;
-    // M67f: --rt-class-override N。全インスタンスの ReflectionClass を N に強制する
-    // (-1 = off)。**Material は書き換えない**ので、クラスごとの効きを機械で比べる口。
-    // ReSTIR とは独立 (デバッグ 13 = 一次ヒットのクラス色にも効く) なので
-    // --rt-restir は立てない
+    // M67f: --rt-class-override N。全インスタンスの ReflectionClass を N に強制 (-1 = off)。
+    // Material は書き換えない。ReSTIR とは独立なので --rt-restir は立てない
     int rtClassOverride = -1;
-    // M57: フロクセル (--froxel)。注入 → テンポラル → 前方積分 → 最終画像へ合成まで。
-    // Deferred/Forward の両方 + 地形 / スカイ / パーティクルに載る (既定 off)
+    // M57: フロクセル (--froxel)。Deferred/Forward + 地形 / スカイ / パーティクルに載る (既定 off)
     bool froxel = false;
-    // M57c: --froxel-no-temporal。深度スライスジッタと履歴の混合を止める (A/B 用)。
-    // off にすると代表点が厳密にスライス中心 = M57b の注入とビット一致する
+    // M57c: --froxel-no-temporal。深度スライスジッタと履歴の混合を止める (A/B 用)
     bool froxelTemporal = true;
-    // M57b/M57c: --froxel-dump N。そのビューの N 回目の描画でグリッド全セルを読み戻し、
-    // 影あり/なしの統計・積分と CPU 参照の突き合わせ・テンポラルの恒等性検査をログへ出す
-    // (負値 = 何もしない)。--froxel も一緒に立てる
+    // M57b/M57c: --froxel-dump N。N 回目の描画でグリッド全セルを読み戻し、統計と CPU 参照との
+    // 突き合わせをログへ出す (負値 = 何もしない)。--froxel も一緒に立てる
     int froxelDumpFrame = -1;
 
-    // M65d: --acoustic-dump N。そのビューの N 回目の描画で残光ボリュームを全セル
-    // 読み戻し、CPU 側の配列とバイト単位で突き合わせて統計をログへ出す (負値 = 何もしない)。
-    // ★--froxel-dump と違い**他のフラグを立てない** — 残光は「音響ボリュームが
-    //   シーンに在る」ことだけが条件で、CLI で on/off するものではないから
+    // M65d: --acoustic-dump N。N 回目の描画で残光ボリュームを読み戻し、CPU 側の配列とバイト単位で
+    // 突き合わせてログへ出す (負値 = 何もしない)。他のフラグは立てない
     int acousticDumpFrame = -1;
-    // 2026-09-12: 解析的な波面 (「描画だけ円」)。false (--no-acoustic-front) で残光だけの
-    // 従来の絵に戻す。A/B と、万一の描画不具合の逃げ道
+    // 解析的な波面 (「描画だけ円」)。false (--no-acoustic-front) で残光だけの絵に戻す (A/B 用)
     bool acousticFront = true;
 
-    // M68a: --acoustic-audio-log N。tick < N のあいだ、整形した voice と shot ごとに
-    // 1 行を標準出力へ出し、終了時に summary を 1 行足す (0 = 何も出さない)。
-    // ★**耳を使わずに配管を検査する唯一の口**。--no-audio では 1 行も出ない
-    //   (AudioSourceSystem::Update が IsReady() で return する = ヘッドレスはゼロコスト)
+    // M68a: --acoustic-audio-log N。tick < N のあいだ voice と shot ごとに 1 行を標準出力へ出し、
+    // 終了時に summary を足す (0 = 出さない)。--no-audio では 1 行も出ない
     int acousticAudioLogTicks = 0;
 
     // ---- パーティクルバックエンドの CLI 上書き (M57追補) ----
     // -1 = 未指定 (project_settings.json に従う) / 0 = CPU / 1 = GPU。
-    // ★これが無いと GPU バックエンドはエディタ GUI と設定ファイルからしか選べず、
-    //   --screenshot で GPU 粒子の絵を撮る手段が無い = GPU 描画経路のピクセル被覆がゼロ
-    //   (壊れても golden が全部緑)。
-    // ★上書きは**設定ファイルへ書き戻さない** — 撮影 1 回のために開発者の永続設定を
-    //   書き換えると、次に GUI を開いたときバックエンドが変わっている
+    // ★設定ファイルへ書き戻さない (撮影 1 回のために開発者の永続設定を変えない)
     int particleBackendOverride = -1;
-    // --particle-compare: CPU/GPU を並走させ GPU 側を横にオフセットして並べる (spec 7.4)。
-    // 同上、永続化しない
+    // --particle-compare: CPU/GPU を並走させ GPU 側を横にオフセットして並べる (spec 7.4)。永続化しない
     int particleCompareOverride = -1;
 
     // ---- Deep-Modal 推論バックエンド (M76e、--modal-backend <cpu|d3d11cs>) ----
-    // "d3d11cs" は未実装なので ModalSoundLibrary::SetBackendByName が WARN + cpu へ縮退させる
-    // (CLI 側は綴りだけ検査する。particleBackendOverride と違って永続化の概念自体が無い —
-    // Deep-Modal はプロジェクト設定を持たないため)
+    // "d3d11cs" は未実装 = ModalSoundLibrary::SetBackendByName が WARN + cpu へ縮退 (CLI は綴りだけ検査)
     std::wstring modalBackendName = L"cpu";
 
     // ---- Deep-Modal 衝突音 (M76f、--modal-audio-log N / --modal-sync-bake) ----
-    // tick < N のあいだ 1 impact = 1 行を標準出力へ出し、終了時に summary を 1 行足す
-    // (0 = 何も出さない)。--no-audio では 1 行も出ない (AudioSourceSystem::Update が
-    // IsReady() で return する = ヘッドレスはゼロコスト、--acoustic-audio-log と同じ設計)
+    // tick < N のあいだ 1 impact = 1 行を標準出力へ出し、終了時に summary を足す (0 = 出さない)。
+    // --no-audio では 1 行も出ない
     int modalAudioLogTicks = 0;
-    // Request() が Ready を返さないメッシュをその場で BakeSync() する (非同期ワーカーの
-    // 完了タイミングに依らず [modal] ログを決定的にする。--modal-demo の 2 run 一致検証が使う)
+    // Ready でないメッシュをその場で BakeSync() する ([modal] ログをワーカーの完了タイミングから切り離す)
     bool modalSyncBake = false;
-    // 合成した実クリップを 1 発ごとに .wav へ書き出す (空 = off、M76h の耳確認用調査ツール。
-    // `--acoustic-dump` / `--froxel-dump` と同じ「耳を使わずに検査する」系列の 1 本。
-    // BelowMin (励起なし) は書かない。ファイル名は `<dir>\shot_<tick>_<src>.wav`)
+    // --modal-wav-dump DIR: 合成した実クリップを 1 発ごとに `<dir>\shot_<tick>_<src>.wav` へ書く
+    // (空 = off。BelowMin は書かない)
     std::wstring modalWavDumpDir;
-    // --modal-wav-dump と併用: 実衝突を待たず、最初に鳴った発音元の 6 面ぶんを
-    // 合成し直して `<dir>\probe_<mesh>_<face>.wav` にも書く (M76h の耳確認用。
-    // 「面で音が変わる」を物理の落下待ちに頼らず確認するための調査ツール。
-    // 実際の物理落下は常に同じ面 (重力方向) にしか当たらないため、この経路が無いと
-    // 面の違いを実測できない)
+    // --modal-face-probe: --modal-wav-dump と併用。最初に鳴った発音元の 6 面ぶんを合成し直して
+    // `<dir>\probe_<mesh>_<face>.wav` にも書く (実衝突は常に重力方向の面にしか当たらないため)
     bool modalFaceProbe = false;
 
     // ---- グラフィックスドライバ (M52b) ----
-    // true (--warp) で D3D_DRIVER_TYPE_WARP (ソフトウェアラスタライザ) を直接使う。
-    // false でも HARDWARE の生成に失敗すれば WARP へ自動フォールバックするので、
-    // GPU の無い CI runner でも selftest / replay_verify がそのまま回る。
-    // sim は CPU 専用 = リプレイのハッシュは採用ドライバに依らない。
-    // golden スクリーンショットは撮影機と CI を一致させるため --warp 固定で撮る
+    // true (--warp) で WARP を直接使う。false でも HARDWARE の生成に失敗すれば WARP へ自動フォールバック。
+    // sim は CPU 専用なのでハッシュはドライバに依らない。golden は --warp 固定で撮る
     bool forceWarp = false;
 
     // ---- オーディオ (M45) ----
-    // false (--no-audio) で XAudio2 を一切初期化しない。オーディオ端末の無い CI や
-    // スクリーンショット専用実行で、デバイス確保とストリーミングスレッドを避けるため
+    // false (--no-audio) で XAudio2 を一切初期化しない (端末の無い CI / スクショ専用実行向け)
     bool audio = true;
 
     // ---- プロジェクト (M26) ----
@@ -305,81 +249,60 @@ struct EngineConfig {
 
     // ---- 開発中の実行か (ABI v18 IsDevelopmentRun) ----
     // true = エディタ / --project 付きの Runtime、false = 配布物 (--project 無しの Runtime)。
-    // Editor は既定の true のまま。Runtime は引数を読み終えてから projectRoot の有無で上書きする
-    // (判定を他の二経路と同じ projectRoot に揃える)
+    // Runtime は引数を読み終えてから projectRoot の有無で上書きする
     bool developmentRun = true;
 
     // ---- ウィンドウの表示モード (ABI v19 SetWindowMode) ----
-    // true = 起動時に <saveDir>\display.json (無ければ project_settings.json の window.defaultMode) のモードで開き、
-    // スクリプトの要求で切り替えて保存する。**Runtime.exe だけが立てる** — エディタの Game ビューはパネルなので
-    // 要求を覚えるだけ。立っていても record/verify・--frames・--screenshot・ネット・プローブの実行では窓を動かさない
+    // true = 起動時に <saveDir>\display.json (無ければ project_settings.json の window.defaultMode) で開き、
+    // スクリプトの要求で切り替えて保存する。Runtime.exe だけが立てる (エディタは要求を覚えるだけ)。
+    // record/verify・--frames・--screenshot・ネット・プローブの実行では窓を動かさない
     bool applyWindowMode = false;
 
     // ---- リプレイ一貫性検証 (engine_spec.md 11.3) ----
     std::wstring replayRecordPath; // 空でなければ記録モード (replayTicks 分記録して終了)
     std::wstring replayVerifyPath; // 空でなければ検証モード (全 tick 照合、exit code 0/1)
     int64_t replayTicks = 600;     // 記録する tick 数 (60Hz で 10 秒)
-    // M52d: --rep-snapshot で「記録開始時点の sim 状態」を .rep の先頭へ埋め込む。
-    // 埋め込みがあれば検証側は**シーンの中身に依存せず**その状態から再生できる
-    // (配布ビルドのクラッシュ .rep が本命 = M52f)。既定 off なので .rep のサイズは従来どおり
+    // M52d: --rep-snapshot。記録開始時点の sim 状態を .rep の先頭へ埋め込む (既定 off)。
+    // 埋め込みがあれば検証側はシーンの中身に依存せず再生できる
     bool replayEmbedSnapshot = false;
-    // --replay-fast: 記録も verify と同じく実時間と切り離して最速で回す (64 tick/frame)。
-    // sim は実時間を一切読まない (規則 3) ので .rep はバイト一致する — replay_verify.bat の
-    // 記録 6 本が「600 tick = 実時間 10 秒」の壁時計を払っていたのを潰すのが目的。
-    // ★効くのは記録モード + replayTicks > 0 + 非ネットのときだけ。ライブ入力は 1 フレーム
-    //   1 回しか採らないので、人間が録るときにこれを立てると複数 tick が同じ入力を食う
-    //   (= バッチ専用フラグ。手動記録には渡さないこと)
+    // --replay-fast: 記録も実時間と切り離して最速で回す (64 tick/frame)。.rep はバイト一致する。
+    // 効くのは記録モード + replayTicks > 0 + 非ネットだけ。
+    // ★バッチ専用。ライブ入力は 1 フレーム 1 回しか採らないので、手動記録では複数 tick が同じ入力を食う
     bool replayFast = false;
 
     // ---- ハッシュ差分診断 (M52a) ----
-    // 空でなければ hashDumpTick の tick 末 (= ハッシュを撮るのと同じ点) で
-    // フィールド単位ダンプを書き出す。記録/検証/通常再生のどのモードでも効く。
-    // 検証中の MISMATCH では指定の有無に関わらず自動で
-    // <rep>.tick<N>.actual.dump + <rep>.mismatch.txt (tick 番号) を吐く
+    // 空でなければ hashDumpTick の tick 末にフィールド単位ダンプを書き出す (どのモードでも効く)。
+    // 検証中の MISMATCH では指定が無くても <rep>.tick<N>.actual.dump + <rep>.mismatch.txt を吐く
     std::wstring hashDumpPath;
     int64_t hashDumpTick = 0;
 
     // ---- スナップショット往復ストレス (M52d) ----
-    // >0 で N tick ごとに「撮って戻して撮り直す」を tick 境界へ挟む。sim の意味論は
-    // 一切変わらないので**期待ハッシュは全一致するはず** — 復元の非対称性 (撮れるが
-    // 戻らない項目) を 600 tick の実データで炙り出すための道具で、selftest の小さな
-    // 世界では出ない取りこぼしはここでしか捕まらない。tools\replay_verify.bat が
-    // 3 ペアすべてに掛ける
+    // >0 で N tick ごとに「撮って戻して撮り直す」を tick 境界へ挟む。期待ハッシュは全一致するはず
+    // (撮れるが戻らない項目を実データで炙り出す。replay_verify.bat が全ペアに掛ける)
     int64_t snapshotStress = 0;
 
     // ---- タイムトラベルの自動プローブ (M52e、--timetravel-selftest [N]) ----
-    // >0 で「N tick 進める → N-K へシーク → 記録入力で N まで再シム → ハッシュが
-    // 元の N と一致するか」を複数の K で実走し、結果を exit code で返す。
-    // ★これがエディタ GUI を開かずにタイムトラベルを検証できる唯一の口。
-    // Editor では --autoplay と併用しないと sim が進まない (両 Main が自動で立てる)
+    // >0 で「N tick 進める → N-K へシーク → 再シム → ハッシュが元の N と一致するか」を複数の K で
+    // 実走し、exit code で返す。Editor では --autoplay と併用 (両 Main が自動で立てる)
     int64_t timeTravelProbeTicks = 0;
     // ---- 分岐 (What-if) の自動プローブ (M72b、--whatif-selftest [N]) ----
-    // >0 で「N tick 進める → N-100 へ戻って再開 (未来は分岐へ) → 同じ入力で N まで
-    // なぞると分岐が畳まれる → もう一度戻って世界を編集してから再開 → 分岐点で乖離 /
-    // 編集が戻っても残る → 元の分岐へ切り替えると元の N と一致」を実走する。
-    // 合成入力 (synthInput) を自分で立てる。Editor では --autoplay と併用 (両 Main が立てる)
+    // >0 で「戻って再開 → 同じ入力なら分岐が畳まれる → 編集してから再開 → 乖離 → 元の分岐へ
+    // 切り替えると元の N と一致」を実走する。synthInput を自分で立てる。Editor では --autoplay と併用
     int64_t whatIfProbeTicks = 0;
 
     // ---- マルチプレイヤー入力レーン (M52g) ----
-    // --local-players N (1..kMaxPlayers)。sim が消費する入力レーンの本数で、
-    // .rep の playerCount にそのまま入る。**検証中は .rep 側の値が優先**
-    // (レコード長がファイルで決まっているので、指定と食い違ったら .rep に従う)。
-    // レーン n はキーボードではなく XInput スロット n を見る (Input.h のレーン規約)
+    // --local-players N (1..kMaxPlayers)。.rep の playerCount に入る。検証中は .rep 側の値が優先。
+    // レーン n は XInput スロット n を見る (Input.h のレーン規約)
     int localPlayers = 1;
-    // --synth-input: レーンごとに違う合成入力を tick へ流し込む (SynthLaneInput)。
-    // ライブ入力の代わりに置くだけなので **記録もされ検証でも再現する** =
-    // 「合成入力で録った .rep」は普通の .rep と同じ扱いで verify できる。
-    // ★これが無いとヘッドレスの入力は全レーン恒常ゼロで、レーンの配線ミスが
-    //   記録側と検証側で対称に起きてハッシュ一致してしまう (Input.h の SynthLaneInput 参照)
+    // --synth-input: レーンごとに違う合成入力を流し込む (SynthLaneInput)。記録され検証でも再現する。
+    // ★無いとヘッドレスの入力は全レーン恒常ゼロで、配線ミスが記録側と検証側で対称に起きて一致してしまう
     bool synthInput = false;
     // --ui-demo-input (M75f): --ui-demo のウィジェットを押す決定論の入力台本 (UiDemoScriptInput) を
-    // レーン 0 のマウスとキーに置く。synthInput と同じく記録され検証でも再現する = **replay 8 ペア目の
-    // 記録側にだけ**渡す。--ui-demo と別フラグなのは、手で触る実走 (Runtime --ui-demo) を台本で潰さないため
+    // レーン 0 に置く。記録され検証でも再現する。replay 8 ペア目の記録側にだけ渡す
     bool uiDemoInput = false;
 
-    // ---- ネット対戦: UDP + 遅延ロックステップ (M52h、決定台帳 5) ----
-    // NetRole の生値 (0=off / 1=host / 2=join / 4=専用サーバへ接続するクライアント)。**Engine/Net の型をここへ持ち込まない**
-    // ために int で持つ (crashTest と同じ流儀 — EngineLoop.h はほぼ全 TU が読む)
+    // ---- ネット対戦: UDP + 遅延ロックステップ (M52h) ----
+    // NetRole の生値 (0=off / 1=host / 2=join / 4=専用サーバへ接続するクライアント)。Engine/Net の型を持ち込まないため int
     int netRole = 0;
     static constexpr int kNetRoleClient = 4; // 専用サーバへ接続するクライアント (NetRole::Client の生値。上の理由で型は持ち込まない)
     int netPort = 7777;            // --net-host PORT
@@ -413,31 +336,23 @@ struct EngineConfig {
     std::wstring onlineServerSceneArgs;
 
     // ---- 予測ロールバック + desync 検出 (M52i) ----
-    // 既定 on。未着レーンを予測 (直近の確定値の繰り返し) で埋めて先へ進み、外れたら
-    // 巻き戻して確定入力で再シムする。--net-no-rollback で M52h の素の遅延ロックステップ
-    // (そろうまで止まる) へ落とせる — 「ロールバックが原因か」を切り分けるための口
+    // 既定 on。--net-no-rollback で素の遅延ロックステップ (そろうまで止まる) へ落とす (切り分け用)
     bool netRollback = true;
-    // 確定 tick のワールドハッシュを交換し、割れたら crash\desync_<tick>\ を吐いて停止する。
-    // --net-no-halt-on-desync で「検出して警告するが走り続ける」へ落とせる (観察用)。
-    // ★止めるのが既定なのは、desync 後の世界は 2 台で別物であって「遊べているように
-    //   見えるだけ」だから。黙って続けるのは一番たちが悪い
+    // 確定 tick のハッシュを交換し、割れたら crash\desync_<tick>\ を吐いて停止する。
+    // --net-no-halt-on-desync で警告だけにして走り続ける (観察用)
     bool netHaltOnDesync = true;
-    // --net-poke-tick N: **意図的に desync を起こす**。tick N の末に sim 状態を 1 フィールド
-    // だけ壊す (ハッシュ順で最初のエンティティの位置 x に +0.001)。検出器と診断チェーン
-    // (--rep-diff → --hash-diff) が本当に働くかは、実際に壊して確かめるしかない
-    // (--crash-test と同じ流儀)。ネット非依存で効くので **.rep の再生でも再現できる**
+    // --net-poke-tick N: 意図的に desync を起こす。tick N の末にハッシュ順で最初のエンティティの
+    // 位置 x へ +0.001 する。ネット非依存で効くので .rep の再生でも再現できる
     int64_t netPokeTick = -1;
 
     // ---- クラッシュバンドル (M52f) ----
-    // 落ちたら <projectRoot|exeDir>\crash\<timestamp>\ に minidump + crash.rep +
-    // crash.txt + scene.json を残す。既定 on (配布ビルドのバグ報告が本命なので、
-    // 「調子が悪いときだけ有効にする」形にはしない)。--no-crash-handler で外せる
+    // 落ちたら <projectRoot|exeDir>\crash\<timestamp>\ に minidump + crash.rep + crash.txt + scene.json
+    // を残す。既定 on。--no-crash-handler で外せる
     bool crashHandler = true;
     // --crash-hash-interval N: CrashRing の照合ハッシュ間隔。1 は毎 tick。
     int64_t crashHashInterval = 60;
-    // --crash-test <av|purecall|terminate|invalidparam|stackoverflow>: crashTestTick の
-    // tick 本体へ入る直前に意図的に落とす。ハンドラが「本当に落ちたときに動くか」は
-    // 実際に落として確かめるしかない (M52a 申し送り 5 と同じ流儀)
+    // --crash-test <av|purecall|terminate|invalidparam|stackoverflow>: crashTestTick の tick 本体へ
+    // 入る直前に意図的に落とす
     int crashTest = 0;            // CrashTestKind の生値 (Platform への依存を持ち込まない)
     int64_t crashTestTick = 120;  // --crash-at-tick N
 
@@ -494,12 +409,10 @@ struct EngineContext {
     AnimationLibrary* anims = nullptr;  // 登録済み AnimationClip (.anim.json)
     ControllerLibrary* controllers = nullptr; // 登録済み Animator Controller (.controller.json、M22)
     AssetDatabase* assetDb = nullptr;   // GUID/.meta サイドカー DB (M23)。パス⇄GUID 解決
-    // オーディオ (M45)。**決定論レーン外の出力 sink** — sim から再生位置や再生中判定を
-    // 読み戻してはいけない (読んだ瞬間にリプレイが壊れる)。エディタの試聴/ミキサー用に公開する
+    // オーディオ (M45)。★決定論レーン外の出力 sink。sim から再生位置や再生中判定を読み戻さない
     AudioSystem* audio = nullptr;
     SoundLibrary* sounds = nullptr;     // 登録済みサウンドアセット (.sound.json、M45c)
-    // M68a: AudioSource/AudioListener の駆動系。Profiler と終了時 summary が
-    // 音響 × オーディオの統計を引くためだけに公開している (**書き込み禁止**)
+    // M68a: AudioSource/AudioListener の駆動系。統計を引くためだけに公開 (書き込み禁止)
     AudioSourceSystem* audioSources = nullptr;
     MixerLibrary* mixers = nullptr;     // 登録済みミキサー (.mixer.json、M45d)。アクティブは 1 本
     // スクリプト所有のコンピュートバッファ (ABI v21)。EngineLoop が所有する。エディタは Play の終了と
@@ -510,43 +423,31 @@ struct EngineContext {
     std::wstring assetsRoot;            // assets\ の絶対パス
     std::wstring projectRoot;           // プロジェクトルート (M26)。レガシー起動時は空
     std::wstring imguiIniPath;          // imgui.ini の解決済みパス (レガシー時は L"imgui.ini")
-    // 入力レーン (M52g)。現フレームのスナップショット (tick 中も同一)。
-    // inputs[0] が従来の単一入力そのもので、Input() はその別名 —
-    // 「1 本の入力」を前提にしていた既存コード (エディタの UI ヒットテスト / C++ / C#
-    // スクリプトの KeyDown 系) は全部レーン 0 を見続ける。
-    // playerCount 以降のレーンは常にゼロ値 (Evaluate が毎 tick 潰す)
+    // 入力レーン (M52g)。現フレームのスナップショット (tick 中も同一)。inputs[0] が従来の単一入力で
+    // Input() はその別名。playerCount 以降のレーンは常にゼロ値
     InputSnapshot inputs[kMaxPlayers] = {};
-    // 消費するレーン数 (1..kMaxPlayers)。--local-players N か、検証中は .rep の
-    // playerCount がそのまま入る。**走行中は変わらない** (途中で変えると .rep の
-    // tick レコード長が変わって読めなくなる)
+    // 消費するレーン数 (1..kMaxPlayers)。★走行中は変えない (.rep の tick レコード長が変わる)
     uint32_t playerCount = 1;
     InputSnapshot& Input() { return inputs[0]; }
     const InputSnapshot& Input() const { return inputs[0]; }
-    // システム入力 (M81b、参加・離脱)。inputs と同じく**呼び出し側が確定させてから** RunOneTick へ渡す。
-    // hasSystemInput が偽のセッション (オフライン / P2P) では RunOneTick は何もしない。
-    // 値の出どころは .rep の記録か、確定入力を作るサーバだけ — 実時間や受信順を直接入れない
+    // システム入力 (M81b、参加・離脱)。inputs と同じく呼び出し側が確定させてから RunOneTick へ渡す。
+    // hasSystemInput が偽のセッション (オフライン / P2P) では何もしない。
+    // ★値は .rep の記録か確定入力を作るサーバからだけ入れる (実時間や受信順を直接入れない)
     SystemInputTick systemInput = {};
     bool hasSystemInput = false;
-    // アクションマップ (M51d)。EngineLoop が所有し tick 頭に評価済み。
-    // assets\input\actions.json が無ければ空マップ (ActionState/AxisValue は常に 0)
+    // アクションマップ (M51d)。EngineLoop が所有し tick 頭に評価済み。actions.json が無ければ空マップ
     InputActions* inputActions = nullptr;
-    // タイムトラベルのリング (M52e)。EngineLoop が所有し、シーク要求は tick 境界で捌く。
-    // エディタは「Play で有効化 → タイムライン窓から RequestSeek」しか触らない
-    // (Restore と再シムはここでは起きない = 途中の状態を UI に見せない)
+    // タイムトラベルのリング (M52e)。EngineLoop が所有し、シーク要求は tick 境界で捌く
     TimeTravel* timeTravel = nullptr;
-    // M94: 手触りのエディタ用プレビュー表 (EngineLoop 所有)。**sim 状態ではない** — ハッシュにもスナップショットにも
-    // 入らず、描画の評価でだけ sim の表 (Scene::Feel) と足し合わせる。エディタは時間効果を外した desc
-    // (PresentationOnly) だけをここへ鳴らす。描画フレームから sim 状態を書かないための分離 (AGENTS 4.2)
+    // M94: 手触りのエディタ用プレビュー表 (EngineLoop 所有)。★sim 状態ではない (ハッシュにもスナップショットにも
+    //   入らない)。描画の評価でだけ sim の表 (Scene::Feel) と足し合わせる。エディタは PresentationOnly の desc だけを鳴らす
     FeelState* feelPreview = nullptr;
-    // ビヘイビアツリーの実行状態 (M85j)。BT 窓と SceneView のライブ表示が**読むだけ** (書き込み禁止)
+    // ビヘイビアツリーの実行状態 (M85j)。BT 窓と SceneView のライブ表示が読むだけ (書き込み禁止)
     const BehaviorTreeSystem* behaviorTree = nullptr;
-    // ネットセッションの状態 (M52i)。EngineLoop が毎フレーム 1 回書く読み取り専用の POD。
-    // null = このビルド/実行ではネットを張っていない。
-    // ★中身はすべて機種依存 (自分がどちら側か / ping / ロールバック回数)。
-    //   **sim 状態へ書き戻さないこと** — 詳細は NetRuntime.h
+    // ネットセッションの状態 (M52i)。EngineLoop が毎フレーム書く読み取り専用の POD。null = ネット無し。
+    // ★中身は機種依存。sim 状態へ書き戻さない (NetRuntime.h)
     const NetRuntimeInfo* net = nullptr;
-    // この tick でスクリプト層 (フェーズ 3/5) を実行するか。
-    // エディタは OnTick で Play 状態に応じて設定する (Runtime は常に true)
+    // この tick でスクリプト層 (フェーズ 3/5) を実行するか。エディタが OnTick で設定する (Runtime は常に true)
     bool simulateScripts = true;
     // M94i: カメラの揺れ・キックを描画で切る (エディタの個人設定。sim の状態にも出力倍率にも触れない)
     bool feelMuteCamera = false;
@@ -597,20 +498,14 @@ public:
     // デバイス消失から続行できないとき、ループを抜ける直前に 1 回だけ呼ばれる。
     // D3D は呼ばないこと (消えたデバイスへ投げない)。保存とユーザーへの通知だけを行う
     virtual void OnDeviceFatal(EngineContext&, const DeviceFatalInfo&) {}
-    // ゲームがマウスのクリックを受け取ってよい範囲 (2026-09-14)。false = 制限なし (Runtime)。
-    // true を返すと、範囲の外にあるマウスのボタン / ホイールを入力レーン 0 から捨て
-    // (Input::MaskMouseOutside)、カーソルロックもこの範囲の中央へ固定する。
-    // エディタは Game ビューの画像を返す (見えていなければ w/h = 0 = どこも受け取らない / 掴まない)
+    // ゲームがマウスのクリックを受け取ってよい範囲。false = 制限なし (Runtime)。true なら範囲外の
+    // マウスのボタン / ホイールをレーン 0 から捨て、カーソルロックも範囲の中央へ固定する。
+    // エディタは Game ビューの画像を返す (w/h = 0 = どこも受け取らない)
     virtual bool GameMouseArea(InputRect&) { return false; }
 };
 
-// メインループ (engine_spec.md 5.3)。
-//
-// 決定論のための設計判断 (ADR 候補):
-//   シミュレーションは 60Hz 固定 tick で進み、構造変更の適用 (spec フェーズ 7) は
-//   「フレーム末」ではなく「tick 末」に行う。1 フレームに複数 tick が走る場合でも
-//   tick 列としての挙動が フレームレートに依存しなくなり、リプレイ再現 (spec 11.3) が
-//   フレーム分割と無関係に成立する。フレーム構造:
+// メインループ (engine_spec.md 5.3)。sim は 60Hz 固定 tick で、構造変更の適用は tick 末
+// (正本: docs/adr/ADR-005)。フレーム構造:
 //     1. 時間更新 / 入力スナップショット確定
 //     2. ホットリロード適用 (セーフポイント)
 //     [tick × N] 3. スクリプト Update → 4. システム → 5. LateUpdate → 7. 構造変更適用

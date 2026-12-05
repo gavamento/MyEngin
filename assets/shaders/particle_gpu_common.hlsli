@@ -1,10 +1,7 @@
 // GPU パーティクルの共通定義 (emit / sim / render で共有)
 
-// M55a: LinearizeDepth を共有するために include する。common.hlsli は register 宣言を
-// 一切持たない純関数/構造体だけの束なので、CS (emit/sim) へ持ち込んでも衝突しない。
-// ★PerturbNormal (ddx/ddy) を含むが cs_5_0 でも通る — D3DCompile は未使用関数を
-//   検証前に落とすため (fxc /T cs_5_0 /Ges /O3 で確認。deferred_gbuffer.hlsl の VSMain も
-//   同じ理由で通っている)。
+// M55a: LinearizeDepth を共有するために include する (common.hlsli は register 宣言を持たない)。
+// PerturbNormal (ddx/ddy) を含むが cs_5_0 でも通る (D3DCompile は未使用関数を検証前に落とす)
 #include "common.hlsli"
 
 struct GpuParticle
@@ -14,11 +11,7 @@ struct GpuParticle
     float3 vel;
     float  invLife;  // 1/寿命
     float  size0;
-    // ---- M63a: 放出時に決まる属性 (構造体は 48B = StructureByteStride) ----
-    // **すべて放出時に決まる不変データ**。sim CS は 1 度も触らない (回転は描画 VS が
-    // rot0 + rotVel*elapsed の閉形式で導出する)。
-    // ★CPU バックエンドと違い、GPU 側は速度 (vel) を VS から直接読めるので、
-    //   ストレッチ用に別枠を持つ必要がない — だから 3 float でちょうど収まる
+    // ---- M63a: 放出時に決まる不変データ (構造体は 48B = StructureByteStride)。sim CS は触らない ----
     float  rot0;   // 初期回転角 [rad]
     float  rotVel; // 角速度 [rad/s]
     float  flipU;  // フリップブック開始位相 [0,1) (M63c)
@@ -37,47 +30,36 @@ cbuffer GpuParticleCB : register(b0)
     float4x4 gCollInvViewProj; // transpose 済み
     float4 gCollParams;        // x = enabled, y = restitution, z = 追加 thickness, w = friction
     float4 gCollScreen;        // xy = 画面サイズ (px), z = nearZ, w = farZ
-    // ---- M61d: カールノイズ乱流 (sim CS のみ参照。C++ 側 GpuParticleBackend.cpp の
-    //      GpuParticleCB::params4 と一致 — 末尾 append なので既存フィールドのオフセット不変) ----
+    // ---- M61d: カールノイズ乱流 (sim CS のみ参照。末尾 append。C++ 側 GpuParticleCB::params4 と一致) ----
     float4 gParams4;           // x = turbulenceMode, y = noiseFrequency, z = noiseSpeed,
                                // w = noiseTime (ageTicks * dt — 実時間ではない)
-    // ---- M42追補: 多点グラデーション (末尾 append。C++ 側 GpuParticleCB と一致。
-    //      既存フィールドのオフセット不変。描画 VS だけが読む) ----
-    // ★colorMid* は alpha (w) も持つので、GPU 側が中間キーを読まないと
-    //   中間キーを設定した瞬間に煙のフェードが CPU と別物になる
+    // ---- M42追補: 多点グラデーション (末尾 append。C++ 側 GpuParticleCB と一致。描画 VS だけが読む) ----
+    // colorMid* は alpha (w) も持つ
     float4 gColorMid1;
     float4 gColorMid2;
     float4 gParams5;           // x = colorMidT1, y = colorMidT2, z = sizeMidScale, w = sizeMidT
-    // ---- M63c: フリップブック (末尾 append。C++ 側 GpuParticleCB と一致。
-    //      既存フィールドのオフセット不変。描画 VS (x/y/z) と PS (x/w) だけが読む) ----
-    // ★x が 0 のとき PS は VS の flip を読まず、その場で age から作る式を通る。
-    //   「fps=0 なら値は同じ」ではない (VS で作った値はラスタライザ補間を通っていない)。
-    // ★w (2 コマ補間) は **x が 0 のとき必ず 0** — C++ 側が useFlip でゲートしている。
+    // ---- M63c: フリップブック (末尾 append。C++ 側 GpuParticleCB と一致) ----
+    // 描画 VS (x/y/z) と PS (x/w) が読む。
+    // ★x が 0 のとき PS は VS の flip を読まず、その場で age から作る
+    //   (VS の値はラスタライザ補間を通らない別物)。
+    // ★w (2 コマ補間) は x が 0 のとき必ず 0 (C++ 側が useFlip でゲートしている)
     float4 gParams6;           // x = flipMode, y = flipFps, z = flipRandomStart, w = flipBlend
-    // ---- M63d: ライティング (末尾 append。C++ 側 GpuParticleCB と一致。
-    //      既存フィールドのオフセット不変。描画の VS (x が 1) と PS (x が 2) だけが読む) ----
-    // ★x が 0 のとき VS も PS も ParticleLightAt を 1 度も呼ばない。「ライトが 0 本なら
-    //   受光係数 1.0 だから分岐は要らない」ではない — アンビエントが 0 でないシーンでは
-    //   env が乗って色が動く。
-    // ★ライト配列そのものは**この CB に入れない** — ここはエミッタごと tick ごとに上がる
-    //   CB で、1KB のライト配列を積むと 100 エミッタで毎フレーム 100KB 増える。
-    //   ライトはビュー単位なので b2 (ParticleLightCB) 側に置いて 1 回だけ上げる
+    // ---- M63d: ライティング (末尾 append。C++ 側 GpuParticleCB と一致) ----
+    // 描画の VS (x が 1) と PS (x が 2) が読む。
+    // ★x が 0 のとき VS も PS も ParticleLightAt を 1 度も呼ばない。
+    // ★ライト配列はこの CB に入れない (エミッタごと tick ごとに上がる CB)。
+    //   ライトは b2 の ParticleLightCB で 1 回だけ上げる
     float4 gParams7;           // x = lightingMode, y = lightWrap, z = lightIntensity,
                                // w = lightReceiveShadow
-    // ---- M63e: 深度衝突の拡張 (末尾 append。C++ 側 GpuParticleCB と一致。
-    //      既存フィールドのオフセット不変。sim CS だけが読む) ----
-    // ★反射の 4 引数 (enabled / restitution / thickness / friction) は gCollParams の
-    //   1 レジスタに揃えてある。
-    //   こちらは「反射しない側」= 寿命損失と解析床。
-    // ★z (解析床) は gCollParams.x (深度衝突) と**独立したゲート**。深度衝突は画面外・空・
-    //   背面ですり抜けるので、床だけを塞ぎたいという使い方が成立する
+    // ---- M63e: 深度衝突の拡張 (末尾 append。C++ 側 GpuParticleCB と一致。sim CS だけが読む) ----
+    // 反射の 4 引数は gCollParams、こちらは「反射しない側」= 寿命損失と解析床。
+    // z (解析床) は gCollParams.x (深度衝突) と独立したゲート
     float4 gCollParams2;       // x = collisionLifeLoss, y = 予約,
                                // z = floorEnabled, w = floorY
 };
 
 // ---- M63e: sim CS の深度衝突が使う式 ----
-// C++ ミラー: ParticleCurves.h の ParticleClipToUv / ReflectWithFriction (selftest 対象)。
-// コメント同期のみの一致 — 変更は必ず両方同時に。
+// C++ ミラー: ParticleCurves.h の ParticleClipToUv / ReflectWithFriction (selftest 対象)。変更は必ず両方同時に
 
 // クリップ座標 -> スクリーン UV。背面 (w<=0) は false = 衝突判定しない
 bool ParticleClipToUv(float4 clip, out float2 uv)
@@ -90,10 +72,8 @@ bool ParticleClipToUv(float4 clip, out float2 uv)
     return true;
 }
 
-// 反射 + 反発 + 接線摩擦。friction=0 は**早期 return で純反射へ落とす** —
-// t = restitution * (1-0) = restitution なので代数的には一致するが、
-// (v - vn)*t - vn*r と (v - 2vn)*r は演算列が違うので float ではビットが揃わない。
-// 摩擦 0 のエミッタの絵をビット保存する条件がこの早期 return
+// 反射 + 反発 + 接線摩擦。★friction=0 は早期 return で純反射へ落とす (代数的には同じでも演算列が違うので、
+//   摩擦 0 のエミッタの絵をビット保存する条件)
 float3 ReflectWithFriction(float3 vel, float3 n, float restitution, float friction)
 {
     if (friction <= 0.0f) {

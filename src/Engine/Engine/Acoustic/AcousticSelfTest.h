@@ -8,7 +8,7 @@
 namespace mye {
 
 // 音響グリッドの座標変換・チャンファ重み・占有ベイク・ハッシュの中立性を検証する。
-// **D3D もウィンドウも作らない**ので --selftest のヘッドレス実行で回る
+// D3D もウィンドウも作らないので --selftest のヘッドレス実行で回る
 // (World は素で組めるので Scene も要らない)。
 bool RunAcousticSelfTest();
 

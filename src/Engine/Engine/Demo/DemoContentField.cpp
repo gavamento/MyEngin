@@ -158,7 +158,7 @@ void AddFieldDemoLanterns(Scene& s)
     }
 }
 
-// 浅い池 (M96 sub-12): 水面 (Gerstner を弱めた浅い池) と、波紋チャネルだけの 2D 層を同じ場所に置く。
+// 浅い池 (M96):水面 (Gerstner を弱めた浅い池) と、波紋チャネルだけの 2D 層を同じ場所に置く。
 // 人 (DisturbanceSource.ripple 付きの球) が池を横切ると波紋が広がる。層の下端 (y) = 水面の高さ
 void AddFieldDemoPond(Scene& s, const AssetID sphere)
 {
@@ -267,7 +267,7 @@ void AddFieldDemoSwing(EngineContext& ctx)
     actor.AddComponent<AnimatorControllerComponent>()->controller = AssetID{ kFieldSwingControllerGuid };
 }
 
-// 草束 (M96 sub-14): 霧の広場の中ほどに細い箱の草を格子状に並べる。ボールが通った所の草が流れの向きへ倒れ、
+// 草束 (M96):霧の広場の中ほどに細い箱の草を格子状に並べる。ボールが通った所の草が流れの向きへ倒れ、
 // 流れが引くと戻る (GrassField.surface。倒れは VS が場を読んで決める)。ずらしは整数の混ぜだけ = 決定的
 void AddFieldDemoGrass(EngineContext& ctx, Scene& s, const AssetID cube)
 {

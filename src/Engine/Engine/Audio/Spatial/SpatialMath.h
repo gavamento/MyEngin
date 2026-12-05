@@ -6,20 +6,21 @@
 // ヘッドレス selftest から直接叩ける (Audio/VoicePolicy.h・Renderer/FrustumCull.h・
 // Renderer/PostFxMath.h・Particles/ParticleCurves.h と同じ流儀)。
 //
-// **ここは決定論レーンの外** — sim はこの結果を一切読まない (読んだ瞬間にリプレイが壊れる)。
+// ここは決定論レーンの外 — sim はこの結果を一切読まない (読んだ瞬間にリプレイが壊れる)。
 
 namespace mye {
 
-// 位置/速度の最小 POD。DirectXMath を AudioSystem のヘッダへ引き込まないために持つ
-// (このサブシステムは意図的に依存を薄く保っている)
+// 背景: docs/history/audio-acoustic-ui-script.md「Audio/SpatialMath.h」
+//
+// 位置/速度の最小 POD (DirectXMath を AudioSystem のヘッダへ引き込まないため)
 struct AudioVec3 {
     float x = 0.0f;
     float y = 0.0f;
     float z = 0.0f;
 };
 
-// 距離減衰カーブの 1 点。distance は **maxDistance で正規化された 0..1** で、
-// X3DAUDIO_DISTANCE_CURVE_POINT の規約そのもの (CurveDistanceScaler = maxDistance を渡す前提)
+// 距離減衰カーブの 1 点。distance は maxDistance で正規化された 0..1
+// (X3DAUDIO_DISTANCE_CURVE_POINT の規約。CurveDistanceScaler = maxDistance を渡す前提)
 struct AudioCurvePoint {
     float distance = 0.0f;
     float dsp = 1.0f;
@@ -31,9 +32,8 @@ inline constexpr int kMaxRolloffCurvePoints = 16;
 //   0 = Logarithmic : gain = minD / d       (Unity の Logarithmic と同じ「逆数」カーブ)
 //   1 = Linear      : gain = (maxD - d) / (maxD - minD)
 //   2 = Inverse     : gain = (minD / d)^2   (逆二乗 = 物理的なパワー減衰)
-// いずれも d <= minD で 1.0。**d >= maxD では必ず 0 を返す** — X3DAudio はカーブ最終点の値を
-// それ以降ずっと保持するので、ここを 0 にしないと音が無限遠まで聞こえ続ける
-// (Logarithmic の素の値は maxD でも minD/maxD > 0 のまま)。
+// いずれも d <= minD で 1.0。★d >= maxD では必ず 0 を返す (X3DAudio はカーブ最終点の値を
+// それ以降も保持するので、0 にしないと音が無限遠まで聞こえ続ける)。
 inline float RolloffGain(int rolloff, float minDistance, float maxDistance, float d)
 {
     const float minD = minDistance > 1e-4f ? minDistance : 1e-4f;
@@ -58,13 +58,9 @@ inline float RolloffGain(int rolloff, float minDistance, float maxDistance, floa
 
 // 正規化距離 0..1 のカーブ点列を組む。戻り値 = 書き込んだ点数 (2 以上)。
 //
-// 点の取り方: **減衰の始まる位置 (minD/maxD) を必ず 1 点として置き、そこから先は等比に刻む**。
-// 1/d 系のカーブは対数距離で見ると直線なので、等比刻みなら少ない点数でも誤差が小さい。
-// 均等刻みだと minD/maxD が小さいとき (例 1m/50m = 0.02) に近距離の急降下が
-// 最初の 1 区間へ丸ごと潰れ、近くの音の減衰が黙って線形になってしまう。
-//
-// X3DAudio は距離が**狭義単調増加**であること・先頭 0.0 / 末尾 1.0 であることを要求するので、
-// t0 は [1e-3, 0.5] にクランプしてから使う。
+// 点の取り方: 減衰の始まる位置 (minD/maxD) を必ず 1 点として置き、そこから先は等比に刻む
+// (均等刻みだと近距離の急降下が最初の 1 区間へ潰れ、近くの音の減衰が線形になる)。
+// X3DAudio は距離の狭義単調増加と先頭 0.0 / 末尾 1.0 を要求するので、t0 は [1e-3, 0.5] にクランプする。
 inline int BuildRolloffCurve(int rolloff, float minDistance, float maxDistance, AudioCurvePoint* out,
                              int maxPoints)
 {
@@ -108,10 +104,8 @@ inline int BuildRolloffCurve(int rolloff, float minDistance, float maxDistance, 
 
 // ---- ドップラー用の速度推定 -------------------------------------------------
 //
-// **フレームではなく tick でサンプリングする**のが要点。sim は 60Hz でしか進まないのに
-// Runtime は vsync 無効で数千 fps 回るため、フレーム差分を取ると「位置は前 tick のまま・
-// dt だけ極小」になって速度が発散/ノイズ化する。tick 差分なら 60fps でも 6500fps でも
-// 厳密に同じ値が出るし、1 フレームで複数 tick 進む追いつきフレームでも正しい。
+// ★フレームではなく tick でサンプリングする。フレーム差分だと高 fps で「位置は前 tick のまま・
+//   dt だけ極小」になり速度が発散する。tick 差分なら fps に依らず同じ値が出る
 
 struct VelocitySample {
     AudioVec3 position;  // 最後にサンプルした位置
@@ -120,10 +114,9 @@ struct VelocitySample {
     bool valid = false;  // false = 初回 (速度 0 で立ち上げる)
 };
 
-// 1 tick でこれ以上動いたら瞬間移動 (SetLocalPosition / Instantiate / LoadScene) とみなして
-// 速度を 0 に落とす。入れないとテレポートの度にピッチが飛ぶ
+// 1 tick でこれ以上動いたら瞬間移動とみなして速度を 0 に落とす (テレポートの度にピッチが飛ぶのを防ぐ)
 inline constexpr float kTeleportMetersPerTick = 5.0f;
-// 速度平滑化の半減期 (tick)。**整数 tick 基準**なので実フレームレートに依存しない
+// 速度平滑化の半減期 (tick)。整数 tick 基準なので実フレームレートに依存しない
 inline constexpr float kVelocityHalfLifeTicks = 3.0f;
 
 inline void UpdateVelocitySample(VelocitySample& s, const AudioVec3& pos, uint64_t tick,

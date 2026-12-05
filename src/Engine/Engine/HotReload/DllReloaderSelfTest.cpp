@@ -14,9 +14,8 @@
 namespace mye {
 namespace {
 
-// 指定のアクセス/share でファイルを握る RAII。テストの「相手プロセスのハンドル」役 —
-// 共有検査はプロセス内のハンドル同士でも同じ規則で働くので、実プロセスを 2 個
-// 立てなくても衝突の再現になる
+// 指定のアクセス/share でファイルを握る RAII。「相手プロセスのハンドル」役
+// (共有検査はプロセス内のハンドル同士でも同じ規則で働く)
 class HandleHolder
 {
 public:
@@ -82,9 +81,8 @@ bool RunDllReloaderSelfTest()
     }
 
     // ---- 3. 書き手 (share 全許可) ----
-    // ★「プローブの share を全部許す」雑な直しへの回帰防止。共有検査は双方向なので、
-    //   相手が譲っていても「こちらが FILE_SHARE_WRITE を許さない」ことで書き手は弾ける —
-    //   その方向が生きていることを固定する
+    // ★「プローブの share を全部許す」直しへの回帰防止。こちらが FILE_SHARE_WRITE を
+    //   許さないことで書き手を弾く方向が生きていることを固定する
     {
         HandleHolder w(filePath, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE);
         check(w.Valid(), "書き手 (share 全許可) を握れる");
@@ -93,8 +91,7 @@ bool RunDllReloaderSelfTest()
     }
 
     // ---- 4. 読み手 (share_read) — 本バグの回帰テスト ----
-    // net_verify case A/D のフレーク: もう片方のエンジンプロセスのプローブ /
-    // CopyFile のソース読みと共存できること (排他オープンにするとここで衝突する)
+    // もう片方のエンジンプロセスのプローブ / CopyFile のソース読みと共存できること
     {
         HandleHolder r(filePath, GENERIC_READ, FILE_SHARE_READ);
         check(r.Valid(), "読み手 (share_read) を握れる");
@@ -110,8 +107,7 @@ bool RunDllReloaderSelfTest()
         const unsigned long err = DllReloader::WaitUntilWritable(missing, 2000);
         const uint64_t elapsed = GetTickCount64() - t0;
         check(err == ERROR_FILE_NOT_FOUND, "不在は ERROR_FILE_NOT_FOUND");
-        // 健全な実装は 1ms 未満で返る。上限だけ主張する (下限のタイミング assert は
-        // フレークの温床なのでしない)
+        // 上限だけ主張する (下限のタイミング assert はフレークの温床)
         check(elapsed < 500, "不在ではタイムアウトまで粘らない");
     }
 
@@ -123,11 +119,9 @@ bool RunDllReloaderSelfTest()
     }
 
     // ---- 7. ロードできない DLL は「ファイルが変わるまで」再試行しない (M70e) ----
-    // 契約の理由は DllReloader.cpp の TryCopyAndLoad。ここでは PE ですらない
-    // ファイルを DLL として渡して LoadModule を確実に失敗させ、DllReloader 側の契約
-    // (時刻を記録 / Version を進めない / 棚を残さない / 書き直されたら再試行) を固定する。
-    // 失敗の理由 (LoadLibrary 失敗 / 版不一致 / export 不在) は DllReloader から見れば
-    // 同じ false なので、いちばん作りやすい壊れ方で代表させてよい
+    // PE ですらないファイルを渡して LoadModule を確実に失敗させ、契約 (時刻を記録 /
+    // Version を進めない / 棚を残さない / 書き直されたら再試行) を固定する。
+    // 契約の理由は DllReloader.cpp の TryCopyAndLoad
     {
         const std::filesystem::path hotRoot = tempDir / L"mye_dllreloader_selftest_hot";
         const std::filesystem::path bogusDll = tempDir / L"mye_dllreloader_selftest_bogus.dll";
@@ -185,13 +179,11 @@ bool RunDllReloaderSelfTest()
         const uint64_t tried = reloader.LastTriedWriteTime();
         check(tried != 0, "失敗した DLL の書き込み時刻を記録する");
 
-        // 同じファイルのまま Update() → 再試行しない (直後の Update はまだ 1 度も
-        // ポーリングしていないので間引きに掛からず、確実に mtime 比較まで進む)
+        // 同じファイルのまま Update() → 再試行しない (直後の Update は間引きに掛からない)
         check(!reloader.Update(), "同じ mtime のままでは Update() が再試行しない");
         check(reloader.Version() == 0 && shelfCount() == 0, "再試行しないので棚も版も動かない");
 
-        // 書き直す → 次のポーリングで再試行する (そして再び失敗する)。ポーリング間隔
-        // (500ms) を跨ぐために待つ。下限のタイミングではなく「跨げば動く」だけを主張する
+        // 書き直す → ポーリング間隔 (500ms) を跨いだ次の Update で再試行する (そして再び失敗する)
         check(writeBogus("still not a PE image"), "壊れた DLL を書き直せる");
         check(bumpWriteTime(tried), "書き直した DLL の mtime を進められる");
         Sleep(600);

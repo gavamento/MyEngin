@@ -4,12 +4,10 @@
 //                                          子構成込みのウィジェット（Toggle / Slider / Scroll / Dropdown）を組み立てる
 //====================================================================================
 #pragma once
-// Create > UI > Toggle / Slider (M75f) / Scrollbar / Scroll View / Dropdown (M75g) が作る子構成の**正本**。
-// エディタの生成メニュー / --ui-demo / UISelfTest のプレハブ往復がこの 1 本を通る — 構成を 2 か所に書くと、
-// EntityRef (graphic / fillRect / handleRect / targetGraphic / content / templateRect ...) の張り方が片方だけずれる。
-// 形は Unity の既定のウィジェットに合わせ、寸法だけこのエンジンの既定 (Create > UI の 160x40) に寄せた。
-// 根は中央アンカー・中央 pivot (AddUnityStyleRect と同じ)。どれも CreateGameObjectTracked で作る
-// (Undo の同一性キーとプレハブ化に fileId が要る)
+// Create > UI > Toggle / Slider (M75f) / Scrollbar / Scroll View / Dropdown (M75g) が作る子構成の正本。
+// エディタの生成メニュー / --ui-demo / UISelfTest のプレハブ往復がこの 1 本を通る (EntityRef の張り方を 2 か所に書かない)。
+// 形は Unity の既定のウィジェット、寸法は Create > UI の 160x40。根は中央アンカー・中央 pivot。
+// ★どれも CreateGameObjectTracked で作る (Undo の同一性キーとプレハブ化に fileId が要る)
 #include "Engine/Engine/Scene/GameObject.h"
 
 namespace mye {

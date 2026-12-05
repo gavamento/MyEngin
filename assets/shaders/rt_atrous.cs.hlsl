@@ -1,12 +1,10 @@
 // M46e: SVGF 第 3 段 — エッジ停止 A-Trous ウェーブレットフィルタ。
-// 5x5 の B3 スプライン (1,4,6,4,1)/16 を刻み幅 1,2,4 と倍化しながら複数回掛けることで、
-// タップ数を増やさずに広い範囲を均す。エッジ停止は深度 (カメラ距離) / 法線 / 輝度の 3 つ。
-//
-// 入力・出力とも rgb = GI 色 / a = 分散。分散は重みの 2 乗で畳んで (w² を掛けて sumW² で割る)
-// 「均したぶんノイズが減った」ことを次の反復へ伝える = 反復ごとにエッジ停止が厳しくなる。
-// 輝度重みに使う分散は 3x3 ガウシアンで前処理する (分散自体のノイズで重みが暴れないように)。
+// 5x5 の B3 スプライン (1,4,6,4,1)/16 を刻み幅 1,2,4 と倍化しながら複数回掛ける。
+// エッジ停止は深度 (カメラ距離) / 法線 / 輝度の 3 つ。
+// 入力・出力とも rgb = GI 色 / a = 分散。分散は重みの 2 乗で畳む (反復ごとにエッジ停止が厳しくなる)。
+// 輝度重みに使う分散は 3x3 ガウシアンで前処理する
 
-// C++ の kRtAtrousRadius と一致検査される (tools/check_rules.ps1 規則 9)
+// C++ の kRtAtrousRadius と同値 (規則 9 が照合)
 #define MYE_RT_ATROUS_RADIUS 2
 
 cbuffer RtAtrousCB : register(b2)
@@ -31,8 +29,7 @@ float RtLuminance(float3 c)
     return dot(c, float3(0.2126f, 0.7152f, 0.0722f));
 }
 
-// 深度 (カメラ距離) の重み。真の深度勾配を持たないので「タップが遠いほど許容を広げる」
-// 相対差で近似する (でないと斜めの床が刻み幅を上げた瞬間にぼけなくなる)
+// 深度 (カメラ距離) の重み。真の深度勾配を持たないので「タップが遠いほど許容を広げる」相対差で近似する
 float RtAtrousDepthWeight(float zc, float zq, float tapDist, float sigma)
 {
     const float tol = sigma * max(zc, 1e-3f) * max(tapDist, 1.0f);
@@ -45,8 +42,7 @@ float RtAtrousNormalWeight(float3 nc, float3 nq, float power)
     return pow(max(dot(nc, nq), 0.0f), power);
 }
 
-// 輝度の重み。推定標準偏差でスケールするので、ノイズが乗っている間は緩く
-// (よくぼける)、収束すると厳しく (エッジが残る)
+// 輝度の重み。推定標準偏差でスケールする (ノイズが乗っている間は緩く、収束すると厳しく)
 float RtAtrousLumaWeight(float lc, float lq, float variance, float sigma)
 {
     return exp(-abs(lc - lq) / (sigma * sqrt(max(variance, 0.0f)) + 1e-4f));

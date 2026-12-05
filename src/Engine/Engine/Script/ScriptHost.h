@@ -23,7 +23,7 @@ class ComputeService;
 }
 
 // MyeScriptField (DLL 側の 1 フィールド) → FieldDesc (エンジン側のリフレクション)。
-// 名前・型・オフセットに加えて **v16 の表示メタデータ (displayName / rangeMin / rangeMax)**
+// 名前・型・オフセットに加えて v16 の表示メタデータ (displayName / rangeMin / rangeMax)
 // を写す (M70d)。文字列は永続コピーになる。
 // ★公開しているのは SchemaSelfTest から直接叩いて検査するため — 変換規則が
 //   LoadModule の中に埋まっていると、DLL を実際にロードしないと確かめられなくなる
@@ -102,23 +102,19 @@ public:
     // v27: BT の ABI の引き先と、C++ タスクの登録先 (bt->Tasks())。読み込み済みの DLL のタスクもここで渡す。起動時に 1 回
     void SetBehaviorTree(BehaviorTreeSystem* bt, const ControllerLibrary* controllers);
 
-    // v29 (M91e): Compute.ForEach の引き先。読み込み済みの DLL のカーネル表と宣言表、kernelDir 直下の *.kernel.hlsl の
-    // 検査結果をここで渡す。以後は DLL を読み込むたび (ホットリロード含む) に、モジュールと同じ世代の表へ丸ごと差し替える。
-    // DLL・ComputeService のどちらが先に用意されてもよい。起動時に 1 回 (kernelDir が空ならソースの走査はしない)
+    // v29 (M91e): Compute.ForEach の引き先。読み込み済みの DLL のカーネル表・宣言表と kernelDir 直下の *.kernel.hlsl の
+    // 検査結果を渡し、以後は DLL を読み込むたび (ホットリロード含む) に同じ世代の表へ丸ごと差し替える。
+    // DLL・ComputeService のどちらが先でもよい。起動時に 1 回 (kernelDir が空ならソースの走査はしない)
     void SetComputeService(compute::ComputeService* service, const std::wstring& kernelDir);
 
-    // v14 (M59k): 今 tick の接触列を繋ぐ / 外す。**毎 tick 呼ぶ** —
-    // TickRunner が tick 頭で nullptr、物理 Update の直後に実体を渡す。
-    // これで GetContactInfo が読めるのは「今 tick の物理が書いた列」だけになる
-    // (理由は EngineApiTable.h の contacts のコメント)
+    // v14 (M59k): 今 tick の接触列を繋ぐ / 外す。毎 tick 呼ぶ (tick 頭で nullptr、物理 Update の直後に実体)。
+    // 理由は EngineApiTable.h の contacts
     void SetTickContacts(const std::vector<SolidContact>* contacts) { apiCtx_.contacts = contacts; }
 
     // シーン遷移 (M19.4): Start 済み記録をクリアして新シーンのエンティティで Start を再実行させる
     void ClearStarted() { started_.clear(); }
-    // sim スナップショット (M52d): Start 済み記録は sim 状態 (戻し忘れると復元後の
-    // エンティティで Start が再実行される / されない が食い違う)。**SimSnapshot 専用**。
-    // ★`std::set` なので**走査順そのものが決定論** (書き出し側で整列しなくてよい)。
-    //   unordered_set に戻すなら書き出し側で昇順に整列すること
+    // sim スナップショット (M52d): Start 済み記録は sim 状態。SimSnapshot 専用。
+    // ★std::set なので走査順が決定論。unordered_set に戻すなら書き出し側で昇順に整列する
     std::set<ScriptStartedKey>& StartedForSnapshot() { return started_; }
 
     // この ECS コンポーネント型が C++ スクリプト (GameLogic.dll の REGISTER_SCRIPT) か。インスペクターの Compute 欄の出し分け用

@@ -3,7 +3,7 @@
 
 #include "common.hlsli" // PerturbNormal (M17.3)
 
-// RenderTypes.h の mye::kMaxBones と必ず一致させること (check_rules.ps1 規則 9 が検査)
+// RenderTypes.h の mye::kMaxBones と同値 (規則 9 が照合)
 #define MYE_MAX_BONES 128
 
 cbuffer PerFrame : register(b0)
@@ -38,10 +38,8 @@ cbuffer BonePalette : register(b3)
 };
 
 // M55c: 画面速度 (GBuffer RT4) 用。詳細は deferred_gbuffer.hlsl と同じ。
-// ★v1 制限: **前フレームのボーンパレットを持っていない** ので、前フレーム位置は
-//   「今フレームのスキニング済みローカル座標 × 前フレームの world」で作る。
-//   カメラの動きとエンティティ自体の移動は正確に出るが、**ボーン変形ぶんの速度は 0**。
-//   (計画の言う「スキンメッシュはカメラのみ再投影へ縮退」の実体がこれ)
+// v1 制限: 前フレームのボーンパレットを持たないので、前フレーム位置は「今フレームのスキニング済み
+// ローカル座標 × 前フレームの world」で作る = ボーン変形ぶんの速度は 0
 cbuffer VelocityParams : register(b4)
 {
     float4x4 gPrevViewProj;

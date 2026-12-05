@@ -18,7 +18,7 @@ namespace uiinteract {
 namespace {
 
 // 全 active UIElement を走査する共通形。ワールド追従 UI の射影コンテキストは
-// **sim レーン用の決定論構築** (BuildSimWorldContext) を 1 回だけ組んで使い回す。
+// sim レーン用の決定論構築 (BuildSimWorldContext) を 1 回だけ組んで使い回す。
 // M75e: 自動レイアウトのメモも走査 1 回ぶん共有する (結果は変えない。World はこの間書き換えない)
 template <typename F>
 void ForEachUiElement(World& world, int canvasW, int canvasH, F&& fn)
@@ -70,8 +70,7 @@ EntityID HitTest(World& world, int canvasW, int canvasH, float pointX, float poi
                          const float x = pointX / cv.scale;
                          const float y = pointY / cv.scale;
                          if (!res.hasXform) {
-                             // 可視矩形 (祖先クリップ適用済み) で判定 — 見えない部分には当たらない
-                             // (ResolveVisibleRect と同じ式)
+                             // 可視矩形 (祖先クリップ適用済み) で判定 (ResolveVisibleRect と同じ式)
                              const auto vis = uilayout::Intersect(
                                  res.rect,
                                  uilayout::ResolveClipRect(world, e, canvasW, canvasH, wc,
@@ -81,9 +80,8 @@ EntityID HitTest(World& world, int canvasW, int canvasH, float pointX, float poi
                                  return;
                              }
                          } else {
-                             // 回転/スケール (M75a): 点を要素のフレームへ逆変換して軸平行矩形で
-                             // 判定する (Unity と同じ)。クリップは祖先の AABB で近似 — 描画側の
-                             // シザーも同じ AABB なので「見えているのに押せない」は起きない
+                             // 回転/スケール (M75a): 点を要素のフレームへ逆変換して軸平行矩形で判定する。
+                             // クリップは祖先の AABB で近似 (描画側のシザーと同じ AABB)
                              const auto clip = uilayout::ResolveClipRect(world, e, canvasW,
                                                                          canvasH, wc, &scratch);
                              if (clip.w <= 0.0f || clip.h <= 0.0f || x < clip.x
@@ -139,15 +137,13 @@ EntityID FindNextFocus(World& world, int canvasW, int canvasH, EntityID current,
         if (uiwidgets::IsUiHidden(world, e) || !uiwidgets::IsInModalScope(world, e)) {
             return;
         }
-        // 祖先クリップで完全に隠れた要素は候補から外す
-        // (スクロール範囲外の項目へ飛ばない)
+        // 祖先クリップで完全に隠れた要素は候補から外す (スクロール範囲外の項目へ飛ばない)
         const auto vis = uilayout::ResolveVisibleRect(world, e, canvasW, canvasH, wc, &scratch);
         if (vis.w <= 0.0f || vis.h <= 0.0f) {
             return;
         }
         const auto rect = uilayout::ResolveRect(world, e, canvasW, canvasH, wc, &scratch);
-        // M75c: 候補の比較は既定キャンバス座標で行う (キャンバスごとに単位が
-        // 違うので、そのままでは別キャンバスの要素と距離を比べられない)。
+        // M75c: 候補の比較は既定キャンバス座標で行う (キャンバスごとに単位が違う)。
         // Canvas の無い要素は 1.0f を掛ける = ビット恒等
         const float toDefault = uilayout::CanvasOf(world, e, canvasW, canvasH).scale;
         uinav::NavRect r;
@@ -204,10 +200,8 @@ EntityID FindNextFocus(World& world, int canvasW, int canvasH, EntityID current,
         return kNullEntity; // 候補が 1 つも無い = フォーカスは持てない
     }
     if (!haveCur) {
-        // ★フォーカス不在 (または現フォーカスが消えた) からの入りぐち。
-        //   「最初の候補」= 走査順の先頭ではなく **entity.index 最小** にする —
-        //   アーキタイプの走査順は構造変更で入れ替わりうるので、そこに依存すると
-        //   「同じシーンなのに実行ごとに最初のフォーカスが違う」ことが起こりうる
+        // ★フォーカス不在 (または現フォーカスが消えた) からの入りぐち。「最初の候補」は走査順の先頭ではなく
+        //   entity.index 最小にする (アーキタイプの走査順は構造変更で入れ替わりうる)
         EntityID first = ids[0];
         for (const EntityID e : ids) {
             if (e.index < first.index) {
@@ -269,8 +263,7 @@ void Evaluate(World& world, const InputSnapshot& in, const InputSnapshot& prevIn
     TickEvents localEvents;
     TickEvents& ev = (events != nullptr) ? *events : localEvents;
     ev = TickEvents{};
-    // clicked / changed は 1 tick だけ立つ値。ここで必ず落とす (立てるのは下の「離した」判定と
-    // M75f 以降のウィジェット更新だけ)
+    // clicked / changed は 1 tick だけ立つ値。ここで必ず落とす
     state.clicked = kNullEntity;
     state.changed = kNullEntity;
 
@@ -328,7 +321,7 @@ void Evaluate(World& world, const InputSnapshot& in, const InputSnapshot& prevIn
     if (down) {
         if (state.pressed == kNullEntity) {
             // 押した瞬間に掴む (以後、離すまで移らない)。
-            // M75f: 操作できない Selectable は**押下を吸うが掴まない** (下の要素にも渡らない)
+            // M75f: 操作できない Selectable は押下を吸うが掴まない (下の要素にも渡らない)
             const EntityID grab =
                 (uiwidgets::IsWidgetRoot(world, under) && !uiwidgets::IsInteractable(world, under))
                 ? kNullEntity : under;
@@ -340,9 +333,8 @@ void Evaluate(World& world, const InputSnapshot& in, const InputSnapshot& prevIn
             state.dragging = 0;
             if (grab != kNullEntity) {
                 ev.pressBegan = grab;
-                // M75f: 押したウィジェットがフォーカスを取る (Unity の Selectable.OnPointerDown)。
-                // 旧来の要素と Navigation なしのウィジェットは取らない = M75e 以前の動きのまま。
-                // 空き地を押してもフォーカスは外さない (Unity は外す — 既存のシーンの挙動を変えないため)
+                // M75f: 押したウィジェットがフォーカスを取る。旧来の要素と Navigation なしのウィジェットは
+                // 取らない。空き地を押してもフォーカスは外さない (既存のシーンの挙動を変えないため)
                 if (uiwidgets::IsWidgetRoot(world, grab) && uiwidgets::IsFocusCandidate(world, grab)) {
                     state.focused = grab;
                 }
@@ -363,8 +355,7 @@ void Evaluate(World& world, const InputSnapshot& in, const InputSnapshot& prevIn
             }
         }
     } else if (state.pressed != kNullEntity) {
-        // 離した。**掴んだ要素の上で離したときだけ** click (Unity 意味論) —
-        // 押してから外へドラッグして離す操作は取り消しになる。
+        // 離した。掴んだ要素の上で離したときだけ click (外へドラッグして離す操作は取り消し)。
         // M75g: ScrollRect が引き取ったドラッグはクリックにしない
         const bool scrollDrag = state.dragging != 0
             && world.GetComponent<UIScrollRectComponent>(state.pressed) != nullptr;
@@ -392,9 +383,8 @@ void Evaluate(World& world, const InputSnapshot& in, const InputSnapshot& prevIn
             dir = uinav::kNavRight;
         }
         if (dir >= 0) {
-            // M75f: フォーカス中の Slider は向きの軸の入力を値の変更として受ける (Unity の Slider.OnMove)。
-            // 自動ナビなら常に受け、それ以外のモードはその向きに行き先が無いときだけ受ける。
-            // M75g: Scrollbar も同じ (Unity の Scrollbar.OnMove / FindSelectableOn* の上書きが Slider と同じ)
+            // M75f: フォーカス中の Slider (M75g: Scrollbar も) は向きの軸の入力を値の変更として受ける。
+            // 自動ナビなら常に受け、それ以外のモードはその向きに行き先が無いときだけ受ける
             const EntityID current = state.focused;
             if (current != kNullEntity && uiwidgets::IsInteractable(world, current)
                 && uiwidgets::TakesNavStep(world, current, dir)) {
@@ -411,9 +401,8 @@ void Evaluate(World& world, const InputSnapshot& in, const InputSnapshot& prevIn
                 state.focused = FindNextFocus(world, canvasW, canvasH, state.focused, dir);
             }
         }
-        // Submit = フォーカス中の要素を「クリックした」ことにする。マウスと同じ出口へ
-        // 合流させるのが要点 — ゲーム側の分岐を 1 本に保てる (パッドとマウスで別経路を
-        // 書かせない)。**マウスの click より後**なので同 tick で両方来たら Submit が勝つ。
+        // Submit = フォーカス中の要素を「クリックした」ことにする (マウスと同じ出口へ合流させる)。
+        // マウスの click より後なので、同 tick で両方来たら Submit が勝つ。
         // M75f: 操作できないウィジェットはクリックにしない
         if (state.focused != kNullEntity && navPressed(kActionSubmit)
             && !(uiwidgets::IsWidgetRoot(world, state.focused)
@@ -425,8 +414,7 @@ void Evaluate(World& world, const InputSnapshot& in, const InputSnapshot& prevIn
     }
 
     // ---- 生存確認 + UIElement.focused への書き戻し ----
-    // 参照先が消えている / focusable でなくなっていたら手放す (世代付き EntityID なので
-    // 破棄後の再利用は別 ID になる = ここは「本当に同じ要素か」の検査になる)。
+    // 参照先が消えていたら手放す (世代付き EntityID なので破棄後の再利用は別 ID になる)。
     // M75f: UIElement を持たないウィジェットの根 (Toggle / Slider) も対話の相手になれる。
     // M75g: ドラッグを引き取った ScrollRect も (pressed が移る先)
     const auto stillUsable = [&world](EntityID e) {
@@ -443,8 +431,8 @@ void Evaluate(World& world, const InputSnapshot& in, const InputSnapshot& prevIn
     if (!stillUsable(state.clicked)) { state.clicked = kNullEntity; }
     if (!stillUsable(state.focused)) { state.focused = kNullEntity; }
     if (!stillUsable(state.changed)) { state.changed = kNullEntity; }
-    // M75f: 操作できなくなったウィジェットはフォーカスを手放す (Unity の Selectable が interactable を
-    // 落としたときに選択を外すのと同じ)。旧来の要素は focusable を落としても手放さない (M70c のまま)
+    // M75f: 操作できなくなったウィジェットはフォーカスを手放す。
+    // 旧来の要素は focusable を落としても手放さない (M70c のまま)
     if (state.focused != kNullEntity && uiwidgets::IsWidgetRoot(world, state.focused)
         && !uiwidgets::IsInteractable(world, state.focused)) {
         state.focused = kNullEntity;
@@ -453,9 +441,8 @@ void Evaluate(World& world, const InputSnapshot& in, const InputSnapshot& prevIn
         state.dragging = 0; // 掴んだ要素が消えたらドラッグも終わる
     }
 
-    // UIElement.focused は**表示専用のミラー** (NoHash)。正本は state.focused 側で、
-    // ここは毎 tick 上書きする = スクリプトが直接書いても次の tick で戻る
-    // (書きたいときは ABI の UISetFocused を通す)
+    // UIElement.focused は表示専用のミラー (NoHash)。正本は state.focused で、ここは毎 tick 上書きする
+    // (スクリプトが直接書いても次の tick で戻る。書きたいときは ABI の UISetFocused)
     const ComponentTypeId req[] = { UIElementComponent::sTypeId };
     const EntityID focused = state.focused;
     world.ForEachArchetype(req, [&](Archetype& arch) {
@@ -466,10 +453,9 @@ void Evaluate(World& world, const InputSnapshot& in, const InputSnapshot& prevIn
         }
     });
 
-    // M75b: ドラッグ量の基準を今 tick へ進める。**必ず最後** — M75f 以降のウィジェット更新は
-    // この手前で「今 - prevSurf」を読む
-    // (M75f の Toggle / Slider は差分を読まないので uiwidgets::Update は TickRunner がこの後に呼ぶ。
-    //  差分が要る M75g の ScrollRect は、ここへ来る前に events へ積むこと)
+    // M75b: ドラッグ量の基準を今 tick へ進める。★必ず最後 (「今 - prevSurf」を読む更新はこの手前)。
+    // uiwidgets::Update は TickRunner がこの後に呼ぶ (Toggle / Slider は差分を読まない)。
+    // 差分が要るウィジェット (ScrollRect) は、ここへ来る前に events へ積むこと
     state.prevSurfX = in.mouseSurfX;
     state.prevSurfY = in.mouseSurfY;
 }

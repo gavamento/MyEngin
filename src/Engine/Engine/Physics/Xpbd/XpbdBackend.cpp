@@ -15,8 +15,7 @@
 namespace mye {
 namespace {
 
-// component の値を決定論的に矯正する (Inspector のレンジは UI の飾りでしかなく、
-// JSON / スクリプト経由では何でも入りうる。NaN や 0 割をここで堰き止める)
+// component の値を矯正する (JSON / スクリプト経由では範囲外も入りうる。0 割の堰)
 int SanitizedSegments(const RopeComponent& rope)
 {
     int segs = rope.segmentCount;
@@ -82,13 +81,12 @@ XpbdBackend::Pool BuildRopePool(World& world, EntityID e, const RopeComponent& r
 } // namespace
 
 // コンポーネントの有無と池を突き合わせる (毎 tick、PhysicsSystem::Update の先頭)。
-// ★組み直しの条件は「粒子数の不一致」**だけ**。値の一致まで見ると snapshot 復元直後の
-//   Sync が「復元された池」を壊す (復元 → 再シムのハッシュ照合が必ず割れる)。
+// ★組み直しの条件は「粒子数の不一致」だけ。値の一致まで見ると snapshot 復元直後の Sync が
+//   復元された池を壊す (復元 → 再シムのハッシュ照合が割れる)
 // ★owner.index 昇順を常に維持する (ハッシュ/blob の畳み込み順 = 決定論)
 void XpbdBackend::Sync(World& world)
 {
-    // 生きている Rope オーナーを index 昇順で収集 (アーキタイプ走査は大域順序を
-    // 保証しないので明示的に整列する — 剛体収集と同じ理由)
+    // 生きている Rope オーナーを index 昇順で収集 (アーキタイプ走査は大域順序を保証しない)
     std::vector<std::pair<EntityID, const RopeComponent*>> ropes;
     const ComponentTypeId req[] = { RopeComponent::sTypeId, LocalTransform::sTypeId };
     world.ForEachArchetype(req, [&](Archetype& arch) {

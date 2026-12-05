@@ -17,6 +17,7 @@ namespace mye {
 //   4. 吊り下げの静的伸び = compliance×m×g (解析解) / compliance=0 は伸びない
 //   5. snapshot 復元 → 再シムが同じハッシュに着地 / 振り子がエネルギーを湧かせない
 //   6. 始端ピンの追従 / Sync の生成・組み直し・破棄
+// 背景: docs/history/physics-replay.md「Physics/Xpbd/XpbdSelfTest.cpp — 解析値と許容幅の実測」
 bool RunXpbdSelfTest();
 
 } // namespace mye

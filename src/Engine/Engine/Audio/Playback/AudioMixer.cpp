@@ -18,7 +18,7 @@ using nlohmann::json;
 
 namespace {
 
-// I3DL2 プリセット名。**AudioSystem.cpp の実パラメータ表と同じ並び**でなければならない
+// I3DL2 プリセット名。AudioSystem.cpp の実パラメータ表と同じ並びでなければならない
 // (向こうに static_assert を置いて件数のズレを検出している)
 const char* const kReverbPresetNames[kReverbPresetCount] = {
     "Default", "Generic", "Room",      "SmallRoom", "MediumRoom", "LargeRoom",
@@ -145,7 +145,7 @@ uint64_t MixerLibrary::LoadFromFile(const std::wstring& path)
         return 0;
     }
     m.name = NameFromPath(path);
-    // 壊れたトポロジは**読み込み自体を拒否する** — 中途半端に適用すると
+    // 壊れたトポロジは読み込み自体を拒否する — 中途半端に適用すると
     // 「どのバスに音が流れているのか」が説明できない状態になる
     std::string err;
     if (!ValidateMixer(m, &err)) {

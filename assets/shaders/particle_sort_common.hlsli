@@ -1,13 +1,9 @@
-// M42追補: GPU alpha ソートの共有定義 (setup / lds / merge の 3 本が読む)
-//
-// ★C++ ミラー: ParticleCurves.h の kParticleSort* 定数と ParticleSort* 群。
-//   添字演算はコメント同期のみの一致 — 片方だけ直すと「重なり順だけが微妙に違う」形で
-//   静かに壊れる (絵でしか気づけない)。**変更は必ず両方同時に。**
-//   ブロック長とスレッド数の 3 本だけは check_rules.ps1 規則 9 が機械照合する。
-//
-// ★b0 は particle_gpu_common.hlsli の GpuParticleCB が占有している (setup CS は
-//   GpuParticle 構造体のためにあちらを include する) ので、ソート側は b1 に置く。
-//   3 本とも b1 で統一すること — 片方だけ番号を変えると CB が丸ごと 0 で静かに壊れる。
+// M42追補: GPU alpha ソートの共有定義 (setup / lds / merge の 3 本が読む)。
+// ★C++ ミラー: ParticleCurves.h の kParticleSort* 定数と ParticleSort* 群。添字演算に機械照合は無い
+//   (片方だけ直すと重なり順だけが静かに壊れる)。変更は必ず両方同時に。
+//   ブロック長とスレッド数の 3 本だけは規則 9 が照合する。
+// ★ソートの CB は 3 本とも b1 (b0 は particle_gpu_common.hlsli の GpuParticleCB が占有)。
+//   片方だけ番号を変えると CB が丸ごと 0 で静かに壊れる
 
 #define MYE_PARTICLE_SORT_BLOCK         2048
 #define MYE_PARTICLE_SORT_THREADS       1024
@@ -32,9 +28,8 @@ uint ParticleSortNextPow2(uint v)
     return p;
 }
 
-// 生存数 → 実際に回す範囲 (2 冪)。**実仕事量を GPU 側が決める**の正体。
-// setup が k > pad のパスへグループ数 0 を書き、merge/lds はここでスレッドを刈る。
-// C++ 側 ParticleSortPadFor と同値
+// 生存数 → 実際に回す範囲 (2 冪)。setup が k > pad のパスへグループ数 0 を書き、merge/lds はここで
+// スレッドを刈る。C++ 側 ParticleSortPadFor と同値
 uint ParticleSortPad(uint alive, uint sortCapacity)
 {
     uint pad = ParticleSortNextPow2(alive);
@@ -42,9 +37,8 @@ uint ParticleSortPad(uint alive, uint sortCapacity)
     return min(pad, sortCapacity);
 }
 
-// float を順序保存 uint へ (整数比較で float の大小がそのまま出る)。
-// IEEE754 は正値のビット列が単調増加・負値が逆順なので符号で場合分けする定番の変換。
-// 粒子位置は有限なので NaN は入らない。C++ 側 ParticleSortKeyFromViewZ と同値
+// float を順序保存 uint へ (符号で場合分けする定番の変換。粒子位置は有限なので NaN は入らない)。
+// C++ 側 ParticleSortKeyFromViewZ と同値
 uint ParticleSortKeyFromViewZ(float z)
 {
     const uint b = asuint(z);
@@ -59,8 +53,7 @@ bool ParticleSortBefore(uint keyA, uint idxA, uint keyB, uint idxB)
 }
 
 // 圧縮スレッド添字 t → 比較ペアの手前側 i (相手は i | j)。j は 2 冪。
-// 下位 (j-1) ビットはそのまま、それより上を 1 ビット押し上げて j のビットを空ける
-// = 全スレッドがちょうど 1 ペアを担当する (半分が遊ぶ i^j 方式より速い)
+// 下位 (j-1) ビットはそのまま、それより上を 1 ビット押し上げて j のビットを空ける (全スレッドが 1 ペアを担当)
 uint ParticleSortPairIndex(uint t, uint j)
 {
     return (t & (j - 1)) | ((t & ~(j - 1)) << 1);

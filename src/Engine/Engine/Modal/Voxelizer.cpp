@@ -184,11 +184,7 @@ bool VoxelizeMesh(const XMFLOAT3* pos, size_t n, const uint32_t* idx, size_t m, 
     }
 
     out = VoxelGrid{};
-    // spec §4.1 (M76b round 2 で訂正): h = L/28、origin = center - 16.5h。
-    // 奇数 (29) で割ると AABB 中心が必ず voxel 境界 (16.0) に乗り、中心対称な薄い特徴が
-    // 常に隣接 2 行に割れる (sub-02 round 1 で実測判明)。偶数 28 で割り、オフセットも
-    // 半 voxel ずらす (16.5) ことで、AABB の両端 (2.5/30.5) も中心 (16.5) も
-    // すべて「voxel の中心」に乗る = 境界ちょうどのケースが構造的に無くなる
+    // h = L/28、origin = center - 16.5h (理由は Voxelizer.h の VoxelFrame)
     const float h = longestEdge / 28.0f;
     const float cx = (mn.x + mx.x) * 0.5f;
     const float cy = (mn.y + mx.y) * 0.5f;
@@ -205,8 +201,8 @@ bool VoxelizeMesh(const XMFLOAT3* pos, size_t n, const uint32_t* idx, size_t m, 
     out.frame.origin[1] = cy - 16.5f * h;
     out.frame.origin[2] = cz - 16.5f * h;
 
-    // 三角形と重なる voxel だけを SAT で判定する (箱半径は h/2 に境界の誤検出防止マージンを足す)。
-    // spec §4.1: 保守的表面は 26-分離 (6 近傍 flood-fill で漏れない) を成立させるためのマージン
+    // 三角形と重なる voxel だけを SAT で判定する。箱半径は h/2 + マージン
+    // (保守的表面を 26-分離にして、6 近傍 flood-fill が漏れないようにする)
     const float halfBox = h * 0.5f + 1.0e-6f * h;
     const float boxHalf[3] = { halfBox, halfBox, halfBox };
     const int N = kModalVoxelN;
@@ -281,9 +277,7 @@ void FloodFillInterior(VoxelGrid& grid)
         }
     }
 
-    // 6 近傍を固定順 (-X,+X,-Y,+Y,-Z,+Z) で辿る。到達可否は探索順に依らない
-    // (最終的な visited 集合は「pad から 6-連結で届くか」だけで決まるため、
-    //  スタック/キューのどちらでも・どの順で push しても結果は同じになる)
+    // 6 近傍を固定順 (-X,+X,-Y,+Y,-Z,+Z) で辿る (到達可否そのものは探索順に依らない)
     static constexpr int kDx[6] = { -1, 1, 0, 0, 0, 0 };
     static constexpr int kDy[6] = { 0, 0, -1, 1, 0, 0 };
     static constexpr int kDz[6] = { 0, 0, 0, 0, -1, 1 };
@@ -390,8 +384,7 @@ void BuildCellSlotTable(const VoxelGrid& grid, uint16_t cellSlot[4096])
             const int64_t dz = c.z - o.z;
             const int64_t dist = dx * dx + dy * dy + dz * dz;
             if (best < 0 || dist < bestDist) {
-                // 同値は index の小さい方 (other は昇順に舐めているので、
-                // 最初に見つかった最小距離を後から同値で上書きしないことが「小さい方を残す」になる)
+                // 同値は index の小さい方 (other は昇順に舐めるので、同値で上書きしなければよい)
                 best = other;
                 bestDist = dist;
             }

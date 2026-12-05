@@ -37,8 +37,7 @@ struct MeshInstance
     row_major float4x4 world;
 };
 StructuredBuffer<MeshInstance> gInstances : register(t0); // VS 側 (PS の t0 とは独立)
-// M55c: 前フレームに実際に描いた world 行列。gInstances と**同じ添字**で引く
-// (DeferredPath が runs_ の順序どおりに同じ長さで積むので base/instId がそのまま通る)
+// M55c: 前フレームに実際に描いた world 行列。gInstances と同じ添字で引く (DeferredPath が同じ順序・長さで積む)
 StructuredBuffer<MeshInstance> gPrevInstances : register(t1); // VS 側
 // GPU オクルージョン (occlusion_cull.cs.hlsl) が詰めた「描くインスタンスの添字」。
 // gRemapPlus1 == 0 のフレームは読まない (添字は gInstanceBase + SV_InstanceID のまま = 従来と同一)

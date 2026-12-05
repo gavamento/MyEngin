@@ -1,12 +1,10 @@
 // M46b: BVH の検証用デバッグ表示。カメラからプライマリレイを 1 本撃ち、
-// トラバーサルの訪問ノード数 / ヒット法線 / インスタンス ID を可視化する。
-// 目的は (1) BLAS/TLAS 構築とレイ変換の正しさを目視で確かめること、
-// (2) cs_5_0 ソフトウェアトラバーサルの実コストを測ること。
+// トラバーサルの訪問ノード数 / ヒット法線 / インスタンス ID を可視化する
 
 #include "rt_common.hlsli"
 
-// 表示の番号 (C++ の rtdebug:: と同値。check_rules の規則 9 が照合する)。
-// この CS に届くのは一次レイを撃つ表示だけ — 他の番号は RtPasses::RenderDebug が結果バッファを Blit する
+// 表示の番号 (C++ の rtdebug:: と同値。規則 9 が照合)。この CS に届くのは一次レイを撃つ表示だけ
+// (他の番号は RtPasses::RenderDebug が結果バッファを Blit する)
 #define MYE_RT_DEBUG_BVH_HEAT 1
 #define MYE_RT_DEBUG_HIT_NORMAL 2
 #define MYE_RT_DEBUG_PRIMARY_CLASS 13
@@ -64,8 +62,7 @@ void CSMain(uint3 tid : SV_DispatchThreadID)
         if (gDebugMode == MYE_RT_DEBUG_HIT_NORMAL) {
             col = RtHitNormal(hit) * 0.5f + 0.5f;
         } else if (gDebugMode == MYE_RT_DEBUG_PRIMARY_CLASS) {
-            // M67: 一次ヒットの ReflectionClass。Material → RtInstance の配管が
-            // 通っているかを絵で確かめる唯一の口 (反射像側は 14 = rt_blit.hlsl の mode 4)
+            // M67: 一次ヒットの ReflectionClass (反射像側は 14 = rt_blit.hlsl の mode 4)
             col = RtReflClassColor(RtHitReflectionClass(hit));
         } else {
             col = IdColor(hit.inst);

@@ -29,9 +29,8 @@ cbuffer MaterialParams : register(b2)
     int3   _shadingPad;
 };
 
-// M55c: 画面速度 (GBuffer RT4) 用。b4 は GBuffer パス専用 — b0-b3 は PerFrame /
-// PerObject / MaterialParams / BonePalette が使っており、Forward 系の CB には触らない。
-// gPrevWorld は「**前フレームに実際に描いた** world」(前 tick ではない — 詳細は
+// M55c: 画面速度 (GBuffer RT4) 用。b4 は GBuffer パス専用 (b0-b3 は PerFrame / PerObject / MaterialParams /
+// BonePalette が使用中)。gPrevWorld は「前フレームに実際に描いた world」(前 tick ではない。
 // RenderSystem.h の PrevRenderWorldStore)。gVelocityValid==0 (初フレーム/リサイズ) は 0 を書く
 cbuffer VelocityParams : register(b4)
 {

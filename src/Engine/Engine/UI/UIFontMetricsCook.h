@@ -21,8 +21,8 @@ inline constexpr int32_t kCookBasePx = 32;
 
 // TTF / TTC (先頭フォント) のバイト列から表を作る。0x20..0xFFFF (サロゲート除く) のうち
 // `stbtt_FindGlyphIndex != 0` の文字だけを載せる = FontAtlas が焼ける文字と同じ集合。
-// 送り幅は **フォント単位の整数だけで** `ceil(advance × 1000 / (ascent - descent + lineGap))`
-// (ピクセル倍率は比で消える) = どの機械で cook しても同じ表になる
+// ★送り幅はフォント単位の整数だけで `ceil(advance × 1000 / (ascent - descent + lineGap))`
+//   (ピクセル倍率は比で消える) = どの機械で cook しても同じ表になる
 bool CookFontMetricsFromTtf(const std::vector<uint8_t>& fileBytes, const std::string& fontName,
                             FontMetrics& out, std::string* error = nullptr);
 

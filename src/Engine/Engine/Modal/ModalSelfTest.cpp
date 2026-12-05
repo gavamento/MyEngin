@@ -130,16 +130,15 @@ void BruteForceCellSlot(const modal::VoxelGrid& grid, uint16_t out[4096])
     }
 }
 
-// ---- sub-05: CpuModalBackend の低レベル畳み込みを独立に照合する「素朴な参照実装」 ----
-// 決定的だが sim の乱数契約とは無関係のテストデータ生成 (黄金比刻み。PCG32 を持ち出すほどの
-// ものではない — 生成される値そのものに意味は無く、単に非対称で再現可能な数列であればよい)
+// ---- CpuModalBackend の低レベル畳み込みを独立に照合する「素朴な参照実装」 ----
+// テストデータは黄金比刻みの決定的な数列 (値に意味は無い。sim の乱数契約とは無関係)
 float DeterministicFill(size_t i)
 {
     return std::fmod(static_cast<float>(i) * 0.6180339887f, 1.0f) * 2.0f - 1.0f;
 }
 
-// PyTorch の F.conv3d と同じ定義そのままの 6 重ループ (CpuModalBackend.cpp の im2col+GEMM 実装とは
-// 独立のコード)。weight は [cout,cin,k,k,k]、src/dst は [C,D,H,W] (W 最内)
+// PyTorch の F.conv3d の定義そのままの 6 重ループ (CpuModalBackend.cpp の im2col+GEMM とは独立)。
+// weight は [cout,cin,k,k,k]、src/dst は [C,D,H,W] (W 最内)
 void NaiveConv3d(const std::vector<float>& src, int cin, int d, int h, int w,
                  const std::vector<float>& weight, const std::vector<float>& bias, int cout, int k,
                  int stride, int pad, std::vector<float>& dst, int outD, int outH, int outW)
@@ -182,9 +181,8 @@ void NaiveConv3d(const std::vector<float>& src, int cin, int d, int h, int w,
     }
 }
 
-// PyTorch の F.conv_transpose3d の定義そのまま (出力位置から id=(od+pad-kd)/stride の整除性を
-// 直接判定する)。CpuModalBackend.cpp の「dilate + pad + 反転カーネル」実装とは別経路の照合になる。
-// weight は [cin,cout,k,k,k] (ConvTranspose3d の PyTorch テンソル形状そのまま)
+// PyTorch の F.conv_transpose3d の定義そのまま (出力位置から id=(od+pad-kd)/stride の整除性を判定)。
+// CpuModalBackend.cpp の「dilate + pad + 反転カーネル」とは別経路。weight は [cin,cout,k,k,k]
 void NaiveConvTranspose3d(const std::vector<float>& src, int cin, int d, int h, int w,
                           const std::vector<float>& weight, const std::vector<float>& bias,
                           int cout, int k, int stride, int pad, int outPad, std::vector<float>& dst,
@@ -275,7 +273,7 @@ bool RunModalSelfTest()
     };
 
     // ---- (1) 単位立方体: 24389 (29^3) / 中心 1 / 8 隅 0 / pad リング全 0 ----
-    // M76b round 2: h = L/28, origin = center-16.5h (spec §4.1) に訂正済み
+    // h = L/28, origin = center-16.5h (spec §4.1)
     modal::VoxelGrid cubeGrid;
     {
         std::vector<XMFLOAT3> pos;
@@ -316,9 +314,8 @@ bool RunModalSelfTest()
     }
 
     // ---- (2) 厚さ 0.001 の薄板: 厚み方向の占有 index はちょうど 1 個 ----
-    // M76b round 2: origin = center-16.5h の規約により、メッシュ自身の AABB 中心は必ず
-    // voxel 16 の**中心** (16.5) に一致する (voxel 境界には乗らない)。中心対称な薄板は
-    // この 1 voxel の中に収まるので、ここは「1 個」を厳密に要求してよい
+    // origin = center-16.5h の規約により、メッシュの AABB 中心は必ず voxel 16 の中心 (16.5) に一致する。
+    // 中心対称な薄板はこの 1 voxel の中に収まるので「1 個」を厳密に要求してよい
     {
         std::vector<XMFLOAT3> pos;
         std::vector<uint32_t> idx;
@@ -349,8 +346,7 @@ bool RunModalSelfTest()
     }
 
     // ---- (4)(5) 2:1:0.5 の AABB: h = L/28 (最長辺占有 29 voxel)、+X 面中心のセル座標 ----
-    // M76b round 2: 中心が voxel 境界に乗らなくなったので、cell はどちらも "7|8" ではなく
-    // (15, 8, 8) に一意に決まる
+    // 中心が voxel 境界に乗らないので、cell は (15, 8, 8) に一意に決まる
     modal::VoxelGrid boxGrid;
     {
         std::vector<XMFLOAT3> pos;
@@ -566,9 +562,8 @@ bool RunModalSelfTest()
     }
 
     // ---- (12) fixture.dmnet + fixture_in.mvox → 64 cell x 192 が fixture_out.bin と
-    //          max|delta| < 1e-3 で一致する (spec §5 受け入れ条件 11、「インストール済み
-    //          バックエンドに対して回す」= バックエンドを引数に取る形にして、将来の
-    //          D3d11ModalBackend も同じ関数で検査できるようにしてある) ----
+    //          max|delta| < 1e-3 で一致する (spec §5 受け入れ条件 11。バックエンドを引数に取るので
+    //          将来の D3d11ModalBackend も同じ関数で検査できる) ----
     {
         const std::wstring repoRoot = FindEngineRepoRoot();
         const std::wstring fixtureDir = repoRoot + L"\\tests\\deepmodal\\";
@@ -577,11 +572,9 @@ bool RunModalSelfTest()
         const bool loaded = LoadDmNet(fixtureDir + L"fixture.dmnet", net, &err);
         check(loaded, ("fixture.dmnet loads and passes the weightsHash check (" + err + ")").c_str());
         if (loaded) {
-            // reviewer round 1 指摘 4: 帯域中心の「ドリフト検知」テスト (ModalSynthSelfTest.cpp) が
-            // MelBandCenters() と同じ式を同じファイルに書き写して比較するだけで、本来守るべき
-            // C++ ⇄ Python の食い違いを検出できていなかった。ここは Python (compact.py/export.py)
-            // が実際に焼いた .dmnet の bandCenterHz[32] と C++ の MelBandCenters() を照合する —
-            // fixture はロードしていたのに一度もこの値を見ていなかった
+            // Python (compact.py/export.py) が実際に焼いた .dmnet の bandCenterHz[32] と C++ の
+            // MelBandCenters() を照合する。★ModalSynthSelfTest の同名テストは同じ式の書き写しとの比較なので、
+            //   C++ ⇄ Python の食い違いを検出できるのはここだけ
             float centers[kModalBands];
             MelBandCenters(centers);
             float maxDiff = 0.0f;
@@ -604,9 +597,7 @@ bool RunModalSelfTest()
             check(expectedBytes.size() == 64 * (4 + static_cast<size_t>(kModalChannels) * 4),
                   "fixture_out.bin has the expected size (64 cells x (index + 192 float32))");
 
-            // インストール済みバックエンド (このサブでは CpuModalBackend) に対して回す。
-            // 将来 D3d11ModalBackend を差し込んでもこの関数をもう一度呼べば同じ検査になる。
-            // 戻り値は max|Δ| (呼び出し側が両経路の実測値を比較するのに使う、sub-09)
+            // インストール済みバックエンドに対して回す。戻り値は max|Δ| (両経路の実測値の比較に使う)
             auto runFixture = [&](ModalInferenceBackend& backend, const char* label) -> float {
                 std::string prepErr;
                 const bool prepared = backend.Prepare(net, &prepErr);
@@ -640,11 +631,8 @@ bool RunModalSelfTest()
                 return worst;
             };
 
-            // ---- sub-09 (M76e2): AVX2 経路とスカラー経路の両方を通す ----
-            // AVX2 対応機でも SetForceScalar(true) でスカラーへ強制できることを selftest から
-            // 確かめる (spec §5 受け入れ条件 23「両経路が腐らない」)。ハードウェアが AVX2 非対応の
-            // 機種では runFixture 呼び出し 2 本とも自動的にスカラー経路を通る (UsingAvx2() が
-            // false を返すため) — その場合でも「腐っていないか」を通す目的は達成される
+            // ---- AVX2 経路とスカラー経路の両方を通す (spec §5 受け入れ条件 23「両経路が腐らない」) ----
+            // AVX2 非対応の機種では 2 本ともスカラー経路を通る (UsingAvx2() が false)
             CpuModalBackend cpuAuto;
             const float diffAuto = runFixture(cpuAuto, "CpuModalBackend (auto)");
             check(diffAuto >= 0.0f, "CpuModalBackend (auto): fixture inference produced a result");
@@ -660,16 +648,10 @@ bool RunModalSelfTest()
                         cpuScalar.UsingAvx2() ? 1 : 0, cpuScalar.EffectiveThreadCount(),
                         static_cast<double>(diffScalar));
 
-            // ---- sub-09 round 2: スレッド数を変えても結果がビット一致する (受け入れ条件 23) ----
-            // GEMM のリダクション (K 次元) をスレッドで割らないだけでは不十分だった (round 1 の
-            // 見逃し、CpuModalBackend.cpp の ParallelSpan コメント参照) — AVX2 の 8 列ブロック
-            // (FMA = 1 回丸め) とスカラー端数 (乗算+加算 = 2 回丸め) は丸めが違うので、
-            // チャンク境界がスレッド数で動くと「どの列が AVX2 でどの列が端数か」が変わって
-            // 結果が変わりうる。**SIMD 幅 (8) で割り切れないスレッド数 (3 / 5) を含めないと
-            // 検出できない** (2 冪だけならチャンク境界が常に 8 に揃ってしまい、原理的に
-            // バグを踏まない — round 1 で実際にこれで見逃した)。CLI レベル
-            // (--modal-bake を MYE_MODAL_THREADS=1/3/4/5 で焼いて .msfm を比較) は手動検証で
-            // 別途確認済みだが、ここでは Infer() の戻り値そのものを memcmp する
+            // ---- スレッド数を変えても結果がビット一致する (受け入れ条件 23) ----
+            // ★SIMD 幅 (8) で割り切れないスレッド数 (3 / 5) を必ず含める。AVX2 の 8 列ブロック (FMA) と
+            //   スカラー端数は丸めが違い、チャンク境界がスレッド数で動くと結果が変わりうる
+            //   (2 冪だけだと境界が常に 8 に揃って検出できない)。Infer() の戻り値そのものを memcmp する
             if (gridOk) {
                 std::vector<float> baseline;
                 std::string baseErr;
@@ -813,8 +795,7 @@ bool RunModalSelfTest()
     {
         check(assetkey::SourcePathForSubAssetKey("builtin://cube").empty(),
               "SourcePathForSubAssetKey(\"builtin://cube\") is empty (not a cookable source)");
-        // resolver 未設定の selftest では guid:// も未解決 = 空 (Convex 側と同じ結果になること自体が
-        // 検査したい契約 — どちらも ParseSubAssetKey + assetguid::ResolvePath の 1 本を通る)
+        // resolver 未設定の selftest では guid:// も未解決 = 空 (Convex 側と同じ結果になることが契約)
         const std::string key = "guid://0000000000000042#mesh0#prim0";
         check(assetkey::SourcePathForSubAssetKey(key) == ConvexCookSourcePath(key),
               "SourcePathForSubAssetKey and (delegating) ConvexCookSourcePath agree");

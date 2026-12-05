@@ -14,8 +14,7 @@
 namespace mye {
 namespace {
 
-// .mcvx (ConvexColliderLibrary.cpp の AppendPod32) と同型のヘルパ。
-// フィールド単位で書く (struct をそのまま memcpy しない、Material の暗黙パディングの罠と同じ理由)
+// .mcvx (ConvexColliderLibrary.cpp の AppendPod32) と同型のヘルパ。フィールド単位で書く
 void AppendU16(std::vector<uint8_t>& buf, uint16_t v)
 {
     const uint8_t* b = reinterpret_cast<const uint8_t*>(&v);
@@ -249,8 +248,7 @@ bool ModalFeatureMapAllMaskOff(const ModalFeatureMap& map, float maskThreshold)
     if (map.validCount == 0) {
         return true; // 有効 cell が無ければどのみち鳴らない
     }
-    // ModalSynth.cpp の BuildModes 手順 3 と同じ式 (0/1 ちょうどは ln の特異点なのでわずかに
-    // 内側へ寄せる)
+    // ModalSynth.cpp の BuildModes 手順 3 と同じ式
     const float tc = std::clamp(maskThreshold, 1.0e-6f, 1.0f - 1.0e-6f);
     const float logitThreshold = std::log(tc / (1.0f - tc));
     const size_t rows = map.feat.size() / static_cast<size_t>(kModalChannels);

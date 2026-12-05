@@ -42,10 +42,8 @@ AcousticGridDesc MakeTestGrid()
     return g;
 }
 
-// L 字の 1 セル幅の廊下 (M65b の伝播テストの土台)。dimY=1 の平面迷路。
-//   腕 1: x in [2,20], z = 2   /   腕 2: x = 20, z in [2,20]
-// 廊下以外は全部壁なので、斜めで角をすり抜けることもできない。
-// (10,0,10) は廊下から完全に切り離された「壁の向こう」の代表点
+// L 字の 1 セル幅の廊下 (dimY=1 の平面迷路)。腕 1: x in [2,20], z = 2 / 腕 2: x = 20, z in [2,20]。
+// 廊下以外は全部壁。(10,0,10) は廊下から切り離された「壁の向こう」の代表点
 std::vector<uint8_t> MakeLMaze(const AcousticGridDesc& g)
 {
     std::vector<uint8_t> occ(static_cast<size_t>(g.CellCount()), 1u);
@@ -58,9 +56,8 @@ std::vector<uint8_t> MakeLMaze(const AcousticGridDesc& g)
     return occ;
 }
 
-// M65f: 流れ場テスト用の L 字迷路 (24x2x24)。MakeLMaze と同じ間取りで**廊下を 2 セル幅**に
-// してある — 粗グリッド (ratio 2) で「サブセルの過半が開」を満たすには 1 セル幅では足りず、
-// 廊下が丸ごと閉じてしまうため (これ自体が過半ルールの性質そのもの)
+// 流れ場テスト用の L 字迷路 (24x2x24)。MakeLMaze と同じ間取りで廊下を 2 セル幅にしてある
+// (粗グリッド ratio 2 の「サブセルの過半が開」は 1 セル幅だと廊下ごと閉じる)
 std::vector<uint8_t> MakeLMaze2(const AcousticGridDesc& g)
 {
     std::vector<uint8_t> occ(static_cast<size_t>(g.CellCount()), 1u);
@@ -79,9 +76,8 @@ std::vector<uint8_t> MakeLMaze2(const AcousticGridDesc& g)
     return occ;
 }
 
-// 「そのエンティティが sinceTick 以降に立てた波」の本数 (FSM テストが使う)。
-// ★単に「アクティブな波が増えたか」では検査にならない — 同じ tick に別の波が
-//   寿命で消えると増分が打ち消され、鳴っていても 0 に見える。**誰がいつ立てたか**で数える
+// 「そのエンティティが sinceTick 以降に立てた波」の本数。
+// ★アクティブな波の増分では数えない (同じ tick に別の波が寿命で消えると打ち消される)
 size_t CountWavesFrom(const AcousticField& f, EntityID who, uint64_t sinceTick)
 {
     size_t n = 0;
@@ -93,7 +89,6 @@ size_t CountWavesFrom(const AcousticField& f, EntityID who, uint64_t sinceTick)
     return n;
 }
 
-// 占有セル数を数える
 size_t CountSolid(const AcousticField& f)
 {
     size_t n = 0;
@@ -142,8 +137,7 @@ bool RunAcousticSelfTest()
         }
         check(roundTrip, "grid: cell centre round-trips back to the same cell");
 
-        // 境界は「最小角を含み、最大角を含まない」半開区間。
-        // ここを閉区間にすると最大角が dim 番目のセルへ落ちて範囲外書き込みになる
+        // 境界は半開区間 (最小角を含み、最大角を含まない)。閉区間だと最大角が範囲外書き込みになる
         int32_t bx, by, bz;
         check(acoustic::WorldToCell(g, g.minX, g.minY, g.minZ, bx, by, bz) && bx == 0 && by == 0
                   && bz == 0,
@@ -164,10 +158,8 @@ bool RunAcousticSelfTest()
     }
 
     // ---- (2) チャンファ重み ----
-    // 3 つの正準方向について「チャンファ距離 / 真の距離」を出す。完全な球ならこの 3 つが
-    // 一致するので、**ばらつきがそのまま波の角張り**になる。
-    // ★比べるのは 16/11 と sqrt(2) ではない — チャンファ距離は「真の距離の s 倍」の近似で、
-    //   s は自由に選べる。s を最適に取ったときの最大相対誤差が、この重み表の実力
+    // 3 つの正準方向の「チャンファ距離 / 真の距離」のばらつき = 波の角張り。
+    // 比べるのは最適スケール s を取ったときの最大相対誤差 (16/11 と sqrt(2) の差ではない)
     {
         const double face = 11.0 / 1.0;
         const double edge = 16.0 / std::sqrt(2.0);
@@ -178,16 +170,13 @@ bool RunAcousticSelfTest()
         const double err = std::max(hi / best - 1.0, 1.0 - lo / best);
         check(err < 0.02, "chamfer: <11,16,19> stays within 2% of a sphere at its best scale");
 
-        // ★重みを付けない BFS がどれだけ球から外れるかを並べて固定しておく。
-        //   6 近傍は菱形 (L1)、26 近傍の等コストは立方体 (L-inf) にしかならず、
-        //   どちらも 40% 級に外れる = 「音の波」には見えない。これがこの表の存在理由
+        // 重み無しの BFS (6 近傍 = 菱形 / 26 近傍等コスト = 立方体) が 40% 級に外れることも固定する
         const double diamond = 2.0 / std::sqrt(2.0);   // 6 近傍で対角へ行くと 2 歩
         const double cube = 1.0 / std::sqrt(3.0);      // 26 近傍等コストは角も 1 歩
         check(diamond - 1.0 > 0.4 && 1.0 - cube > 0.4,
               "chamfer: plain 6- and 26-neighbour BFS are 40%+ off a sphere");
 
-        // ChamferToMeters は**面方向を厳密に合わせる** (= 到達距離 [m] が軸方向でぴったり)。
-        // その代わり対角は 2.9% 長く出るが、オーサリングの分かりやすさを優先した取引
+        // ChamferToMeters は面方向を厳密に合わせる (対角は 2.9% 長く出る)
         check(acoustic::ChamferToMeters(acoustic::kFaceCost, 0.5f) == 0.5f,
               "chamfer: one face step is exactly one cell in metres");
         check(edge / face - 1.0 < 0.03,
@@ -243,8 +232,7 @@ bool RunAcousticSelfTest()
     }
 
     // ---- (5) 占有ベイク ----
-    // ★**AcousticVolume が無ければ場を張らない**のが存在ゲートの実体。
-    //   ここが崩れると既存 6 replay ペアと golden 17 枚が丸ごと動く
+    // ★AcousticVolume が無ければ場を張らない (存在ゲート)。崩れると既存の replay ペアと golden が動く
     {
         Scene scene;
         World& w = scene.GetWorld();
@@ -309,9 +297,8 @@ bool RunAcousticSelfTest()
     }
 
     // ---- (6) ハッシュの中立性 (この計画で最も重要な 1 本) ----
-    // 波が 1 本も無ければ**節ごと畳まない** = 「AcousticField を配線しただけ」で
-    // 既存シーンのワールドハッシュが 1 ビットも動かないこと。
-    // ここが崩れると .rep 版の bump が要り、既存 6 replay ペアが全部録り直しになる
+    // 波が 1 本も無ければ節ごと畳まない = AcousticField を配線しただけでは既存シーンの
+    // ワールドハッシュが動かない。崩れると .rep 版の bump と全 replay ペアの録り直しになる
     {
         Scene scene;
         GameObject a = scene.CreateGameObjectTracked("Alpha");
@@ -352,11 +339,9 @@ bool RunAcousticSelfTest()
     }
 
     // ---- (8) 迷路の伝播: 壁を貫通せず、角を回り込む ----
-    // L 字の 1 セル幅の廊下。原点 (2,0,2) から角 (20,0,2) を経て (20,0,20) へ。
-    // 経路は 34 面ステップ + 角の斜め 1 歩 = 34*11 + 16 = 390。
-    // ★**斜めの角抜けを許している**ことをここで固定する — 凸角を 22 ではなく 16 で
-    //   曲がれる。もし空間が空いていれば通る 18 斜めステップ = 288 より**長い**
-    //   という大小関係が「回り込んだ (直進していない)」証拠
+    // L 字の 1 セル幅の廊下。原点 (2,0,2) → 角 (20,0,2) → (20,0,20)。経路 = 34*11 + 16 = 390。
+    // ★斜めの角抜けを許す (凸角を 16 で曲がる) ことも固定する。空間が空いていれば通る
+    //   18 斜めステップ = 288 より長いことが「回り込んだ」証拠
     {
         AcousticField field;
         AcousticGridDesc g;
@@ -413,10 +398,7 @@ bool RunAcousticSelfTest()
     }
 
     // ---- (8b) 軸平行な 1 セル厚の壁は漏らさない ----
-    // ★これが企画 §3-1 の「壁を貫通しない」の本体。斜めの角抜けを許しているので
-    //   「斜め 1 セル厚の壁」は理屈のうえでは漏れるが、壁は box で組む前提
-    //   (= ボクセル化すると必ず軸平行で 1 セル以上の厚みになる) なので起きない。
-    //   塞ぐなら「斜め移動は面隣接の中間セルが 1 つでも開いていること」を条件に足す
+    // 「壁を貫通しない」の本体。斜め 1 セル厚の壁は漏れうるが、壁は box で組む前提なので起きない
     {
         AcousticField field;
         AcousticGridDesc g;
@@ -447,7 +429,7 @@ bool RunAcousticSelfTest()
 
     // ---- (9) ★引き直しの同値性 (この計画で最も重要な不変条件) ----
     // 「増分で ring 0→20 まで育てた場」と「Invalidate() 後に引き直した場」が
-    // memcmp で同一。ここが割れると **リプレイは通るのに巻き戻しでだけ割れる**
+    // memcmp で同一。ここが割れると リプレイは通るのに巻き戻しでだけ割れる
     {
         AcousticField field;
         AcousticGridDesc g;
@@ -512,14 +494,14 @@ bool RunAcousticSelfTest()
         check(field.Waves()[0].bornTick == survivorTick,
               "slots: the refused emit left every existing wave untouched");
 
-        // 途中のスロットが空くと、次の Emit はその**最小 index** を取る
+        // 途中のスロットが空くと、次の Emit はその最小 index を取る
         field.WavesForSnapshot()[4] = AcousticField::Wave{};
         check(field.Emit(fake(42), wx, wy, wz, 1.0f, 1.0f, 0, 1, 100)
                   && field.Waves()[4].source == fake(42),
               "slots: the freed slot 4 is the one reused (lowest free index wins)");
 
-        // ★敵の声 (agentPriority = World) だけは満杯でも立つ (2026-09-14、三校)。
-        //   追い出すのは AgentBrain を持たない発音元のうち bornTick が最小の波
+        // ★敵の声 (agentPriority = World) だけは満杯でも立つ。追い出すのは AgentBrain を持たない
+        //   発音元のうち bornTick 最小の波
         GameObject agent = scene.CreateGameObjectTracked("SlotAgent");
         agent.AddComponent<AgentBrainComponent>();
         w.ApplyStructuralChanges();
@@ -583,11 +565,9 @@ bool RunAcousticSelfTest()
               "energy: a pure function of the integer chamfer distance");
     }
 
-    // ---- (13) 床材が発音を決める (M65c)。**出荷している .physmat.json をそのまま読む** ----
-    // ★インラインの PhysMat を組んで比べても意味が無い — ここで守りたいのは
-    //   「企画 3-4 の表どおりの資産が入っていること」であって式ではない。
-    //   資産の値は sim ハッシュに載らないので、壊れても replay_verify は無反応になる =
-    //   このテストが唯一の防波堤
+    // ---- (13) 床材が発音を決める (M65c)。出荷している .physmat.json をそのまま読む ----
+    // ★インラインの PhysMat では比べない — 守るのは「表どおりの資産が入っていること」。
+    //   資産の値は sim ハッシュに載らず replay_verify は無反応 = このテストが唯一の防波堤
     {
         const std::wstring root = FindAssetsRoot();
         static const wchar_t* const kNames[6] = { L"carpet", L"wood",  L"gravel",
@@ -632,8 +612,7 @@ bool RunAcousticSelfTest()
     }
 
     // ---- (14) 到達距離 [m] -> maxRing は整数の純関数 (切り捨て) ----
-    // ★float が整数へ落ちる境界はここ 1 箇所しかない。切り捨てが切り上げに変わると
-    //   全材質の到達セルが 1 リングぶんずれる (絵では気づけない種類の変化)
+    // ★float が整数へ落ちる境界はここ 1 箇所。切り上げに変わると全材質の到達セルが 1 リングずれる
     {
         AcousticField field;
         const AcousticGridDesc g = MakeTestGrid(); // 8x4x8 / 0.5m
@@ -646,15 +625,15 @@ bool RunAcousticSelfTest()
         check(field.Emit(EntityID{ 1, 1 }, wx, wy, wz, 0.12f, 3.0f, 0, 1, 0)
                   && field.Waves()[0].maxRing == 6,
               "reach: 3.0m at 0.5m cells is exactly 6 rings");
-        // 端数は**切り捨て** (3.4 / 0.5 = 6.8 -> 6)
+        // 端数は切り捨て (3.4 / 0.5 = 6.8 -> 6)
         check(field.Emit(EntityID{ 2, 1 }, wx, wy, wz, 0.12f, 3.4f, 0, 1, 0)
                   && field.Waves()[1].maxRing == 6,
               "reach: a fractional radius is floored, never rounded");
-        // 0 より大きいが 1 セルに満たない半径でも**必ず 1 リングは進む** (無音にはしない)
+        // 0 より大きいが 1 セルに満たない半径でも必ず 1 リングは進む (無音にはしない)
         check(field.Emit(EntityID{ 3, 1 }, wx, wy, wz, 0.12f, 0.2f, 0, 1, 0)
                   && field.Waves()[2].maxRing == 1,
               "reach: a sub-cell radius still emits one ring (clamped, not silenced)");
-        // 振幅 0 (= 材質未割当) は**そもそも波にならない**
+        // 振幅 0 (= 材質未割当) はそもそも波にならない
         check(!field.Emit(EntityID{ 4, 1 }, wx, wy, wz, 0.0f, 30.0f, 0, 1, 0),
               "reach: zero loudness never becomes a wave");
     }
@@ -671,7 +650,7 @@ bool RunAcousticSelfTest()
         const float g1 = acoustic::ImpactGain(1.0f);
         const float g2 = acoustic::ImpactGain(2.0f);
         check(g1 > 0.0f && g2 > g1, "impact: monotonic between threshold and reference");
-        // ★**載っているだけの接触は鳴らない**。2kg が静止している接触の力積は m*g*dt で、
+        // ★載っているだけの接触は鳴らない。2kg が静止している接触の力積は m*g*dt で、
         //   そこから静止支持ぶん (x kImpactRestingMargin) を引くと必ず負になる
         const float restingImpulse = 2.0f * 9.81f * (1.0f / 60.0f);
         const float subtracted = restingImpulse * acoustic::kImpactRestingMargin;
@@ -680,8 +659,7 @@ bool RunAcousticSelfTest()
     }
 
     // ---- (16) ★残光は描画レーン: 焼いてもワールドハッシュが動かない (M65d) ----
-    // ここが崩れると「絵のために場を書き換えたらリプレイが割れた」という、
-    // 原因の一番遠いバグになる。(6) の裏返しで、この計画のもう 1 本の柱
+    // (6) の裏返し。崩れると「絵のために場を書き換えたらリプレイが割れた」になる
     {
         Scene scene;
         GameObject a = scene.CreateGameObjectTracked("Alpha");
@@ -709,7 +687,7 @@ bool RunAcousticSelfTest()
         check(field.VisualActive() && !field.Glow().empty(),
               "glow: advancing a wave lights cells");
         const uint64_t litHash = HashWorld(w, src);
-        // 波を 4 リング進めたぶんハッシュは動いているので、**残光だけを動かして**比べる
+        // 波を 4 リング進めたぶんハッシュは動いているので、残光だけを動かして比べる
         const uint32_t serialBefore = field.VisualSerial();
         field.DecayVisual(0.5f);
         check(HashWorld(w, src) == litHash,
@@ -721,7 +699,7 @@ bool RunAcousticSelfTest()
               "glow: ResetVisual drops the buffer and bumps the serial");
     }
 
-    // ---- (16b) 解析的な波面 = 「描画だけ円」(2026-09-12) も描画レーン ----
+    // ---- (16b) 解析的な波面 = 「描画だけ円」も描画レーン ----
     // 先読み距離場は sim の距離場と同じ関数を回すので、sim が追いついた所ではビット一致する。
     // 見通しビットは直線で届くセルにだけ立ち、角を曲がった先には立たない。ハッシュは動かない
     {
@@ -791,8 +769,7 @@ bool RunAcousticSelfTest()
     }
 
     // ---- (17) 減衰は単調で必ず 0 に届く (M65d) ----
-    // ★uint8 の乗算を四捨五入にすると 255 が 255 のまま止まって**永久に消えない**。
-    //   切り捨てであることをここで固定する
+    // ★切り捨てであることを固定する (四捨五入だと 255 が 255 のまま止まって永久に消えない)
     {
         AcousticField field;
         const AcousticGridDesc g = MakeTestGrid();
@@ -826,15 +803,13 @@ bool RunAcousticSelfTest()
         check(monotonic, "decay: the afterglow is strictly monotonic downwards");
         check(!field.VisualActive() && maxGlow() == 0,
               "decay: the afterglow always reaches exactly zero");
-        // 実測 227 tick = 約 3.8 秒 — 企画 §3-5 の「記憶の地図」の長さ。
-        // ★上限に幅を持たせているのは、uint8 の切り捨てが「1 tick に最低 1 減る」を
-        //   強制するせいで 255 tick より長くはならないから (割合を変えても越えられない)
+        // ★上限に幅を持たせる: uint8 の切り捨てが「1 tick に最低 1 減る」を強制するので 255 tick は越えない
         check(ticks > 150 && ticks < 320,
               "decay: the afterglow lasts a few seconds, not forever");
     }
 
     // ---- (18) ★残光は閉セルに絶対入らない / 聞こえた所しか光らない (M65d) ----
-    // 企画 §3-1「見えている所と敵に届く所が一致する」を数値で固定する 1 本。
+    // 「見えている所と敵に届く所が一致する」を数値で固定する。
     // WriteShell を AdvanceWaveOneRing の外へ切り出すと、まずここが割れる
     {
         AcousticField field;
@@ -873,8 +848,7 @@ bool RunAcousticSelfTest()
     }
 
     // ---- (19) 残光の符号化: 逆二乗のダイナミックレンジが uint8 に載る (M65d) ----
-    // ★線形量子化にすると数メートル先が全部 0 になり、「波が遠くの壁を描く」が
-    //   絵から消える。ガンマ 1/4 (sqrt 2 回) であることをここで固定する
+    // ★ガンマ 1/4 (sqrt 2 回) を固定する。線形量子化だと数メートル先が全部 0 になる
     {
         check(acoustic::EncodeGlow(0.0f) == 0 && acoustic::EncodeGlow(-1.0f) == 0,
               "glow encode: zero and negative energy encode to zero");
@@ -904,11 +878,9 @@ bool RunAcousticSelfTest()
     }
 
     // ---- (20) ★法線押し出しが壁面で開セルを拾う (M65e) ----
-    // acoustic_common.hlsli の AcousticSample の**幾何だけ**を CPU で再現して固定する。
-    // 閉セルは波が絶対に訪れない = 残光は開セル側にしかないので、壁面をそのまま
-    // サンプルすると常に 0 = 「壁が光らない」という、絵を見ても原因の分からない不具合になる。
-    // ★シェーダ側はバイリニアで引くが、ここで固定したいのは補間ではなく
-    //   「押し出し先が隣の開セルに入るか」= 最近傍で十分 (むしろそこだけを見たい)
+    // acoustic_common.hlsli の AcousticSample の幾何だけを CPU で再現して固定する。
+    // 残光は開セル側にしかないので、壁面をそのままサンプルすると常に 0 = 壁が光らない。
+    // 見るのは「押し出し先が隣の開セルに入るか」だけ (補間ではない = 最近傍で引く)
     {
         AcousticField field;
         AcousticGridDesc g;
@@ -950,7 +922,7 @@ bool RunAcousticSelfTest()
         check(sampleAt(faceX, wy, wz, -1.0f, 0.0f, 0.0f, push) > 0u,
               "push: pushing along the normal picks up the lit open cell (this is what makes "
               "a wall face glow at all)");
-        // 押し出しが**行き過ぎない**こと: 2 セル先まで飛ぶと薄い壁の裏側を拾う
+        // 押し出しが行き過ぎないこと: 2 セル先まで飛ぶと薄い壁の裏側を拾う
         int32_t px = 0, py = 0, pz = 0;
         const bool inside = acoustic::WorldToCell(g, faceX - push, wy, wz, px, py, pz);
         check(inside && px == 7, "push: 0.75 cells lands in the adjacent cell, never two away");
@@ -960,7 +932,7 @@ bool RunAcousticSelfTest()
     }
 
     // ---- (21) 流れ場: 迷路で勾配を降りると必ず目標に着く (M65f) ----
-    // ★**壁を通り抜けないこと**と**同じ入力なら 2 回計算してビット同一**の 2 本が本体。
+    // ★壁を通り抜けないことと同じ入力なら 2 回計算してビット同一の 2 本が本体。
     //   後者は「キャッシュを持たない」判断が守られている証拠でもある
     {
         AcousticField field;
@@ -978,7 +950,7 @@ bool RunAcousticSelfTest()
 
         nav.BeginTick();
         float tx = 0.0f, ty = 0.0f, tz = 0.0f;
-        acoustic::CellToWorldCenter(g, 20, 0, 20, tx, ty, tz); // L 字の**遠い端**
+        acoustic::CellToWorldCenter(g, 20, 0, 20, tx, ty, tz); // L 字の遠い端
         const int fi = nav.BuildFlowField(tx, ty, tz);
         check(fi >= 0, "nav: a flow field can be built toward the far end of the maze");
 
@@ -1005,8 +977,7 @@ bool RunAcousticSelfTest()
         check(!leftMaze, "nav: gradient descent never walks into a wall");
         check(nav.ReachedTarget(fi, px, py, pz), "nav: gradient descent reaches the target");
         // L 字を曲がった証拠: 直線距離 (18 セル) よりずっと多くの歩数が要る
-        // 粗セル 12x12 で (1,1) -> (10,10)。**直線に飛べれば 9 斜め歩 = 18 半歩**だが、
-        // L 字を回ると 18 歩 = 36 半歩前後になる。25 はその間に置いた境
+        // 粗セル 12x12 で (1,1) -> (10,10)。直線なら 18 半歩、L 字を回ると 36 半歩前後。25 はその間の境
         check(steps > 25, "nav: the path is far longer than the straight line (it turned a corner)");
 
         // ★同じ目標なら 2 回目もビット同一 (キャッシュを持たない = 純関数である証拠)
@@ -1109,7 +1080,6 @@ bool RunAcousticSelfTest()
     }
 
     // 譲り合い: 正面から来る 2 体は index の大きいほうが横へ退く / 同じ向きの後続は譲らない。
-    // ★ソリッド Collider を併用した敵の正面衝突が永久に止まる実害から来た規則
     {
         Scene scene;
         World& w = scene.GetWorld();
@@ -1230,8 +1200,8 @@ bool RunAcousticSelfTest()
               "sanctuary: snapshot restores radius");
     }
 
-    // 入口を光で塞がれた部屋 (三校: 立てこもりは仕様)。辿れない目標は辿れる最寄りへ
-    // 差し替わり、敵は入口の手前まで来て固まらない。
+    // 入口を光で塞がれた部屋 (立てこもりは仕様)。辿れない目標は辿れる最寄りへ差し替わり、
+    // 敵は入口の手前まで来て固まらない。
     // 粗グリッド 12x1x12 (1m)。x=6 の列が壁で、z=5..6 の 2m だけが入口。光は入口の真ん中
     {
         AcousticGridDesc g;
@@ -1247,7 +1217,7 @@ bool RunAcousticSelfTest()
                 }
             }
         }
-        // ★MakeGridDesc は**中心**を原点に置く (最小角は -6m)。座標は最小角からの m で組む
+        // ★MakeGridDesc は中心を原点に置く (最小角は -6m)。座標は最小角からの m で組む
         const float ox = g.minX, oz = g.minZ;
         const float kY = g.minY + 0.5f;                            // 粗セル y=0 の中ほど
         const float kDoorX = ox + 6.5f, kDoorZ = oz + 6.0f;        // 入口の真ん中
@@ -1330,9 +1300,8 @@ bool RunAcousticSelfTest()
               "sealed door: returning to a nest inside walks to the door and resumes patrol");
     }
 
-    // 腰高の障害物 (書架・閉じた扉) の「上」を通らない (三校 2026-09-13)。
-    // ★音響グリッドは立体なので、障害物の上の空いた層は開。登りを禁じないと流れ場が上を越える
-    //   道を張り、敵は水平成分だけを受け取って側面を押し続ける (三校 stage2: 書架の前で速度 0)。
+    // 腰高の障害物 (書架・閉じた扉) の「上」を通らない。
+    // ★音響グリッドは立体なので障害物の上の層は開。登りを禁じないと流れ場が上を越える道を張る。
     // 細 24x6x24 (粗 12x3x12、1m)。粗 x=6 の列に高さ 2 層の壁を立て、最上層 (粗 y=2) は空ける
     {
         AcousticGridDesc g;
@@ -1425,7 +1394,7 @@ bool RunAcousticSelfTest()
     }
 
     // ---- (22) 敵 FSM: 5 状態の遷移と「警戒中は 1 波も出さない」(M65f) ----
-    // ★企画 §6-3 の中核。**警戒中に 1 本でも波が出ると「音を立てた代償」が消える**
+    // ★警戒中に 1 本でも波が出ると「音を立てた代償」が消える
     {
         Scene scene;
         World& w = scene.GetWorld();
@@ -1448,7 +1417,7 @@ bool RunAcousticSelfTest()
         brain->alertTicks = 5;
         brain->searchTicks = 10;
         brain->loseTicks = 4;
-        brain->emitEveryTicks = 2; // **毎 tick 近く鳴る**設定にして「鳴らない」を厳しく見る
+        brain->emitEveryTicks = 2; // 毎 tick 近く鳴る設定にして「鳴らない」を厳しく見る
         brain->emitLoudness = 0.5f;
         auto* ear = agent.AddComponent<AcousticListenerComponent>();
         ear->threshold = 0.0f;
@@ -1481,18 +1450,14 @@ bool RunAcousticSelfTest()
         step();
         check(brainOf()->state == kAgentAlert, "fsm: hearing a sound this tick enters alert");
 
-        // ★警戒のあいだ**1 本も波を立てない**。alertTicks ぶん回して数える
-        //   (emitEveryTicks=2 なので、鳴る実装ならこの区間で必ず何本か出る)
-        // ★遷移は `stateTicks >= alertTicks` なので、入った tick を 0 として
-        //   alertTicks + 1 tick 目に抜ける。**回数を数え打ちにせずループで待つ** —
-        //   数え打ちにすると閾値の意味を 1 tick 変えただけでテストが壊れる
+        // ★警戒のあいだ 1 本も波を立てない (emitEveryTicks=2 なので、鳴る実装なら必ず何本か出る)。
+        //   回数を数え打ちにせずループで待つ (閾値の意味が 1 tick 変わっただけで壊れないように)
         size_t wavesDuringAlert = 0;
         int alertSteps = 0;
         const uint64_t alertFrom = tick;
         while (brainOf()->state == kAgentAlert && alertSteps < 20) {
             step();
-            // ★**警戒のまま終わった tick だけ**数える。遷移した tick は既に追跡なので
-            //   鳴って当然 (状態遷移は発音より前に評価される)
+            // ★警戒のまま終わった tick だけ数える (遷移は発音より前に評価されるので、遷移した tick は鳴って当然)
             if (brainOf()->state == kAgentAlert) {
                 wavesDuringAlert += CountWavesFrom(field, agent.Id(), alertFrom);
             }
@@ -1533,8 +1498,7 @@ bool RunAcousticSelfTest()
     }
 
     // ---- (23) 聴覚の鏡: 自分の音は聞かない / 閾値未満は届かない (M65f) ----
-    // ★自分の音を自分で聞くと**全個体が永久に追跡状態**になる。絵では
-    //   「なぜか全員こちらを見ている」としか見えないので、ここで固定しておく
+    // ★自分の音を自分で聞くと全個体が永久に追跡状態になる (絵では原因が分からない)
     {
         Scene scene;
         World& w = scene.GetWorld();
@@ -1583,7 +1547,7 @@ bool RunAcousticSelfTest()
         }
         check(m->lastHeardTick == before, "mirror: below the threshold nothing is written");
 
-        // ★慣れた音源 (ignoreSource) の波は配られない (2026-09-13、三校)
+        // ★慣れた音源 (ignoreSource) の波は配られない
         {
             auto* cfg = w.GetComponent<AcousticListenerComponent>(who.Id());
             cfg->threshold = 0.0f;
@@ -1626,8 +1590,7 @@ bool RunAcousticSelfTest()
 
     // ---- (24) 残光パラメータの鏡 (M65h) ----
     // Sync がコンポーネント値を鏡へ写し、範囲外は消費側の既定へ倒れること。
-    // ★glowKeepPerTick / glowIntensity は描画レーンの値なので、ここが壊れても
-    //   リプレイは割れない = このセルフテストだけが検出の網
+    // ★描画レーンの値なので壊れてもリプレイは割れない = このセルフテストだけが検出の網
     {
         Scene scene;
         World& w = scene.GetWorld();
@@ -1699,7 +1662,7 @@ bool RunAcousticSelfTest()
         field.Sync(w);
         check(field.GlowAlbedoMix() == 0.0f, "tune: a negative glowAlbedoMix clamps to zero");
 
-        // 残光の間引き (2026-09-13)。既定 0 と負は 1 = 毎 tick、上限超えは上限、N は tick % N == 0 だけ
+        // 残光の間引き。既定 0 と負は 1 = 毎 tick、上限超えは上限、N は tick % N == 0 だけ
         check(field.GlowDecayEveryTicks() == 1 && field.ShouldDecayVisual(7),
               "tune: the default glowDecayEveryTicks (0) decays every tick");
         if (auto* av = w.GetComponent<AcousticVolumeComponent>(vol.Id())) {
@@ -1721,8 +1684,7 @@ bool RunAcousticSelfTest()
                   && field.ShouldDecayVisual(3) && field.ShouldDecayVisual(6),
               "tune: glowDecayEveryTicks=3 decays only on every third tick");
 
-        // 混ぜ具合は CB の z 席 (M65e で予約のまま空いていた席) で運ぶ。
-        // ★未バインドは全部 0 のまま = シェーダは分岐に入らない (w も 0)
+        // 混ぜ具合は CB の z 席で運ぶ。★未バインドは全部 0 のまま = シェーダは分岐に入らない (w も 0)
         RenderView view;
         view.acousticIntensity = 1.0f;
         view.acousticAlbedoMix = 0.25f;

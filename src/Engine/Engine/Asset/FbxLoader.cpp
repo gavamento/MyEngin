@@ -67,10 +67,8 @@ std::string StrOf(ufbx_string s)
     return std::string(s.data, s.length);
 }
 
-// ufbx_matrix (列優先 3x4 = 列ベクトル規約 v' = M*v) → 行ベクトル規約の XMFLOAT4X4 (v' = v*M)。
-// 最終行 (0,0,0,1) を補って転置するだけ = 行 i がそのまま cols[i]。
-// P0 で左手系変換は ufbx 側で完了しているので Z 反転は掛けない
-// (glTF 側 ModelLoader::FlipZMatrix は手動反転のままで規約が異なる)。
+// ufbx_matrix (列優先 3x4、列ベクトル規約) → 行ベクトル規約の XMFLOAT4X4。最終行を補って転置するだけ。
+// 左手系変換は ufbx 側で完了しているので Z 反転は掛けない (glTF 側の FlipZMatrix とは規約が異なる)
 XMFLOAT4X4 ToXm4x4(const ufbx_matrix& m)
 {
     return XMFLOAT4X4(static_cast<float>(m.cols[0].x), static_cast<float>(m.cols[0].y),
@@ -136,19 +134,13 @@ const char* TextureTypeName(ufbx_texture_type t)
 // ジオメトリックトランスフォーム用の合成ノードに付ける名前 (Hierarchy 上の識別用)
 constexpr char kGeoHelperName[] = "geo";
 
-// ufbx シーンを左手系 (エンジン標準) Y-up + メートル単位に正規化して読み込む共通オプション。
-// 右手系 → 左手系の変換 (位置/法線のミラーと巻き順の反転) は ufbx に任せる。
-// handedness_conversion_axis は既定が NONE で、その場合 ufbx はジオメトリを鏡像化せず
-// ルートスケール -1 に押し込む (= ノードのスケールが負になりエンジン側で破綻する)。
-// 明示的に Z を指定してジオメトリ側でミラーさせること。巻き順も ufbx が反転する
-// (handedness_conversion_retain_winding は立てない)。
-// NOTE: glTF ローダ (ModelLoader.cpp) は cgltf に同等機能が無いため手動 Z 反転のまま。
-// 2 ローダで座標変換の規約が分かれるので、どちらかを触るときは両方を確認すること。
-//
-// ジオメトリックトランスフォーム (FBX の pivot。子には継承されない) は ufbx の
-// ヘルパーノードに任せる。頂点にベイクするとメッシュがノード依存になり、
-// メッシュ AssetID キー (ノードを含まない) が同一メッシュの複数インスタンス間で
-// 衝突して後勝ち上書きされる。ヘルパー化すれば頂点は完全にノード非依存になる。
+// ufbx シーンを左手系 Y-up + メートル単位に正規化して読み込む共通オプション。
+// 背景: docs/history/engine-core.md「FbxLoader.cpp — ufbx の読み込みオプションとスキンの規約」
+// ★handedness_conversion_axis は明示的に Z を指定する (既定の NONE はルートスケール -1 に押し込み、
+//   ノードのスケールが負になって破綻する)。巻き順も ufbx が反転する。
+// ★glTF ローダ (ModelLoader.cpp) は手動 Z 反転で規約が別。どちらかを触るときは両方を確認すること。
+// ★ジオメトリックトランスフォーム (pivot) は ufbx のヘルパーノードに任せる。頂点にベイクすると
+//   メッシュ AssetID キー (ノードを含まない) が複数インスタンス間で衝突して後勝ち上書きされる
 ufbx_load_opts MakeOpts()
 {
     ufbx_load_opts opts = {};
@@ -160,30 +152,18 @@ ufbx_load_opts MakeOpts()
     opts.geometry_transform_handling = UFBX_GEOMETRY_TRANSFORM_HANDLING_HELPER_NODES;
     opts.geometry_transform_helper_name.data = kGeoHelperName;
     opts.geometry_transform_helper_name.length = sizeof(kGeoHelperName) - 1;
-    // 非標準の継承モード (FBX の InheritType) は ufbx 側に補正させる。既定の PRESERVE は
-    // node->inherit_mode に値を残すだけで、素朴な親チェーン積 — Skeleton.cpp の
-    // JointGlobalFromLocals は UFBX_INHERIT_MODE_NORMAL 前提の local[j]*local[parent]*… —
-    // では再現できない。
-    // ★Mixamo のリグは Hips 以下が全て eInheritRrs (IGNORE_PARENT_SCALE = 親のスケールを
-    //   継承しない) で、かつ cm 単位なので ufbx が cm→m 変換を**ジオメトリではなくノード鎖**
-    //   へ入れる (geometry_scale=1.0 / root_scale=0.01 = 全ボーンが scale 0.01)。補正しないと
-    //   階層 1 段ごとに 0.01 が累乗され、Spine より下が原点へ潰れて塊になる。
-    //   実測: バインドポーズが ufbx の正解 (cluster->geometry_to_world) と maxdiff 1.11、
-    //   スキニング後 AABB が 3.03m の T ポーズ → 0.66m の塊。COMPENSATE で maxdiff 0.0。
-    // ★親のスケールが 1 なら COMPENSATE は恒等 = 既存の静的 FBX の結果は変わらない。
-    //   これがスケール 1 で作った P4 のテストアセットで見つからなかった理由でもある。
-    // ★スケールが非一様 / アニメする場合だけ ufbx はスケールヘルパーノードを挿入する。
-    //   ヘルパーは実ノードなので LoadSkin の祖先閉包が自動で拾うが、その分ジョイントが
-    //   増えて kMaxBones=128 を圧迫する (一様スケールなら 1 本も増えない)
+    // ★非標準の継承モード (FBX の InheritType) は ufbx 側に補正させる (COMPENSATE)。既定の PRESERVE は
+    //   素朴な親チェーン積 (Skeleton.cpp の JointGlobalFromLocals) では再現できず、Mixamo のリグ
+    //   (Hips 以下が全て eInheritRrs + cm 単位) は Spine より下が原点へ潰れる。
+    //   親のスケールが 1 なら恒等。スケールが非一様 / アニメする場合だけヘルパーノードが増え、
+    //   kMaxBones=128 を圧迫する
     opts.inherit_mode_handling = UFBX_INHERIT_MODE_HANDLING_COMPENSATE;
     return opts;
 }
 
-// メッシュのマテリアルパートを頂点バッファ化する。ジオメトリックトランスフォームは
-// ヘルパーノードが持つ (MakeOpts) ので、ここでノード変換を掛けてはいけない
-// = 頂点はノード非依存 → 同一メッシュの複数インスタンスでキーが衝突しない。
-// skin が非 null ならボーンインデックス / ウェイトも詰める (P4-3)。ウェイトは頂点 (corner
-// ではなく論理頂点) 単位なので mesh->vertex_position.indices で引き直す。
+// メッシュのマテリアルパートを頂点バッファ化する。★ここでノード変換を掛けない (頂点はノード非依存 =
+// 同一メッシュの複数インスタンスでキーが衝突しない)。skin が非 null ならボーンインデックス / ウェイトも
+// 詰める。ウェイトは論理頂点単位なので mesh->vertex_position.indices で引き直す
 AssetID LoadMeshPart(LoadContext& lc, const ufbx_mesh* mesh, const ufbx_mesh_part* part,
                      const ufbx_skin_deformer* skin, const char* key)
 {
@@ -254,9 +234,8 @@ AssetID LoadMeshPart(LoadContext& lc, const ufbx_mesh* mesh, const ufbx_mesh_par
     return ModelCook::RegisterMeshWithLods(*lc.resources, lc.cook, key, vertices, indices, lc.lodSettings);
 }
 
-// FBX のテクスチャ参照を AssetID に解決する (P2)。解決順は
-// レイヤード/シェーダの展開 → 埋め込みコンテンツ → 外部ファイル → フォールバック探索。
-// 解決できなければ空 ID を返し、試したパスを WARN に出す (黙って White に落とさない)。
+// FBX のテクスチャ参照を AssetID に解決する。解決順は レイヤード/シェーダの展開 → 埋め込みコンテンツ →
+// 外部ファイル → フォールバック探索。解決できなければ空 ID を返し、試したパスを WARN に出す
 AssetID ResolveTexture(LoadContext& lc, const ufbx_texture* tex, bool srgb, const char* slot,
                        const char* matName)
 {
@@ -358,9 +337,8 @@ AssetID ResolveTexture(LoadContext& lc, const ufbx_texture* tex, bool srgb, cons
     return {};
 }
 
-// テクスチャが接続されていて有効なら返す。has_value はテクスチャの有無と無関係に真に
-// なりうる (実測: box.fbx の pbr.normal_map は has_value=1 / texture=null) ので、
-// テクスチャスロットの判定に has_value を使ってはいけない。
+// テクスチャが接続されていて有効なら返す。★has_value はテクスチャの有無と無関係に真になりうるので、
+// スロットの判定に使わない
 const ufbx_texture* EnabledTexture(const ufbx_material_map& map)
 {
     return (map.texture && map.texture_enabled) ? map.texture : nullptr;
@@ -379,17 +357,11 @@ bool ShouldDiagnose(LoadContext& lc, const ufbx_material* mat)
     return true;
 }
 
-// マテリアルの不透明度 (0=透明 1=不透明) を求める。
-// PBR 系シェーダ (Arnold / glTF / OpenPBR 等) は pbr.opacity を持つのでそれを最優先する。
-// FBX 組み込みの Lambert / Phong には opacity マップが存在せず、透明度は
-// TransparencyFactor → pbr.transmission_factor / TransparentColor → pbr.transmission_color
-// に入る (ufbx.c のシェーダマッピング表)。
-//
-// ★factor だけで判定してはいけない: Maya 系の書き出しは「factor は倍率、実際の透明度は
-// TransparentColor」という規約で、**不透明なマテリアルにも TransparencyFactor=1 を書く**
-// (実測: assets\models\cubes_pivot.fbx の Mat_Green は factor=1 / color=(0,0,0) で不透明)。
-// factor 単独で判定すると既存アセットが軒並み alpha=0 で消える。色が書かれていれば
-// 「最も透過するチャンネル」を倍率として掛け、黒 (=透過なし) を不透明として扱う。
+// マテリアルの不透明度 (0=透明 1=不透明) を求める。pbr.opacity があれば最優先。FBX 組み込みの
+// Lambert / Phong は TransparencyFactor → pbr.transmission_factor / TransparentColor →
+// pbr.transmission_color に入る。
+// ★factor だけで判定しない: Maya 系は不透明なマテリアルにも TransparencyFactor=1 を書く。色が
+//   書かれていれば「最も透過するチャンネル」を倍率として掛け、黒を不透明として扱う
 float ComputeOpacity(const ufbx_material* mat)
 {
     if (mat->pbr.opacity.has_value) {
@@ -450,9 +422,8 @@ AssetID LoadMaterial(LoadContext& lc, const ufbx_material* mat, const ufbx_mesh*
         m.roughness = static_cast<float>(mat->pbr.roughness.value_real);
     }
 
-    // 自己発光 (M46i)。エンジンの Material は **スカラー強度 × baseColor** なので、
-    // FBX の emission_color (RGB) はそのままは入らない。明るさだけを最大成分で拾い、
-    // 色味は baseColor に委ねる (発光色を独立に持たせるのは v2 以降)
+    // 自己発光 (M46i)。エンジンの Material は スカラー強度 × baseColor なので、emission_color は
+    // 明るさだけを最大成分で拾う
     {
         const ufbx_material_map& em = mat->pbr.emission_color;
         const double emFactor =
@@ -494,10 +465,8 @@ AssetID LoadMaterial(LoadContext& lc, const ufbx_material* mat, const ufbx_mesh*
         }
     }
 
-    // ノーマルマップ。頂点タンジェントは不要 — common.hlsli の PerturbNormal が
-    // posW/uv の導関数から接空間基底を作る (M17.3) ので MeshVertex は変更しなくてよい。
-    // bump スロットは最後の手段: 書き出し元によっては接空間ノーマルマップがここに入るが、
-    // 本来のハイトマップが入っていることもあり両者を FBX からは区別できない
+    // ノーマルマップ。頂点タンジェントは不要 (common.hlsli の PerturbNormal が導関数から基底を作る)。
+    // bump スロットは最後の手段 (接空間ノーマルとハイトマップのどちらが入っているか区別できない)
     const ufbx_texture* nrm = EnabledTexture(mat->pbr.normal_map);
     const char* nrmSlot = "normal_map";
     if (!nrm) {
@@ -545,20 +514,12 @@ AssetID LoadMaterial(LoadContext& lc, const ufbx_material* mat, const ufbx_mesh*
     return lc.resources->materials.Register(key, m);
 }
 
-// FBX の skin deformer → SkinnedModel (スケルトン + 全クリップ) を構築・登録する (P4-2/4-4)。
-// glTF 側の ModelLoader::LoadSkin と同じ成果物を作るが、**親チェーンの規約が異なる**。
-//
-// ★ジョイント配列 = クラスタ列 + その祖先ノードの閉包。
-//   glTF 版は「ジョイント以外の祖先 (Armature 等) はメッシュの gWorld が担う」規約だが、
-//   FBX ではこれが成立しない。FBX のスキニングは geometry space → bone space → world で
-//   ワールドまで完結し、その world は **ボーンの完全な node_to_world** を前提にしている。
-//   ジョイント集合内だけで親を辿ると Armature やユニット変換 (cm→m は root 直下ノードの
-//   スケールに入る) が抜け落ち、ComputeBonePalette の jointGlobal が node_to_world とズレる。
-//   実測: Armature を T(3,0,0) にしたテストアセットで、クラスタのみのジョイント集合は
-//   ufbx の正解 (cluster->geometry_to_world) と maxdiff 3.0、祖先を足すと maxdiff 0.0。
-//   祖先を追加ジョイントにすれば chain が完全になり、メッシュ側は world 恒等のままでよい。
-//   クラスタは配列の先頭に並べたままなので `ufbx_skin_weight.cluster_index` がそのまま
-//   ジョイント index として使える (P4-3 の前提) 点も保たれる。
+// FBX の skin deformer → SkinnedModel (スケルトン + 全クリップ) を構築・登録する。
+// glTF 側の ModelLoader::LoadSkin と同じ成果物を作るが、親チェーンの規約が異なる。
+// ★ジョイント配列 = クラスタ列 + その祖先ノードの閉包。FBX のスキニングはボーンの完全な
+//   node_to_world を前提にするので、ジョイント集合内だけで親を辿ると Armature やユニット変換が抜ける。
+//   メッシュ側は world 恒等のまま。クラスタは配列の先頭に並べるので
+//   `ufbx_skin_weight.cluster_index` がそのままジョイント index として使える
 AssetID LoadSkin(LoadContext& lc, const ufbx_mesh* mesh, const ufbx_skin_deformer* skin, std::string& outKey)
 {
     std::vector<const ufbx_node*> nodes; // ジョイント index → ufbx ノード
@@ -605,9 +566,8 @@ AssetID LoadSkin(LoadContext& lc, const ufbx_mesh* mesh, const ufbx_skin_deforme
                       static_cast<float>(lt.scale.z) };
     }
 
-    // アニメーション: 手書きの ufbx_anim_prop 走査ではなく ufbx_bake_anim を使う (ufbx 公式推奨)。
-    // Euler 回転順 / pre-post rotation / ピボット / 合成レイヤを ufbx が解決した
-    // 線形補間 TRS キーに落としてくれる = エンジンの JointTrack とそのまま対応する。
+    // アニメーションは ufbx_bake_anim を使う (Euler 回転順 / pre-post rotation / ピボット / 合成レイヤを
+    // 解決した線形補間 TRS キー = エンジンの JointTrack とそのまま対応する)
     ufbx_bake_opts bopts = {};
     bopts.resample_rate = 60.0;      // エンジンの固定 60Hz tick に合わせる
     bopts.minimum_sample_rate = 60.0; // 既に 60Hz 以上のキーは二重リサンプルしない
@@ -703,9 +663,8 @@ void LoadMeshInto(LoadContext& lc, const ufbx_node* node, GameObject owner)
 {
     const ufbx_mesh* mesh = node->mesh;
     const size_t meshId = mesh->element_id;
-    // マテリアルはインスタンス毎 (ufbx.h:1323-1326 が mesh->materials を明示的に非推奨としている)。
-    // ただしジオメトリヘルパーにはマテリアル接続が移らない (ufbx が remap するのは attrib のみ) ため、
-    // ヘルパー側の materials は mesh->materials で埋め戻された値になる。元ノード (親) を見ること。
+    // マテリアルはインスタンス毎 (mesh->materials は ufbx が非推奨)。★ジオメトリヘルパーには
+    // マテリアル接続が移らないので、元ノード (親) を見ること
     const ufbx_node* matNode = node;
     if (matNode->is_geometry_transform_helper && matNode->parent) {
         matNode = matNode->parent;
@@ -713,9 +672,8 @@ void LoadMeshInto(LoadContext& lc, const ufbx_node* node, GameObject owner)
     const ufbx_material_list& mats =
         (matNode->materials.count > 0) ? matNode->materials : mesh->materials;
 
-    // スキン (P4)。複数 deformer は先頭のみ扱う (エンジンのボーンパレットは 1 本)。
-    // メッシュ単位でキャッシュする — 同一メッシュを複数ノードがインスタンス化している場合に
-    // bake_anim (実アセットでは重い) を人数分走らせないため。
+    // スキン。複数 deformer は先頭のみ扱う (ボーンパレットは 1 本)。メッシュ単位でキャッシュする
+    // (同一メッシュの複数インスタンスで bake_anim を人数分走らせない)
     const ufbx_skin_deformer* skin =
         (mesh->skin_deformers.count > 0) ? mesh->skin_deformers.data[0] : nullptr;
     AssetID skinModelId;
@@ -769,10 +727,9 @@ void LoadMeshInto(LoadContext& lc, const ufbx_node* node, GameObject owner)
         if (!lc.scene) {
             continue; // リロード: 登録のみ
         }
-        // ★スキン付きはノード階層に置かない (P4-5)。FBX のスキニングは
-        //   geometry space → bone space → world をボーンパレットだけで完結させるため、
-        //   メッシュのエンティティに変換が乗っていると gWorld と二重に掛かって吹き飛ぶ。
-        //   モデルルート直下に恒等 transform で置くこと (ボーン階層は別途 LoadNode が作る)。
+        // ★スキン付きはノード階層に置かない。FBX のスキニングはボーンパレットだけで world まで
+        //   完結するので、メッシュのエンティティに変換が乗ると二重に掛かる。モデルルート直下に
+        //   恒等 transform で置くこと (ボーン階層は別途 LoadNode が作る)
         GameObject partParent = skinModelId.IsNull() ? owner : lc.modelRoot;
         GameObject target = partParent;
         if (!skinModelId.IsNull() || mesh->material_parts.count > 1) {

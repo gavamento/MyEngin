@@ -1,16 +1,11 @@
 #pragma once
 // ゲーム内 UI の対話状態 (M70c)。「押されたか」をエンジンが持ち、スクリプトは結果を読むだけ。
+// 背景: docs/history/audio-acoustic-ui-script.md「UI/UIInteraction.h」
 //
-// ★押下判定を描画 (UIRenderer) の中にだけ置くと、ゲーム側は UIElement と同じ矩形をスクリプトに
-//   もう一度手書きしてマウス座標と比べるしかない。矩形が二重管理になり、レイアウトを変えた瞬間に
-//   **絵と当たり判定が黙って食い違う**。
-//
-// ★状態は `Scene` が持つ sim 状態で **WorldHash 対象** (TimeControl の隣)。
-//   UIElement 自体は kComponentNoHash なので、ここをハッシュに載せておかないと
-//   「配線が壊れても replay_verify が緑のまま」になる — 唯一の防波堤がこれ。
-// ★評価はキャンバス座標 (M70b) で行い、描画とヒットテストは `uilayout` の同じ関数を通る。
-//   マウス位置は InputSnapshot に記録されたゲーム面 px を uilayout::CanvasOfInput の倍率で
-//   換算するので (M75b)、窓の大きさに依らない。
+// ★状態は Scene が持つ sim 状態で WorldHash 対象。UIElement は kComponentNoHash なので、ここを
+//   ハッシュから外すと UI の配線が壊れても replay_verify が緑のままになる。
+// 評価はキャンバス座標で行い、描画とヒットテストは uilayout の同じ関数を通る。マウス位置は
+// InputSnapshot のゲーム面 px を uilayout::CanvasOfInput で換算する (窓の大きさに依らない)。
 #include <cstdint>
 
 #include "Engine/Core/Ecs/EntityID.h"
@@ -24,40 +19,26 @@ class InputActions;
 // エンジンが持つ UI 対話状態。EntityID 4 本だけの POD (Scene が所有)。
 struct UIInteractionState {
     EntityID hovered = kNullEntity; // カーソルの下にある最前面の要素
-    // 左ボタンを押した瞬間に掴んだ要素。離すまで保持する = **押したまま外へ出て戻ると
-    // まだ押されている** (Unity / OS のボタン意味論)。押下中に別の要素へは移らない
+    // 左ボタンを押した瞬間に掴んだ要素。離すまで保持する (押したまま外へ出て戻るとまだ押されている)
     EntityID pressed = kNullEntity;
-    // 「掴んだ要素の上で離した」tick だけ立つ。次の tick の頭で必ず消える派生値だが、
-    // スクリプトはこの tick 中にしか読めないので状態として持つ (ハッシュにも載る)
-    EntityID clicked = kNullEntity;
+    EntityID clicked = kNullEntity; // 「掴んだ要素の上で離した」tick だけ立つ (次の tick の頭で消える)
     EntityID focused = kNullEntity; // パッド/キーのフォーカス。UIElement.focused へ書き戻す
-    // シーンが書いた UIElement.focused を**一度だけ**拾ったか (Unity の EventSystem の
-    // "First Selected" 相当)。エンジンがフォーカスの正本になった以上、毎 tick ミラーを
-    // 上書きするので、これが無いと「シーンで focused=1 と書いた要素」が起動直後に消える。
-    // 毎 tick 拾い直す作りにはできない — ユーザーがフォーカスを外した次の tick に
-    // 勝手に戻ってしまう。**ハッシュにもスナップショットにも載せる** (拾ったかどうかで
-    // 以後の挙動が変わるので、巻き戻しで戻らないと再シムが割れる)
+    // シーンが書いた UIElement.focused を一度だけ拾ったか ("First Selected" 相当)。
+    // ★ハッシュにもスナップショットにも載せる (巻き戻しで戻らないと再シムが割れる)
     uint32_t adoptedAuthored = 0;
 
-    // ---- ウィジェット (M75f〜h) のための状態 (M75b) ----
-    // ★欄を足すと SimSnapshot / .rep の版が動く
-    //
-    // 値が変わった要素 (Toggle / Slider / InputField ...)。clicked と同じく**立った tick だけ**
-    // 持つ値で、Evaluate の頭で落とす。立てるのは UIWidgets.cpp
+    // ---- ウィジェット (M75f〜h) のための状態 (M75b)。★欄を足すと SimSnapshot / .rep の版が動く ----
+    // 値が変わった要素 (Toggle / Slider / InputField ...)。立った tick だけ持ち、Evaluate の頭で落とす
     EntityID changed = kNullEntity;
-    // ドラッグ。座標は**ゲーム面 px** (InputSnapshot.mouseSurfX/Y と同じ系) — キャンバス座標で
-    // 持たないのは、キャンバスが複数あると倍率が要素ごとに違うため (受け手が自分の
-    // キャンバスの scale で割る)
+    // ドラッグ。座標はゲーム面 px (InputSnapshot.mouseSurfX/Y と同じ系。受け手が自分のキャンバスの scale で割る)
     float pressSurfX = 0.0f; // pressed を掴んだ tick のポインタ位置
     float pressSurfY = 0.0f;
-    // 直前の Evaluate が見たポインタ位置。1 tick ぶんのドラッグ量は「今 - これ」で、Evaluate の
-    // **最後**で今 tick の値へ進む (ウィジェットの更新はその手前に置く)。前 tick の入力
-    // (prevIn) から読まずに持つのは、シーン遷移の Clear で基準ごと捨てられるようにするため
+    // 直前の Evaluate が見たポインタ位置。1 tick のドラッグ量 = 今 - これ。
+    // ★Evaluate の最後で今 tick の値へ進む (ウィジェットの更新はその手前に置く)
     float prevSurfX = 0.0f;
     float prevSurfY = 0.0f;
-    // 掴んでから kDragThresholdSurfPx を超えて動いたか。**離すまで保持する** (元の位置へ
-    // 戻っても 0 に戻らない = Unity の PointerEventData.dragging と同じ)。距離からは毎 tick
-    // 導けないので状態として持つ (ABI v18 の kDragging ビットの正本)
+    // 掴んでから kDragThresholdSurfPx を超えて動いたか。離すまで保持する (元の位置へ戻っても 0 に
+    // 戻らない)。ABI v18 の kDragging ビットの正本
     uint32_t dragging = 0;
 
     void Clear()
@@ -78,9 +59,8 @@ struct UIInteractionState {
 
 namespace uiinteract {
 
-// フォーカス移動のアクション名 (assets\input\actions.json)。**この 6 本が正本** —
-// 名前を変えるときはここと actions.json を同時に直すこと (未定義名は常に false を返すので、
-// 綴り違いは「動かないだけ」で静かに壊れる)
+// フォーカス移動のアクション名 (assets\input\actions.json)。この 6 本が正本。
+// ★名前を変えるときは actions.json と同時に直す (未定義名は常に false = 綴り違いは静かに壊れる)
 inline constexpr const char* kActionNavUp = "UINavUp";
 inline constexpr const char* kActionNavDown = "UINavDown";
 inline constexpr const char* kActionNavLeft = "UINavLeft";
@@ -96,18 +76,18 @@ inline constexpr float kDragThresholdSurfPx = 10.0f;
 // キャンバス座標の点 (x,y) を含む最前面の active UIElement。無ヒットは kNullEntity。
 // 最前面 = order 最大、同値は entity.index 最大 (UIRenderer の描画順で上のもの)。
 // 祖先クリップで見えない部分には当たらない。
-// M75c: canvasW/H と点は**既定キャンバス**のもの。明示 Canvas の下の要素は点をその Canvas の単位へ
-// 直して判定し、最前面のキーの先頭に Canvas の sortOrder が入る (既定キャンバスは 0)
-// ★**ABI の UIHitTest もこの関数を呼ぶ** — ヒットテストの規則を 2 本書かないため
+// M75c: canvasW/H と点は既定キャンバスのもの。明示 Canvas の下の要素は点をその Canvas の単位へ
+// 直して判定し、最前面のキーの先頭に Canvas の sortOrder が入る (既定キャンバスは 0)。
+// ABI の UIHitTest もこの関数を呼ぶ (ヒットテストの規則は 1 本)
 EntityID HitTest(World& world, int canvasW, int canvasH, float x, float y);
 
 // current から dir (uinav::NavDir) 方向の次のフォーカス候補。候補が無ければ current。
 // current が候補に無ければ「最初の候補」へ吸着する (フォーカス不在からの入りぐち)
 EntityID FindNextFocus(World& world, int canvasW, int canvasH, EntityID current, int dir);
 
-// Evaluate が確定した「この tick の出来事」のうち、ウィジェットの値の更新 (uiwidgets::Update、M75f) が
-// 読むもの。**tick の中だけの一時値** — Evaluate と Update は同じ RunOneTick の中で続けて呼ばれるので、
-// スナップショットにもハッシュにも載せない (載せる状態は UIInteractionState と Toggle / Slider 側)
+// Evaluate が確定した「この tick の出来事」のうち、uiwidgets::Update (M75f) が読むもの。
+// tick の中だけの一時値 (Evaluate と Update は同じ RunOneTick の中で続けて呼ぶ) なので、
+// スナップショットにもハッシュにも載せない
 struct TickEvents {
     EntityID pressBegan = kNullEntity;    // この tick に掴んだ要素 (泡立ち後)。Slider が「押した点へ飛ぶか」を決める
     EntityID navStepTarget = kNullEntity; // 向きの軸の UINav* を値の変更として受けた Slider / Scrollbar
@@ -118,7 +98,7 @@ struct TickEvents {
     EntityID scrollDragBegan = kNullEntity;
 };
 
-// 1 tick 分の評価。**スクリプト層より前**に 1 回だけ呼ぶ (TickRunner)。
+// 1 tick 分の評価。スクリプト層より前に 1 回だけ呼ぶ (TickRunner)。
 //   1. clicked / changed を落とす (1 tick だけ立つ値)
 //   2. hovered / pressed / clicked とドラッグ状態 (M75b) をマウスから更新。
 //      M75f: ヒットした要素から最寄りのウィジェットへ泡立ち、操作できない Selectable は掴まず、
@@ -127,15 +107,15 @@ struct TickEvents {
 //      M75f: Selectable の Navigation (なし / 左右 / 上下 / 自動 / 明示) に従い、フォーカス中の Slider は
 //      向きの軸の入力を値の変更として受ける (events へ)
 //   4. prevSurfX/Y を今 tick のポインタ位置へ進める (M75b)
-// in はレーン 0 の入力 (ゲーム面のマウスを持つ唯一のレーン)。prevIn は前 tick のレーン 0 —
-// M75h の InputField がキーのエッジ (Backspace / 矢印) を取るのに使う。M75b は配線だけ。
+// in はレーン 0 の入力 (ゲーム面のマウスを持つ唯一のレーン)。prevIn は前 tick のレーン 0
+// (InputField がキーのエッジを取るための配線)。
 // actions は評価済みのアクションマップ (null 可 = フォーカス移動なし)。
 // events は uiwidgets::Update へ渡す出来事の書き先 (null 可 = ウィジェットの値を動かさない呼び出し)
 void Evaluate(World& world, const InputSnapshot& in, const InputSnapshot& prevIn,
               const InputActions* actions, UIInteractionState& state,
               TickEvents* events = nullptr);
 
-// UIButtonState (ABI v16) のビット。**ScriptAPI.h の MyeUIButton* と同じ値**
+// UIButtonState (ABI v16) のビット。★ScriptAPI.h の MyeUIButton* と同じ値
 enum StateBits : uint32_t {
     kHovered = 1u << 0,
     kPressed = 1u << 1,

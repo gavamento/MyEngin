@@ -58,8 +58,8 @@ void OrientationOf(const XMFLOAT4X4& m, AudioVec3& outForward, AudioVec3& outUp)
 }
 
 // 指定エンティティをそのままリスナーにする (v8 SetListenerEntity)。
-// 死んでいる / 非アクティブ / WorldMatrix 無しなら false を返して自動探索へ落とす —
-// **リスナーを失って全部無音になるのが一番困る**ため
+// 死んでいる / 非アクティブ / WorldMatrix 無しなら false を返して自動探索へ落とす
+// (リスナーを失って全部無音になるのを避ける)
 bool ListenerFromEntity(World& world, EntityID e, AudioListenerState& out, EntityID& outEntity)
 {
     if (e.IsNull() || !world.IsAlive(e) || !IsEntityActive(world, e)) {
@@ -77,9 +77,7 @@ bool ListenerFromEntity(World& world, EntityID e, AudioListenerState& out, Entit
 }
 
 // リスナーを探す。AudioListenerComponent (enabled != 0 かつエンティティが active) のうち
-// **entity.index が最小のもの** を使い、無ければ primary カメラへ落とす
-// (SkyboxComponent / FogComponent の「最初の active な 1 個」と同じ規約。
-//  ForEachArchetype の走査順はアーキタイプ生成順なので、index で明示的に選ぶ)。
+// entity.index が最小のものを使い、無ければ primary カメラへ落とす
 bool FindListener(World& world, AudioListenerState& out, EntityID& outEntity)
 {
     EntityID best = kNullEntity;
@@ -146,9 +144,8 @@ bool FindListener(World& world, AudioListenerState& out, EntityID& outEntity)
     return true;
 }
 
-// M68a: 音響の調整卓を 1 個だけ選ぶ。**entity.index 最小の active かつ enabled** —
-// AcousticVolume / Skybox / Fog と同じ規約 (ForEachArchetype の走査順はアーキタイプの
-// 生成順なので、index で明示的に選ばないと「シーンの組み方で音が変わる」)
+// M68a: 音響の調整卓を 1 個だけ選ぶ。entity.index 最小の active かつ enabled
+// (走査順はアーキタイプの生成順なので、index で明示的に選ぶ)
 const AcousticAudioComponent* FindAcousticAudio(World& world)
 {
     const AcousticAudioComponent* best = nullptr;
@@ -175,7 +172,7 @@ const AcousticAudioComponent* FindAcousticAudio(World& world)
     return best;
 }
 
-// log 用のエンティティ名 (無ければ空文字)。**tick 内では安定**なので借用でよい
+// log 用のエンティティ名 (無ければ空文字)。tick 内では安定なので借用でよい
 const char* EntityNameOf(World& world, EntityID e)
 {
     const auto* n = world.GetComponent<NameComponent>(e);
@@ -249,20 +246,17 @@ void AudioSourceSystem::Reset(AudioSystem& audio)
     // リスナーになりかねないので自動へ戻す
     listenerOverride_ = kNullEntity;
     lastTickValid_ = false;
-    // M68a: シーンが替われば占有もリスナーも別物。**配列は捨てず valid だけ落とす**
-    // (次の Update が焼き直す)。統計は run 全体の診断値なので残す
+    // M68a: シーンが替われば占有もリスナーも別物。配列は捨てず valid だけ落とす。統計は残す
     acProbe_.valid = false;
-    // M68b: 積んだままの一発再生は**捨てる** (次のシーンで前のシーンの足音が鳴る)。
-    // 残響の上書きも一緒に降ろす — 新しいシーンの開放度が決まるまでは資産のプリセットが正
+    // M68b: 積んだままの一発再生は捨てる。残響の上書きも一緒に降ろす
     pendingShots_.clear();
     roomValid_ = false;
     roomApplied_ = false;
     for (bool& w : unknownToneWarned_) {
         w = false; // 新しいシーンでは設定ミスをもう一度知らせる (PartFollowSystem と同じ流儀)
     }
-    // M76f: 積んだままの衝突インパクトと cooldown 側テーブルも捨てる (前のシーンの
-    // 発音元 EntityID はこのシーンでは意味が変わる)。クリップ池 (modalSlots_) は
-    // 「鳴っている音を切らない」ための予約に過ぎないので触らない (自然に期限切れになる)
+    // M76f: 積んだままの衝突インパクトと cooldown 側テーブルも捨てる。
+    // クリップ池 (modalSlots_) は触らない (自然に期限切れになる)
     pendingModalImpacts_.clear();
     modalStates_.clear();
     audio.ClearReverbOverride();
@@ -288,8 +282,7 @@ void AudioSourceSystem::PushModalImpact(const PendingModalImpact& impact)
 
 AudioSourceSystem::SourceState& AudioSourceSystem::StateFor(EntityID e)
 {
-    // 音源はせいぜい数十個 (voice 上限が 64) なので線形探索で足りる。
-    // unordered_map の反復を持ち込まない = spec 11.2 規則 7 の警告も出ない
+    // 音源はせいぜい数十個 (voice 上限が 64) なので線形探索で足りる
     for (SourceState& s : states_) {
         if (s.entity == e) {
             return s;
@@ -302,9 +295,8 @@ AudioSourceSystem::SourceState& AudioSourceSystem::StateFor(EntityID e)
 
 AudioSourceSystem::ModalEntityState& AudioSourceSystem::ModalStateFor(EntityID e)
 {
-    // EntityID 昇順の sorted vector + 二分探索 (index を優先、同値なら generation)。
-    // index だけで比較すると、破棄されたエンティティのスロットを別世代が再利用したとき
-    // 別物の cooldown を引き継いでしまう
+    // EntityID 昇順の sorted vector + 二分探索 (index を優先、同値なら generation。
+    // index だけだと再利用スロットの別世代が cooldown を引き継ぐ)
     const auto less = [](const ModalEntityState& a, EntityID b) {
         if (a.entity.index != b.index) {
             return a.entity.index < b.index;
@@ -426,33 +418,23 @@ bool AudioSourceSystem::StopEntity(World& world, AudioSystem& audio, const Sound
 void AudioSourceSystem::Update(World& world, AudioSystem& audio, const SoundLibrary& sounds,
                                uint64_t tickIndex, float fixedDt, bool simulateScripts)
 {
-    // ★M68b: 一発再生のキューは**どの early return よりも先に**取り出して空にする。
-    //   ここを return の後ろに置くと、記録/検証中に積まれた波が溜まり続けて、
-    //   サスペンドが明けた瞬間に数十発が一斉に鳴る (A17)。捨てるのが正しい —
-    //   「鳴らなかった音」は決定論レーンに何の影響も無い
+    // ★M68b: 一発再生のキューはどの early return よりも先に取り出して空にする
+    //   (後ろに置くと、記録 / 検証中に溜まった波がサスペンド明けに一斉に鳴る)
     std::vector<PendingWaveShot> shots;
     shots.swap(pendingShots_);
-    // M76f: モーダル衝突音のキューも同じ理由で同じ場所で空にする (受け入れ条件 8:
-    // suspend 中の Update でキューが空になること)
+    // M76f: モーダル衝突音のキューも同じ理由で同じ場所で空にする
     std::vector<PendingModalImpact> modalImpacts;
     modalImpacts.swap(pendingModalImpacts_);
 
-    // ★決定論契約 2: 記録/検証中は 3D 計算も playOnAwake も一切走らせない。
-    //   検証中は 1 フレームで最大 64 tick 回るので、ここを開けると計算量も発音も暴れる。
-    //   状態はそのまま残す (サスペンドが明けたら続きから鳴らせるように)
+    // ★決定論契約 2: 記録 / 検証中は 3D 計算も playOnAwake も走らせない。状態はそのまま残す
     if (!audio.IsReady() || audio.IsSuspended()) {
         return;
     }
-    // ★0-tick フレームは丸ごと省く。WorldMatrix は tick 内でしか更新されないので入力が
-    //   前フレームと 1 ビットも変わらず、計算しても同じ結果にしかならない。Runtime は
-    //   vsync 無効で数千 fps 回るため、ここを開けると X3DAudioCalculate が
-    //   「音源数 × 数千回/秒」走って CPU を無駄に食う (sim は 60Hz でしか動かない)
+    // 0-tick フレームは丸ごと省く (WorldMatrix は tick 内でしか更新されない。Runtime は数千 fps 回る)
     if (lastTickValid_ && tickIndex == lastTick_) {
         return;
     }
-    // ★M68a: 平滑化の歩幅は lastTick_ を**上書きする前**に取る (最小 1)。
-    //   追いつきフレームでは 1 フレームで複数 tick 進むので、ここを 1 固定にすると
-    //   実時間の遮蔽の追従がフレームレートに依存してしまう
+    // ★M68a: 平滑化の歩幅は lastTick_ を上書きする前に取る (最小 1。1 固定だとフレームレート依存になる)
     const float acDTicks = (lastTickValid_ && tickIndex > lastTick_)
         ? static_cast<float>(tickIndex - lastTick_)
         : 1.0f;
@@ -482,9 +464,7 @@ void AudioSourceSystem::Update(World& world, AudioSystem& audio, const SoundLibr
     audio.SetListener(listener);
 
     // ---- 音響 × オーディオ (M68a): リスナー場 ----
-    // ★リスナーが確定した**後**でなければ焼けない (原点が耳のセルそのもの)。
-    //   逆に音源ループより**前**に済ませておかないと、同じフレームの voice が
-    //   1 本目と 2 本目で違う場を見ることになる
+    // ★リスナー確定の後・音源ループの前に焼く (後ろだと同じフレームの voice が違う場を見る)
     const AcousticAudioComponent* acComp = FindAcousticAudio(world);
     const bool acOn = acComp != nullptr && acousticField_ != nullptr;
     if (acOn) {
@@ -510,18 +490,14 @@ void AudioSourceSystem::Update(World& world, AudioSystem& audio, const SoundLibr
     } else {
         acProbe_.valid = false; // 調整卓が消えた / 場が繋がっていない = 何も主張しない
     }
-    // ★有効な AcousticAudio が無い / 場が繋がっていない tick は **Bypass 相当** =
-    //   spatial に 1 バイトも触らない (= AcousticAudio の無いシーンと 1 ビットも変わらない)
+    // 有効な AcousticAudio が無い / 場が繋がっていない tick は Bypass 相当 (spatial に触らない)
     acStats_.active = acOn && acProbe_.valid;
     const bool acLog = acOn && acousticLogTicks_ > 0
         && tickIndex < static_cast<uint64_t>(acousticLogTicks_);
 
     // ---- 部屋の残響 (M68b): 開放度 → 2 プリセット間の連続補間 ----
-    // ★**段階切替にしない**のがユーザー決定 U2。廊下と部屋で響きが切り替わると
-    //   境目で「カチッ」と鳴って世界が嘘になるので、開放度から t を作って
-    //   I3DL2 の 13 パラメータを丸ごと混ぜる。
-    // ★平滑化は gain/lpf とは**別の半減期** (roomSmoothTicks、既定 18 = 300ms)。
-    //   reverb APO のパラメータ更新は重いので |Δt| > 0.01 でしか撃たない (spec S12)
+    // 段階切替にしない (開放度から t を作って I3DL2 の 13 パラメータを丸ごと混ぜる)。
+    // 平滑化は roomSmoothTicks。reverb APO の更新は重いので |Δt| > 0.01 でしか撃たない
     if (acStats_.active) {
         const float target = RoomBlend(acProbe_.openness, acComp->openSmall, acComp->openLarge);
         const float half = static_cast<float>(acComp->roomSmoothTicks);
@@ -540,8 +516,7 @@ void AudioSourceSystem::Update(World& world, AudioSystem& audio, const SoundLibr
             roomApplied_ = true;
         }
     } else {
-        // 調整卓が無い / 耳がグリッド外 = **資産のプリセットへ戻す**。
-        // 上書きを掛けっぱなしにすると、音響ボリュームを出た瞬間の響きが固まる
+        // 調整卓が無い / 耳がグリッド外 = 資産のプリセットへ戻す (掛けっぱなしだと響きが固まる)
         roomValid_ = false;
         roomApplied_ = false;
         roomT_ = 0.0f;
@@ -566,8 +541,8 @@ void AudioSourceSystem::Update(World& world, AudioSystem& audio, const SoundLibr
             const SoundAsset* asset = sounds.Get(src->sound.value);
             const bool usable = asset != nullptr && IsEntityActive(world, e);
             if (!usable) {
-                // 未割当 / 非アクティブ: 鳴っていれば止め、**started を戻す** —
-                // 再アクティブ化で playOnAwake がもう一度効く (Unity の OnEnable 相当)
+                // 未割当 / 非アクティブ: 鳴っていれば止め、started を戻す
+                // (再アクティブ化で playOnAwake がもう一度効く)
                 if (st.voice.Valid()) {
                     audio.Stop(st.voice);
                     st.voice = {};
@@ -581,7 +556,7 @@ void AudioSourceSystem::Update(World& world, AudioSystem& audio, const SoundLibr
             const AudioVec3 pos = PositionOf(wm);
 
             // ---- BGM (stream) は voice プールではなくストリーミングレーンで鳴らす (M45f) ----
-            // 定位も減衰もドップラーも掛からない (BGM は 2D)。**レーンは 1 本**なので、
+            // 定位も減衰もドップラーも掛からない (BGM は 2D)。レーンは 1 本なので、
             // stream の AudioSource を 2 つ置くと後勝ちでクロスフェードする
             if (asset->stream) {
                 if (simulateScripts && src->playOnAwake && !st.started) {
@@ -627,9 +602,7 @@ void AudioSourceSystem::Update(World& world, AudioSystem& audio, const SoundLibr
             }
             spatial.position = pos;
 
-            // ---- 遮蔽・回折の整形 (M68a)。**規則はこの 1 本だけ** ----
-            // 一発再生 (M68b の波) も同じ関数を通る = 「テストが見ている規則」と
-            // 「実際に鳴らしている規則」が構造的に一致する
+            // ---- 遮蔽・回折の整形 (M68a)。規則はこの 1 本だけ (一発再生も同じ関数を通る) ----
             if (acOn) {
                 float acGain = 1.0f;
                 AcousticShapeInfo info;
@@ -668,10 +641,8 @@ void AudioSourceSystem::Update(World& world, AudioSystem& audio, const SoundLibr
     });
 
     // ---- 鳴る波 (M68b): この tick に生まれた波を一発再生する ----
-    // ★probe を焼き直した**後**に流すので、同じフレームに生まれた波でも
-    //   「今の耳から見た経路」で整形される (これが tick 側 push / フレーム側 drain の理由)。
-    // ★調整卓が無い / 場が繋がっていない run では**捨てる**。上の swap で既に
-    //   キューは空なので、ここを素通りするだけで溜まらない
+    // probe を焼き直した後に流す (同じフレームに生まれた波も「今の耳から見た経路」で整形される)。
+    // 調整卓が無い / 場が繋がっていない run では捨てる (上の swap でキューは既に空)
     if (acOn) {
         for (const PendingWaveShot& shot : shots) {
             PlayDesc desc;
@@ -683,7 +654,7 @@ void AudioSourceSystem::Update(World& world, AudioSystem& audio, const SoundLibr
             if (r != WaveShotResult::Played) {
                 if (r == WaveShotResult::UnknownKey) {
                     ++acStats_.shotsUnknownKey;
-                    // ★tone ごとに 1 回だけ警告する。毎歩出すと足音のたびにログが埋まる
+                    // tone ごとに 1 回だけ警告する
                     if (shot.tone < 4u && !unknownToneWarned_[shot.tone]) {
                         unknownToneWarned_[shot.tone] = true;
                         MYE_LOG_WARN("[audio] unknown sound key for acoustic tone %u "
@@ -699,9 +670,8 @@ void AudioSourceSystem::Update(World& world, AudioSystem& audio, const SoundLibr
             ++acStats_.shaped;
             ++acStats_.classCount[static_cast<int>(info.cls)];
             if (acLog) {
-                // ★src は**発音元エンティティ** (無ければ -1)。名前は引かない — drain は
-                //   tick の後なので、鳴らした主体が既に破棄されていることがある
-                //   (借用するなら IsAlive 検査が要る)。tone は音色の識別に足りる
+                // src は発音元エンティティ (無ければ -1)。名前は引かない
+                // (drain は tick の後なので、主体が既に破棄されていることがある)
                 const int src =
                     shot.source.IsNull() ? -1 : static_cast<int>(shot.source.index);
                 // key = 積む側が決めた名前キーのハッシュ (0 = tone マップ)。名前は引かない
@@ -716,9 +686,8 @@ void AudioSourceSystem::Update(World& world, AudioSystem& audio, const SoundLibr
                              static_cast<double>(acProbe_.valid ? acProbe_.openness : 0.0f),
                              static_cast<double>(roomT_));
             }
-            // ★戻り値を捨てない。無効ハンドル = voice が立たなかった (クリップ未ロード /
-            //   suspend / 枯渇) ので数える。ここを見ていないと「ログは 51 行出ているのに
-            //   1 音も鳴っていない」が緑のまま通る
+            // ★戻り値を捨てない。無効ハンドル = voice が立たなかった、を数える
+            //   (見ていないと「ログは出ているのに 1 音も鳴っていない」が緑のまま通る)
             if (!audio.Play(desc).Valid()) {
                 ++acStats_.shotsPlayFailed;
             }
@@ -726,9 +695,8 @@ void AudioSourceSystem::Update(World& world, AudioSystem& audio, const SoundLibr
     }
 
     // ---- Deep-Modal 衝突音 (M76f) ----
-    // ★wave shot と違い **acOn を要求しない** — ModalSound は AcousticAudio の有無と
-    //   無関係に鳴る (置いてあるのが「衝突音」であって「聴覚シム」ではないため)。
-    //   acOn のときだけ ShapeAcousticSpatial で遮蔽・回折を足す
+    // wave shot と違い acOn を要求しない (ModalSound は AcousticAudio の有無と無関係に鳴る)。
+    // acOn のときだけ ShapeAcousticSpatial で遮蔽・回折を足す
     {
         const bool modalLog =
             modalLogTicks_ > 0 && tickIndex < static_cast<uint64_t>(modalLogTicks_);
@@ -748,9 +716,7 @@ void AudioSourceSystem::Update(World& world, AudioSystem& audio, const SoundLibr
                 world.IsAlive(impact.source) ? world.GetComponent<ModalSoundComponent>(impact.source)
                                              : nullptr;
             if (comp == nullptr) {
-                // 発音元 / コンポーネントが push の後に消えた (drain は tick の後なので稀に起きる)。
-                // 専用の結果値は無いので NotReady 側へ畳む (notReady バケットと同じ意味 —
-                // 「今回は鳴らせなかった」)
+                // 発音元 / コンポーネントが push の後に消えた。NotReady 側へ畳む
                 result = ModalShotResult::NotReady;
                 ++modalStats_.notReady;
             } else {
@@ -767,9 +733,8 @@ void AudioSourceSystem::Update(World& world, AudioSystem& audio, const SoundLibr
                     const ModalMeshRef ref = ResolveModalMesh(world, impact.source, *comp);
                     ModalState state = (ref.id == impact.mesh) ? modalLibrary_->Request(ref)
                                                                : ModalState::Missing;
-                    // NoModel (.dmnet 未ロード) は BakeSync を呼んでも同じ理由で失敗するだけなので
-                    // 焼き直さない。呼ぶと state が Failed に上書きされ、r= のログが
-                    // 「NotReady」と「NoModel」を取り違える (集計バケットは同じでも診断行の意味が変わる)
+                    // ★NoModel (.dmnet 未ロード) は焼き直さない (BakeSync を呼ぶと state が Failed に
+                    //   上書きされ、r= のログが NotReady と NoModel を取り違える)
                     if (state != ModalState::Ready && state != ModalState::NoModel && modalSyncBake_
                         && ref.id == impact.mesh) {
                         const auto t0 = std::chrono::steady_clock::now();
@@ -817,10 +782,8 @@ void AudioSourceSystem::Update(World& world, AudioSystem& audio, const SoundLibr
                             if (result == ModalShotResult::BelowMin) {
                                 ++modalStats_.belowMin;
                             } else {
-                                // --modal-wav-dump (M76h の耳確認用調査ツール): クリップ池 /
-                                // Play() の成否に関わらず、実際に合成できた PCM をそのまま書く
-                                // (プール満杯や再生失敗も「音は作れていた」ことの証拠として残す)。
-                                // 後段の std::move(clip) より前で書くこと — 移動後は空になる
+                                // --modal-wav-dump: クリップ池 / Play() の成否に関わらず、合成できた PCM を
+                                // そのまま書く。★後段の std::move(clip) より前で書く (移動後は空になる)
                                 if (!modalWavDumpDir_.empty()) {
                                     wchar_t wavPath[512];
                                     std::swprintf(wavPath, 512, L"%ls\\shot_%04d_%llu_%u.wav",
@@ -832,28 +795,15 @@ void AudioSourceSystem::Update(World& world, AudioSystem& audio, const SoundLibr
                                                      wavPath);
                                     }
                                 }
-                                // --modal-face-probe (M76h の耳確認用調査ツール): 実衝突は常に
-                                // 重力方向 (同じ面) にしか当たらないため、「面で音が変わる」を
-                                // 実測するにはこの合成し直しが要る。Inspector の
-                                // FireModalPreviewFace (InspectorWindow.cpp) と同じ式 (ローカル
-                                // AABB 面中心 + 内向き法線 × 力積) をヘッドレスで 6 面ぶん回す —
-                                // 幾何の式だけの小さな複製 (BuildModes/MakeModalShotPlay 自体は
-                                // 呼び直すだけで 2 本目を書いていない)。実際の再生・クリップ池には
-                                // 一切触れない (書き出し専用)
+                                // --modal-face-probe: 6 面ぶんを合成し直して書く (書き出し専用。再生・
+                                // クリップ池には触れない)。式は Inspector の FireModalPreviewFace と同じ
+                                // (ローカル AABB 面中心 + 内向き法線 × 力積)
                                 if (modalFaceProbe_ && !modalFaceProbeDone_
                                     && !modalWavDumpDir_.empty()) {
                                     modalFaceProbeDone_ = true;
-                                    // Inspector の面打ちプレビューと同じ既定衝撃力を使う
-                                    // (kModalPreviewDefaultImpulse、ModalAudio.h。旧 kProbeImpulse
-                                    // はここだけの独自定数だったため sub-10 H で一本化した —
-                                    // reviewer round 1 指摘 2: 「4.0 では 6 面すべて BelowMin」の
-                                    // 是正がヘッドレス側だけ先に直り、Inspector 側が据え置かれていた)。
-                                    // ★[追加] `MYE_MODAL_PROBE_IMPULSE` (計測用の環境変数、
-                                    // `MYE_MODAL_THREADS` と同型) で上書きできる — sub-10 の
-                                    // dBFS×J 較正表は実際の物理バウンドだけでは J の低い側
-                                    // (0.35〜100 N・s) を作れないため、この経路で任意の J を
-                                    // 実際の推論結果に対して振れるようにした (CLI フラグにしない
-                                    // 理由は engine_spec の CLI 表を増やすほどの恒久機能ではないため)
+                                    // Inspector の面打ちプレビューと同じ既定衝撃力
+                                    // (kModalPreviewDefaultImpulse、ModalAudio.h)。計測用の環境変数
+                                    // MYE_MODAL_PROBE_IMPULSE で上書きできる
                                     float probeImpulse = kModalPreviewDefaultImpulse;
                                     if (const char* env = std::getenv("MYE_MODAL_PROBE_IMPULSE")) {
                                         const float v = static_cast<float>(std::atof(env));
@@ -876,7 +826,7 @@ void AudioSourceSystem::Update(World& world, AudioSystem& audio, const SoundLibr
                                                               + fm->frame.aabbMax[a]);
                                         }
                                         probeImpact.k[0] = probeImpact.k[1] = probeImpact.k[2] = 0.0f;
-                                        // sub-10 A: CollectModalImpacts と同じ圧縮カーブを通す
+                                        // CollectModalImpacts と同じ圧縮カーブを通す
                                         probeImpact.k[axis] =
                                             (positive ? -1.0f : 1.0f) * ModalImpulseCurve(probeImpulse);
                                         probeImpact.excessImpulse = probeImpulse;

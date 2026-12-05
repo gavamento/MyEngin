@@ -393,14 +393,12 @@ bool PlayMusicSound(AudioSystem& audio, const SoundAsset& s, float fadeSeconds)
 
 AudioHandle PreviewSound(AudioSystem& audio, const SoundAsset& s)
 {
-    // stream = BGM はボイスプールに載せずストリーミングレーンで鳴らす (M45f)。
-    // 2 つ目の BGM アセットを続けて試聴すると、そのままクロスフェードが聴ける
+    // stream = BGM はボイスプールに載せずストリーミングレーンで鳴らす (M45f)
     if (s.stream) {
         PlayMusicSound(audio, s, kMusicDefaultFadeSeconds);
         return {}; // BGM レーンにボイスハンドルは無い
     }
-    // 試聴は「先頭バリエーション・揺らぎ無し」で固定する (押すたびに音が変わると
-    // パラメータを詰めている最中に何を聴いているのか分からなくなる)
+    // 試聴は「先頭バリエーション・揺らぎ無し」で固定する
     const int index = FirstAssignedVariation(s);
     if (index < 0) {
         MYE_LOG_WARN("[sound] no clip assigned: %s", s.name.c_str());
