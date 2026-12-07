@@ -43,6 +43,16 @@ float CompareSplitFromMouse(float mouseX, float imageLeft, float imageWidth)
     return std::clamp((mouseX - imageLeft) / imageWidth, kCompareSplitMin, kCompareSplitMax);
 }
 
+InputRect GameMouseAreaFor(const InputRect& imageRect, bool compare, bool dividerHoveredLastFrame, bool dividerPressed,
+                           bool pressedOutsideImage)
+{
+    // 帯を除いた矩形は 1 枚で表せないので、帯に触れている間は 0 にする
+    if (pressedOutsideImage || (compare && (dividerHoveredLastFrame || dividerPressed))) {
+        return InputRect{};
+    }
+    return imageRect;
+}
+
 void GameViewWindow::OnRenderViews(EngineContext& ctx)
 {
     // 見えていない (閉じた / タブの裏) なら描かない。SceneView と同じ規則
@@ -109,6 +119,9 @@ void GameViewWindow::OnRenderViews(EngineContext& ctx)
 
 void GameViewWindow::OnImGui(EngineContext& ctx, const Selection& selection)
 {
+    // 前フレームのホバーは読んだらすぐ落とす (画像を描けなかったフレームを挟めば持ち越さない)
+    const bool dividerHoveredLastFrame = dividerHovered_;
+    dividerHovered_ = false;
     gameArea_ = {}; // 画像を描けたフレームだけ下で埋める (早期 return = 見えていない)
     shownLastFrame_ = false;
     if (!open) {
@@ -167,6 +180,9 @@ void GameViewWindow::OnImGui(EngineContext& ctx, const Selection& selection)
         const CompareLayout layout = ComputeCompareLayout(imgSize.x, compareSplit_);
         constexpr float kDividerGrab = 12.0f;
         const float dividerX = imgPos.x + layout.splitPx;
+        if (!compare || !ImGui::GetIO().MouseDown[ImGuiMouseButton_Left]) {
+            dividerPressed_ = false;
+        }
         if (imgSize.x > 0.0f && imgSize.y > 0.0f) {
             if (compare) {
                 ImGui::SetNextItemAllowOverlap(); // 後から重ねる分割線のつかみが優先される
@@ -191,6 +207,10 @@ void GameViewWindow::OnImGui(EngineContext& ctx, const Selection& selection)
                 if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
                     ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
                 }
+                dividerHovered_ = ImGui::IsItemHovered();
+                if (ImGui::IsItemActivated()) {
+                    dividerPressed_ = true;
+                }
                 if (ImGui::IsItemActive()) {
                     compareSplit_ = CompareSplitFromMouse(ImGui::GetIO().MousePos.x, imgPos.x, imgSize.x);
                 }
@@ -209,10 +229,11 @@ void GameViewWindow::OnImGui(EngineContext& ctx, const Selection& selection)
         // ゲームがクリックを受け取る範囲 = この画像 (EngineLoop が範囲外のクリックを捨てる)。
         // ★マルチビューポートは無効 (ImGuiRenderer は Docking だけ) なので、ImGui のスクリーン座標が
         //   そのままメインウィンドウのクライアント px = InputSnapshot.mouseX/Y と同じ系
-        gameArea_.x = static_cast<int32_t>(imgPos.x);
-        gameArea_.y = static_cast<int32_t>(imgPos.y);
-        gameArea_.w = static_cast<int32_t>(imgSize.x);
-        gameArea_.h = static_cast<int32_t>(imgSize.y);
+        InputRect imageRect;
+        imageRect.x = static_cast<int32_t>(imgPos.x);
+        imageRect.y = static_cast<int32_t>(imgPos.y);
+        imageRect.w = static_cast<int32_t>(imgSize.x);
+        imageRect.h = static_cast<int32_t>(imgSize.y);
         // ★画像の外で押したボタンを押し続けている間は「見えていない」(w = h = 0) と報告する。
         //   再生中に Scene タブから Game タブへ切り替えると、タブを押した同じフレームで Game が
         //   見えるようになりカーソルロックが掛かる。ロックは毎フレームカーソルを画像の中央へ
@@ -222,19 +243,19 @@ void GameViewWindow::OnImGui(EngineContext& ctx, const Selection& selection)
         //   ことがある)。0 の範囲は EngineLoop でロック保留とクリック全捨てになるが、押したのは
         //   画像の外なのでゲームが受け取るべきクリックは無い。離した次のフレームからロックが掛かる
         const ImGuiIO& mouseIo = ImGui::GetIO();
+        bool pressedOutsideImage = false;
         for (int button = 0; button < ImGuiMouseButton_COUNT; ++button) {
             const ImVec2 pressedAt = mouseIo.MouseClickedPos[button];
-            // 比較の分割線のつかみで押したクリックは画像の外と同じ扱い (ゲームにクリックを渡さない)
-            const bool pressedOnDivider = compare && pressedAt.x >= dividerX - kDividerGrab * 0.5f
-                                          && pressedAt.x < dividerX + kDividerGrab * 0.5f;
-            const bool pressedInside = !pressedOnDivider && pressedAt.x >= imgPos.x && pressedAt.y >= imgPos.y
+            const bool pressedInside = pressedAt.x >= imgPos.x && pressedAt.y >= imgPos.y
                                        && pressedAt.x < imgPos.x + imgSize.x && pressedAt.y < imgPos.y + imgSize.y;
             if (mouseIo.MouseDown[button] && !pressedInside) {
-                gameArea_.w = 0;
-                gameArea_.h = 0;
+                pressedOutsideImage = true;
                 break;
             }
         }
+        // 分割線の帯 (前フレームのホバー / 押している間) も 0 にする。押した位置と分割線の位置は
+        // 比べない (ドラッグで分割線が動くと外れるため)。押した 1 フレーム目は前フレームのホバーで塞ぐ
+        gameArea_ = GameMouseAreaFor(imageRect, compare, dividerHoveredLastFrame, dividerPressed_, pressedOutsideImage);
 
         ImDrawList* dl = ImGui::GetWindowDrawList();
         float statsOffsetY = 0.0f;

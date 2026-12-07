@@ -2065,7 +2065,14 @@ void EditorApp::DrawMainMenuBar(EngineContext& ctx)
         ImGui::MenuItem(Tr(StrId::Win_Diff), nullptr, &sourceControl_.diffOpen);
         ImGui::MenuItem(Tr(StrId::Win_AiChanges), nullptr, &aiChanges_.open);
         ImGui::MenuItem(Tr(StrId::Win_Browser), nullptr, &browser_.open);
-        ImGui::MenuItem(Tr(StrId::Win_Look), nullptr, &lookWindow_.open);
+        // 開いている窓を閉じるときは × ボタンと同じ確認 (未適用の試しがあれば適用 / 破棄 / キャンセル) を通す
+        if (ImGui::MenuItem(Tr(StrId::Win_Look), nullptr, lookWindow_.open)) {
+            if (lookWindow_.open) {
+                lookWindow_.RequestClose();
+            } else {
+                lookWindow_.open = true;
+            }
+        }
         ImGui::MenuItem(Tr(StrId::Win_Terminal), nullptr, &terminal_.open);
         ImGui::MenuItem(Tr(StrId::Win_ParticleSettings), nullptr, &particleSettings_.open);
         ImGui::MenuItem(Tr(StrId::Win_SoundGenerator), nullptr, &soundGen_.open);
@@ -2623,7 +2630,15 @@ void EditorApp::DrawLookConfirmModal(EngineContext& ctx)
     ImGui::TextUnformatted(Tr(StrId::Look_ConfirmBody));
     ImGui::Spacing();
     const PendingAction action = lookPendingAction_;
-    if (ImGui::Button(Tr(StrId::Look_Apply), ImVec2(110, 0))) {
+    // 試しが元のカメラから切り離されているときは適用できない (破棄かキャンセルを選ぶ)
+    const bool lookDetached = lookWindow_.Session().Detached();
+    ImGui::BeginDisabled(lookDetached);
+    const bool applyClicked = ImGui::Button(Tr(StrId::Look_Apply), ImVec2(110, 0));
+    ImGui::EndDisabled();
+    if (lookDetached && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", Tr(StrId::Look_DetachedApplyRefuse));
+    }
+    if (applyClicked) {
         lookPendingAction_ = PendingAction::None;
         ImGui::CloseCurrentPopup();
         if (lookWindow_.Session().Apply() == LookApplyResult::Ok) {

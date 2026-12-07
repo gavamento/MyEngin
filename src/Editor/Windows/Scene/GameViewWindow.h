@@ -22,6 +22,14 @@ CompareLayout ComputeCompareLayout(float imageWidth, float split);
 // つまみのドラッグ: マウスの x から分割線の割合を求める (範囲へ丸める)
 float CompareSplitFromMouse(float mouseX, float imageLeft, float imageWidth);
 
+// ゲームがマウスを受け取る範囲を決める (ImGui に依存しない)。
+// 0 の範囲 (w = h = 0) は EngineLoop でロック保留 + クリック全捨てになる。
+//   pressedOutsideImage: 画像の外で押したボタンを押し続けている
+//   dividerHoveredLastFrame / dividerPressed: 比較の分割線の帯へのホバー (前フレーム) / 押している間。
+//   EngineLoop は OnImGui より前に前フレームの範囲でマスクするので、押す前のホバーで閉じておく必要がある
+InputRect GameMouseAreaFor(const InputRect& imageRect, bool compare, bool dividerHoveredLastFrame, bool dividerPressed,
+                           bool pressedOutsideImage);
+
 // ゲームカメラ (シーン内の CameraComponent) 視点の表示 (engine_spec.md 9 章)
 class GameViewWindow {
 public:
@@ -65,6 +73,8 @@ private:
     bool compareWasActive_ = false;     // 前回の OnRenderViews で 2 枚描いた (開始の検出用)
     bool compareBlockWarned_ = false;   // 使えない実行での WARN を出した (1 回だけ)
     float compareSplit_ = 0.5f;         // 分割線の位置 (窓のセッション中だけ覚える)
+    bool dividerHovered_ = false;       // 前フレームで分割線の帯にホバーしていた
+    bool dividerPressed_ = false;       // 分割線を押し始めてからボタンを離すまで
     // OnRenderViews で採ったワールド追従 UI の射影 (OnImGui のアウトラインが同フレームで読む)
     uilayout::UIWorldContext uiWc_;
     bool uiWcValid_ = false;

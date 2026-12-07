@@ -437,6 +437,99 @@ bool RunLookSelfTest()
         check(!oldFile.lookInSceneView && oldFile.snapScale == 0.25f, "settings: an older file without the key keeps the default off");
     }
 
+    // ============ 9b) 対象カメラの切替・消失で、変更のある試しを黙って捨てない ============
+    {
+        Scene sc;
+        UndoStack undoC;
+        Selection selC;
+        EngineContext ctxC = ctx;
+        ctxC.scene = &sc;
+        undoC.SetFileOpContext(&ctxC);
+        LookEnv envC = env;
+        envC.ctx = &ctxC;
+        envC.undo = &undoC;
+        envC.selection = &selC;
+        envC.scenePath.clear();
+        const EntityID camA = MakeCamera(sc, true);
+        const EntityID camB = MakeCamera(sc, true);
+        World& w = sc.GetWorld();
+        std::snprintf(w.GetComponent<NameComponent>(camB)->value, sizeof(NameComponent::value), "%s", "CamB");
+        const auto makePrimary = [&](EntityID e) {
+            w.GetComponent<CameraComponent>(camA)->isPrimary = (e == camA);
+            w.GetComponent<CameraComponent>(camB)->isPrimary = (e == camB);
+        };
+        makePrimary(camA);
+
+        LookSession s;
+        s.Update(envC);
+        check(s.Camera() == camA && !s.Detached(), "camera swap: starts on camera A");
+        // (a) 変更のある試し + 対象カメラが変わる
+        s.SetBuiltinOn(kBloomEffect, true);
+        makePrimary(camB);
+        s.Update(envC);
+        check(s.Detached() && s.HasChanges() && s.Trial().postFx.bloomOn, "camera swap (a): the edited trial is kept and marked detached");
+        check(s.RenderOverride() == nullptr, "camera swap (a): the detached trial is not passed to rendering");
+        check(s.Apply() == LookApplyResult::Detached, "camera swap (a): Apply is refused");
+        check(s.CameraName() == "Cam" && s.Camera() == camB, "camera swap (a): the band keeps the original camera name, the target is camera B");
+        // (b) 元のカメラが戻る
+        makePrimary(camA);
+        s.Update(envC);
+        const LookOverride* back = s.RenderOverride();
+        check(!s.Detached() && s.HasChanges() && back != nullptr && back->sourceCamera == camA,
+              "camera swap (b): back on camera A the band clears and the trial continues");
+        // (c) 変更の無い試しは追従する
+        s.Revert();
+        makePrimary(camB);
+        s.Update(envC);
+        check(!s.Detached() && s.Camera() == camB && s.CameraName() == "CamB" && !s.HasChanges(),
+              "camera swap (c): an unedited trial follows the new camera");
+        // (d) 新規 fxstack の予約はカメラが消えても残る
+        makePrimary(camA);
+        s.Update(envC);
+        s.AddEntry(FxStackKind::Post, "A.post", PostInsertionPoint::AfterTonemap, false);
+        check(s.Apply() == LookApplyResult::Ok, "camera swap (d): Apply with a new fxstack");
+        const AssetID guidC = w.GetComponent<CameraPostFxComponent>(camA)->fxStack;
+        w.DestroyEntity(camA);
+        w.DestroyEntity(camB);
+        w.ApplyStructuralChanges();
+        s.Update(envC);
+        check(!s.HasCamera() && !s.Detached(), "camera swap (d): all cameras gone and nothing edited -> no camera");
+        const std::wstring newScene = (root / "scenes" / "lvlD.scene.json").wstring();
+        s.RetargetNewDocuments(std::wstring(), newScene);
+        check(fs::path(resources.fxStacks.PathOf(guidC)).filename() == L"lvlD.fxstack.json",
+              "camera swap (d): the new-fxstack reservation survives the camera deletion (retarget still works)");
+        // (e) 試しを編集 → カメラを削除 → 保持 → 捨てて読み直すとカメラなし
+        const EntityID camE = MakeCamera(sc, true);
+        s.Update(envC);
+        s.SetBuiltinOn(kBloomEffect, true);
+        w.DestroyEntity(camE);
+        w.ApplyStructuralChanges();
+        s.Update(envC);
+        check(s.Detached() && s.HasChanges() && !s.HasCamera() && s.RenderOverride() == nullptr,
+              "camera swap (e): the edited trial survives the camera deletion");
+        check(s.Apply() == LookApplyResult::Detached, "camera swap (e): Apply is refused without a camera too");
+        s.Revert();
+        check(!s.Detached() && !s.HasCamera() && !s.HasChanges(), "camera swap (e): discard and reload leaves no camera");
+        s.Reset();
+
+        // ゲームがマウスを受け取る範囲 (比較の分割線の帯)
+        const InputRect image{ 10, 20, 640, 360 };
+        const auto isZero = [](const InputRect& r) { return r.w == 0 && r.h == 0; };
+        check(!isZero(GameMouseAreaFor(image, true, false, false, false)), "mouse area: untouched compare view hands the image to the game");
+        check(isZero(GameMouseAreaFor(image, true, true, false, false)), "mouse area: hovering the divider last frame closes it (the first press frame)");
+        check(isZero(GameMouseAreaFor(image, true, false, true, false)), "mouse area: held divider stays closed however far it is dragged");
+        check(!isZero(GameMouseAreaFor(image, false, true, true, false)), "mouse area: without compare the divider flags do not matter");
+        check(isZero(GameMouseAreaFor(image, false, false, false, true)), "mouse area: pressed outside the image still closes it");
+
+        // 表面の行の対象数: 描画通番が進まなければ不明
+        StatsFreshness fresh;
+        check(!fresh.Observe(0, 100), "stats: a view never rendered is unknown");
+        check(fresh.Observe(5, 101) && fresh.Observe(6, 102) && fresh.Observe(7, 103), "stats: advancing serial is fresh");
+        check(fresh.Observe(7, 104), "stats: one frame behind is still fresh");
+        check(!fresh.Observe(7, 105), "stats: serial stopped for two frames is unknown (Game view hidden)");
+        check(fresh.Observe(8, 106), "stats: fresh again when the Game view renders");
+    }
+
     // ============ 10) 標準の表面 9 本の登録 (M109 sub-08) ============
     {
         LookLibrary lib;

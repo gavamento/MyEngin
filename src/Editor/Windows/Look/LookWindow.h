@@ -34,6 +34,25 @@ struct LookWindowEnv {
     std::function<void(const std::wstring&)> openInEditor; // 自作シェーダーを外部エディタで開く
 };
 
+// 表面の行の対象数が新しいかを、描画通番 (SurfaceOverrideStats::renderSerial) の進みで見る。
+// 通番が kStaleFrames フレーム以上進まなければ、そのビューは描かれていない (数は不明)
+struct StatsFreshness {
+    static constexpr int kStaleFrames = 2;
+    // 毎フレーム 1 回 (frame は ImGui のフレーム数)。戻り値 = 数を信じてよいか
+    bool Observe(uint64_t serial, int frame)
+    {
+        if (serial != lastSerial_) {
+            lastSerial_ = serial;
+            lastChangeFrame_ = frame;
+        }
+        return serial != 0 && frame - lastChangeFrame_ < kStaleFrames;
+    }
+
+private:
+    uint64_t lastSerial_ = 0;
+    int lastChangeFrame_ = 0;
+};
+
 // 窓の操作は LookSession (試し) だけを変える。描画は EditorApp が RenderOverride を Game ビューへ渡す
 class LookWindow {
 public:
@@ -47,6 +66,15 @@ public:
 
     // 窓を閉じようとして未適用の試しがある (確認ダイアログを窓の中で出す)
     void RequestCloseConfirm() { closeConfirmRequested_ = true; }
+    // 閉じる要求 (× ボタン・メニュー共通)。未適用の変更があれば確認を出して窓は開いたまま、無ければ閉じる
+    void RequestClose()
+    {
+        if (session_.HasChanges()) {
+            RequestCloseConfirm();
+        } else {
+            open = false;
+        }
+    }
 
     // Game ビューの左右比較 (左 = 適用中、右 = 試し) を要求しているか。窓を開いている間だけ意味を持つ。保存しない
     bool CompareOn() const { return compare_; }
@@ -79,6 +107,7 @@ private:
     bool libraryInit_ = false;
     PropertySchemaCache schemaCache_;
     std::string statusText_;
+    StatsFreshness statsFreshness_;
 };
 
 } // namespace mye

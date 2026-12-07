@@ -287,9 +287,12 @@ const std::vector<BuiltinEffect>& BuiltinEffects()
 // 状態の読み書き
 // ---------------------------------------------------------------------------
 
-void LookSession::Reset()
+void LookSession::ClearOwner()
 {
     camera_ = kNullEntity;
+    ownerEntity_ = kNullEntity;
+    hasOwner_ = false;
+    detached_ = false;
     cameraFileId_ = 0;
     cameraName_.clear();
     applied_ = LookSnapshot{};
@@ -297,8 +300,13 @@ void LookSession::Reset()
     base_ = LookSnapshot{};
     baseChanged_ = false;
     strengthMemory_.clear();
-    newDocs_.clear();
     ++trialRevision_;
+}
+
+void LookSession::Reset()
+{
+    ClearOwner();
+    newDocs_.clear();
 }
 
 void LookSession::Update(const LookEnv& env)
@@ -316,17 +324,46 @@ void LookSession::Update(const LookEnv& env)
     EntityID found = kNullEntity;
     const uint32_t lane = ctx->renderSystem != nullptr ? ctx->renderSystem->ViewLane() : 0u;
     camselect::ForEachCameraPick(world, lane, [&](Archetype& arch, uint32_t row) { found = arch.EntityAt(row); });
+    // 試しに変更がある (持ち主のカメラが変わっても黙って捨てない)
+    const bool edited = hasOwner_ && !SnapshotEqual(trial_, base_);
     if (found.IsNull()) {
-        if (!camera_.IsNull()) {
-            Reset();
+        if (!hasOwner_) {
+            camera_ = kNullEntity;
+        } else if (edited) {
+            detached_ = true;
+            camera_ = kNullEntity;
+        } else {
+            ClearOwner();
         }
         return;
     }
     const FileIdComponent* fid = world.GetComponent<FileIdComponent>(found);
     const uint64_t fileId = fid != nullptr ? fid->value : 0;
-    const bool cameraChanged = camera_.IsNull() || fileId != cameraFileId_ || (fileId == 0 && found != camera_);
+    const bool isOwner = hasOwner_ && (fileId != 0 ? fileId == cameraFileId_ : (cameraFileId_ == 0 && found == ownerEntity_));
+    if (!isOwner) {
+        if (edited) {
+            // 試しは元のカメラのもの。保持して、描画にも適用にも使わない
+            detached_ = true;
+            camera_ = found;
+            return;
+        }
+        // 変更の無い試しは新しい対象に追従する
+        ClearOwner();
+        camera_ = found;
+        ownerEntity_ = found;
+        hasOwner_ = true;
+        cameraFileId_ = fileId;
+        if (const NameComponent* name = world.GetComponent<NameComponent>(found)) {
+            cameraName_ = name->value;
+        }
+        RefreshApplied();
+        trial_ = applied_;
+        base_ = applied_;
+        return;
+    }
+    detached_ = false; // 元のカメラが対象に戻った
     camera_ = found;
-    cameraFileId_ = fileId;
+    ownerEntity_ = found;
     if (const NameComponent* name = world.GetComponent<NameComponent>(found)) {
         cameraName_ = name->value;
     } else {
@@ -334,15 +371,6 @@ void LookSession::Update(const LookEnv& env)
     }
 
     RefreshApplied();
-    if (cameraChanged) {
-        trial_ = applied_;
-        base_ = applied_;
-        baseChanged_ = false;
-        strengthMemory_.clear();
-        ++trialRevision_;
-        return;
-    }
-    const bool edited = !SnapshotEqual(trial_, base_);
     if (!edited) {
         // 試しに変更が無い間は適用中に追従する (版は中身が変わったときだけ進める)
         const bool differs = !SnapshotEqual(trial_, applied_);
@@ -376,7 +404,7 @@ void LookSession::RefreshApplied()
 
 int LookSession::ChangeCount() const
 {
-    if (!HasCamera()) {
+    if (!HasCamera() && !detached_) {
         return 0;
     }
     int n = 0;
@@ -462,8 +490,8 @@ bool LookSession::FxStackIsDirty() const
 
 const LookOverride* LookSession::RenderOverride()
 {
-    if (!HasCamera() || !HasChanges()) {
-        return nullptr;
+    if (!HasCamera() || detached_ || !HasChanges()) {
+        return nullptr; // 切り離し中の試しは別のカメラのものなので描画に渡さない
     }
     for (FxStackEntry& e : trial_.doc.passes) {
         Revalidate(e);
@@ -829,6 +857,9 @@ LookApplyResult LookSession::Apply()
     if (env_.playing) {
         return LookApplyResult::PlayMode;
     }
+    if (detached_) {
+        return LookApplyResult::Detached;
+    }
     if (!HasCamera() || env_.ctx == nullptr || env_.undo == nullptr || env_.selection == nullptr) {
         return LookApplyResult::NoCamera;
     }
@@ -903,6 +934,13 @@ LookApplyResult LookSession::Apply()
 
 void LookSession::Revert()
 {
+    if (detached_) {
+        // 試しを捨てて、今の対象カメラ (無ければ「カメラなし」) に読み直す
+        const LookEnv env = env_;
+        ClearOwner();
+        Update(env);
+        return;
+    }
     if (!HasCamera()) {
         return;
     }

@@ -151,3 +151,4 @@ SELF_EVAL: sub-06 (round 1)
 
 ## フィードバック履歴
 - round 1: VERDICT OK。受け入れ 1〜4・6・7 を確認 (s6_cmp.png / s6_scene_on.png を planner が目視、L7 は負例で Deferred の感度を確認済み)。5 は受け入れ条件どおり手動確認手順を実装メモに書いた形で満たす (実機の操作は sub-09 の test_checklists と reviewer)。差分 5 件はすべて了承し spec §4.1 / §4.3 に反映。nit: 比較中の「適用中」の札が Game ビューの統計の表示 (fps / entities) とゲーム内 UI の SCORE に近接して重なり気味 — 札の高さ分だけ統計の表示を下げるか、札を半透明のまま小さくする (reviewer の判断に委ねる)。件名 "M109g: ルックの左右比較 (Game ビューの分割) と Scene ビューのルック表示"
+- review-1 (2026-12-08): 差し戻し。修正は sub-11 にまとめる。#1 [major] 受け入れ 5 が未達: 分割線が押した点から 6 px 以上動くと遮断が外れる (MouseClickedPos を毎フレーム動く dividerX と比べている)。押した 1 フレーム目は、前フレームの gameArea_ でマスクされるので漏れる。round 1 で「手動確認手順の記述で満たす」とした planner の判定が甘かった (コードの経路を追えば分かった)。nit (札と統計表示の近接) は reviewer が既存の振る舞いと判定したので、扱わない

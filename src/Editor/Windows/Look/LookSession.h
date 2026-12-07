@@ -72,7 +72,8 @@ struct LookEnv {
     bool playing = false;    // Play 中は適用・保存を拒否する
 };
 
-enum class LookApplyResult : uint8_t { Ok, NothingToApply, PlayMode, NoCamera, NoPath, Failed };
+// Detached = 試しの元のカメラが今の対象ではない (適用できない)
+enum class LookApplyResult : uint8_t { Ok, NothingToApply, PlayMode, NoCamera, Detached, NoPath, Failed };
 
 enum class LookRowDiff : uint8_t { Same, Modified, Added };
 
@@ -85,11 +86,18 @@ public:
     void Update(const LookEnv& env);
     // 試しも土台も捨てる (シーンの切替・新規・読み直し)。新規 fxstack の予約の覚えも捨てる
     void Reset();
+    // 持ち主 (カメラ側) の状態だけ捨てる。新規 fxstack の予約 (newDocs_) は残す
+    void ClearOwner();
 
     // ---- 状態 ----
+    // 今の対象カメラがあるか
     bool HasCamera() const { return !camera_.IsNull(); }
     EntityID Camera() const { return camera_; }
+    // 試しの持ち主のカメラ名。切り離し中は元のカメラの名前 (今の対象ではない)
     const std::string& CameraName() const { return cameraName_; }
+    // 変更のある試しが残ったまま、対象カメラが変わった・消えた。試しは描画に渡さず、適用もできない。
+    // 元のカメラが対象に戻れば解ける。Revert で今の対象へ読み直す
+    bool Detached() const { return detached_; }
     const LookSnapshot& Applied() const { return applied_; }
     const LookSnapshot& Trial() const { return trial_; }
     // 試しの変更の数 (組み込みの効果 1 件ごと + fxstack の追加・削除・変更・並べ替え)
@@ -145,7 +153,7 @@ public:
     // 試し → 適用中。1 つの Undo エントリ。カメラに CameraPostFx が無ければ付ける。
     // fxstack が無く試しに行があれば <シーン名>.fxstack.json を予約して参照を入れる
     LookApplyResult Apply();
-    // 試しを捨てて適用中に戻す (土台も取り直す)
+    // 試しを捨てて適用中に戻す (土台も取り直す)。切り離し中は今の対象カメラへ読み直す
     void Revert();
 
     // ---- グループ割当 (シーンの編集。試しではない) ----
@@ -189,6 +197,10 @@ private:
     LookSnapshot trial_;
     LookSnapshot base_;           // 試しを始めた時点の適用中 (外の変更の検出用)
     bool baseChanged_ = false;
+    // 試しの持ち主がいる。切り離し中は camera_ が今の対象 (無ければ null)、cameraFileId_ / cameraName_ / ownerEntity_ が持ち主
+    bool hasOwner_ = false;
+    bool detached_ = false;
+    EntityID ownerEntity_ = kNullEntity;
     uint64_t trialRevision_ = 1;
     CameraPostFxComponent baseline_ = {}; // CameraPostFx が無いカメラの土台 (グローバル設定から)
     // 強さ 0 が OFF の効果: OFF にしたときの直前の値 (ON で戻す)。効果の添字 → 値

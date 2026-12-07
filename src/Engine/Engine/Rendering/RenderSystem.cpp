@@ -1723,6 +1723,7 @@ void RenderSystem::CollectDrawables(World& world, RenderResources& resources, co
         // この描画で使われなかった派生マテリアル (fxstack から消えた上書き / 居なくなった物) を捨てる
         resources.materials.SweepDerivedSurfaces(overrideOwner, overrideSerial);
         overrideStats.derivedTotal = static_cast<int>(resources.materials.DerivedSurfaceCount());
+        overrideStats.renderSerial = overrideSerial;
         surfaceOverrideStatsByView_[overrideOwner < 4 ? overrideOwner : 0] = overrideStats;
         surfaceOverrideStats_ = std::move(overrideStats);
     } else if (target.viewKey < 4 && surfaceOverrideActive_[target.viewKey]) {

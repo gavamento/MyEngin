@@ -253,17 +253,16 @@ void LookWindow::OnImGui(const LookWindowEnv& env)
     bool stayOpen = true;
     const bool visible = ImGui::Begin(Tr(StrId::Win_Look), &stayOpen);
     if (!stayOpen) {
-        if (session_.HasChanges()) {
-            closeConfirmRequested_ = true; // 未適用の試しがある: 閉じる前に確認する
-        } else {
-            open = false;
-        }
+        RequestClose(); // 未適用の試しがあれば、閉じる前に確認する
     }
     if (!visible) {
+        if (closeConfirmRequested_) {
+            ImGui::SetWindowFocus(); // タブの裏で確認が出せないので前面に出す
+        }
         ImGui::End();
         return;
     }
-    if (env.actorEdit || !session_.HasCamera()) {
+    if (env.actorEdit || (!session_.HasCamera() && !session_.Detached())) {
         DimText(Tr(StrId::Look_NoCamera));
         ImGui::End();
         return;
@@ -297,7 +296,8 @@ void LookWindow::DrawToolbar(const LookWindowEnv& env)
     const float buttonW = 92.0f;
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
     ImGui::SameLine(RightEdgeX() - (buttonW * 3.0f + spacing * 2.0f));
-    ImGui::BeginDisabled(changes == 0 || env.playing);
+    const bool detached = session_.Detached();
+    ImGui::BeginDisabled(changes == 0 || env.playing || detached);
     ImGui::PushStyleColor(ImGuiCol_Button, themeColor::AccentSoft);
     if (ImGui::Button((std::string(ICON_FA_CHECK " ") + Tr(StrId::Look_Apply)).c_str(), ImVec2(buttonW, 0))) {
         const LookApplyResult result = session_.Apply();
@@ -307,8 +307,8 @@ void LookWindow::DrawToolbar(const LookWindowEnv& env)
     }
     ImGui::PopStyleColor();
     ImGui::EndDisabled();
-    if (env.playing && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::SetTooltip("%s", Tr(StrId::Look_PlayRefuse));
+    if ((env.playing || detached) && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", Tr(env.playing ? StrId::Look_PlayRefuse : StrId::Look_DetachedApplyRefuse));
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(changes == 0);
@@ -355,6 +355,17 @@ void LookWindow::DrawToolbar(const LookWindowEnv& env)
         DimText(Tr(StrId::Look_FxStackNone));
     }
 
+    // 対象カメラが変わった・消えた: 変更のある試しは元のカメラのものとして保持している
+    if (detached) {
+        std::snprintf(buf, sizeof(buf), Tr(StrId::Look_Detached), session_.CameraName().c_str());
+        ImGui::PushStyleColor(ImGuiCol_Text, themeColor::Warning);
+        ImGui::TextUnformatted((std::string(ICON_FA_TRIANGLE_EXCLAMATION " ") + buf).c_str());
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        if (ImGui::SmallButton(Tr(StrId::Look_DetachedRevert))) {
+            session_.Revert();
+        }
+    }
     // 外で適用中が変わった (Inspector / Undo)
     if (session_.BaseChanged()) {
         ImGui::PushStyleColor(ImGuiCol_Text, themeColor::Warning);
@@ -727,17 +738,23 @@ void LookWindow::DrawRowDetail(const LookWindowEnv& env, int index)
         // この行が実際に当たっている数 (Game ビューの直近の描画。試し中も同じ添字)
         if (ctx.renderSystem != nullptr) {
             const SurfaceOverrideStats& st = ctx.renderSystem->SurfaceOverrideStatsOf(kGameViewKey);
+            // Game ビューが描かれていない (タブが背面など) ときは 0 と断定せず不明と出す
+            const bool statsFresh = statsFreshness_.Observe(st.renderSerial, ImGui::GetFrameCount());
             const size_t k = static_cast<size_t>(index);
             const int hit = k < st.entryOverridden.size() ? st.entryOverridden[k] : 0;
-            const int skinned = k < st.entrySkinned.size() ? st.entrySkinned[k] : 0;
-            std::snprintf(buf, sizeof(buf), Tr(StrId::Look_Targets), hit, st.customExcluded + st.skinExcluded);
+            const int skinned = statsFresh && k < st.entrySkinned.size() ? st.entrySkinned[k] : 0;
+            if (statsFresh) {
+                std::snprintf(buf, sizeof(buf), Tr(StrId::Look_Targets), hit, st.customExcluded + st.skinExcluded);
+            } else {
+                std::snprintf(buf, sizeof(buf), "%s", Tr(StrId::Look_TargetsUnknown));
+            }
             DimText(buf);
             if (skinned > 0) {
                 ImGui::SameLine();
                 std::snprintf(buf, sizeof(buf), Tr(StrId::Look_Skinned), skinned);
                 DimText(buf);
             }
-            if (st.customExcluded > 0 && !entry.includeCustomSurface) {
+            if (statsFresh && st.customExcluded > 0 && !entry.includeCustomSurface) {
                 DimText(Tr(StrId::Look_ExcludedNote));
             }
         }
@@ -1002,7 +1019,8 @@ void LookWindow::DrawCloseConfirm(const LookWindowEnv& env)
     }
     ImGui::TextUnformatted(Tr(StrId::Look_ConfirmBody));
     ImGui::Spacing();
-    ImGui::BeginDisabled(env.playing);
+    // 切り離し中は適用できない (黙って適用しない・捨てない)。破棄かキャンセルを選ぶ
+    ImGui::BeginDisabled(env.playing || session_.Detached());
     if (ImGui::Button(Tr(StrId::Look_Apply))) {
         if (session_.Apply() == LookApplyResult::Ok || !session_.HasChanges()) {
             open = false;
@@ -1010,6 +1028,9 @@ void LookWindow::DrawCloseConfirm(const LookWindowEnv& env)
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndDisabled();
+    if (session_.Detached() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", Tr(StrId::Look_DetachedApplyRefuse));
+    }
     ImGui::SameLine();
     if (ImGui::Button(Tr(StrId::Look_Discard))) {
         session_.Revert();

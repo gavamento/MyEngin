@@ -1,7 +1,7 @@
 # sub-09: 文書と仕上げ (ADR-043・engine_spec・Runtime 確認)
 
 - 依存: sub-06, sub-07, sub-08, sub-10
-- 状態: 未着手
+- 状態: OK (commit f6c436c6)
 - 往復: 0
 
 ## やること
