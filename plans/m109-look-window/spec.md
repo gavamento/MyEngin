@@ -304,7 +304,7 @@ C++ 側の構造体を正本にし、SelfTest がリフレクションのオフ�
 - **決定論**: ルックは全部描画専用。RenderGroup は NoHash。gTime は描画通番由来で sim へ入らない。`tools\replay_verify.bat` が従来どおり一致
 - **既定の絵**: fxstack に surface エントリもグループ付きパスも無く、`look` が null なら、Forward / Deferred とも従来とビット一致 (グループマスクパス・派生マテリアル・比較の 2 回目描画は 0 件時に何も触らない)。Scene ビューは「ルックを表示」OFF (既定) で従来とビット一致。スキン版エントリはサーフェスのスキンメッシュが 0 件なら作らない・張らない。既存の SelfTest / golden が無変更で通る
 - **C++ / HLSL の共有定数**: サーフェスのボーンパレットの `MYE_MAX_BONES` を check_rules 規則 9 の照合表に足す (`kMaxBones` と一致)
-- **層**: 生 D3D 型は Renderer 層 (グループマスクパス・合成は `src/Engine/Renderer/`)。`LookOverride` / `FxStackLibrary` は D3D 型を持たない。ルック窓・`LookLibrary` は Editor 層。サムネイルは既存のエディタのプレビュー経路 (規則 15 の許可リスト内) を使う
+- **層**: 生 D3D 型は Renderer 層 (グループマスクパス・合成は `src/Engine/Renderer/`)。`LookOverride` / `FxStackLibrary` は D3D 型を持たない。ルック窓・`LookLibrary` は Editor 層。サムネイルは既存のエディタのプレビュー経路 (`tools\check_rules.ps1` の規則 16 = 生 D3D 型の許可リスト内。当初「規則 15」と書いていたのは誤り = sub-09 round 1 で判明) を使う
 - **性能**: 比較中は Game ビューを 2 回描く。グループマスクは使うときだけ。派生マテリアルはキャッシュし、毎フレーム作らない (横テーブルの revision で判定)。初版は計測を受け入れ条件にしない (WARP で有意な値が出ないため。M79 と同じ判断)
 - **Debug / Release**: 構成で挙動を変えない
 
@@ -408,6 +408,7 @@ C++ 側の構造体を正本にし、SelfTest がリフレクションのオフ�
 - 2026-12-07 (ユーザー回答 #0): 状態を「確定」に
 - 2026-12-07 (coder SELF_EVAL sub-01 round 1): (1) sub-01 の「viewKey 0 は文書なし」を訂正。viewKey 0 はポスト用には従来どおり文書を読み、表面の上書きだけ掛けない (字義どおりだと既存のポスト挙動が変わる = 仕様の誤り)。(2) §4.2 に未知 version の扱い (WARN で継続) と負の boundsPadding (無効行) を追記。(3) fxstack は `enablePostFx = false` (HDR 無し) のビューでも読まれるようになった (表面の上書きは HDR 配管と無関係に効くべきなので妥当)
 - 2026-12-07 (coder SELF_EVAL sub-02 round 1): RenderGroup の `mask` を uint32_t に (UInt8 の欄型が無いため)。SimSnapshot を上げない (実測と読み込み側の型 ID 検査が根拠)。mask 0 の扱い (窓は外す / Inspector は残す) を §4.2 に明記。番号の行・受け入れ条件 5・sub-02 の件名を直した
+- 2026-12-08 (coder SELF_EVAL sub-09 round 1): (1) D3D 型の許可リストは check_rules の規則 16 (§4.4 の誤記を訂正)。(2) **全体上書きで全メッシュが表面の上書きになると、Deferred の最終画像は Forward とバイト一致するのが正しい挙動** — 上書きした物は GBuffer の外 (光パス後のフォワード段) で描かれ、GBuffer に画素が残らないので SSAO など GBuffer を読む効果の対象が無いため。Deferred が効いていることは、上書きなしの基準の差 (259,182 画素) と、一部の物 (グループ) だけの上書きで周囲に SSAO の差が出ることで確かめた。sub-08 の Deferred 画像の一致は撮影経路の不具合ではなかった。(3) selftest-full の modalsynth / terminalconpty の FAIL は基点 62993424 でも同じ = M109 の外の既存の不具合。(4) sub-06 受け入れ 5 (Play 中の分割線クリック) は手動確認 (test_checklists の M109 節) で扱い、専用のサブは作らない
 - 2026-12-08 (coder SELF_EVAL sub-08 round 2): StdToon の `_ShadowColor` を乗算の色味に (§4.3 の表)。品質基準の「平均輝度が基準の 1.3 倍以下」は陰影を作るもの (Toon・Wobble・Dissolve・UvScroll・Triplanar) に当て、発光を足すこと自体が効果のもの (Rim・Pulse・Hologram) と Matcap は「縁・脈動・様式だけが明るく、全体を白く飛ばさない」を基準にする。Rim の `_RimIntensity` 0.5、Pulse の `_MaxIntensity` 0.06 を正式な既定に
 - 2026-12-08 (coder SELF_EVAL sub-08 round 1): 標準表面の品質基準を追記: ポストと同じく「既定のまま flow_game 程度の暗いシーンに全体上書きで掛けても絵として成り立つ」に加え、陰影を作るもの (Toon・Rim・Wobble ほか) は**シーンの主ライトの色・強さと環境光に従い、暗いシーンを明るく持ち上げない** (ユーザーが Halftone で暗さを残す B を選んだのと同じ方針。Unity の Toon シェーダー (UTS) も主ライトの色を掛ける — 記憶による・未確認)。Matcap / Hologram はライトに依らない様式なので例外だが、既定で元の絵と見分けがつく効果が出ること。`inheritBase` の既定 ON は全シェーダー共通のまま (シェーダー別の例外は作らない)
 - 2026-12-08 (ユーザー回答、司会経由): §7 の StdHalftone の既定の調子は B (黒版を足す) に決定。§4.3 の表を「色版 (正規化した色、面積 ∝ 彩度) + 黒版 (`_Angle + 30°`、面積 ∝ `1 − max(rgb)`)、乗算で重ねる」に更新。sub-07 を差し戻し (コミット済みの M109h の上に追加修正。sub-07.md の「追加修正 (round 3)」)
