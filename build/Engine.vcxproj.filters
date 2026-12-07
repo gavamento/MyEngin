@@ -975,6 +975,9 @@
     <ClCompile Include="..\src\Engine\Engine\Rendering\DistanceCullSelfTest.cpp">
       <Filter>Engine\Rendering</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\Engine\Engine\Rendering\GroupMaskSelfTest.cpp">
+      <Filter>Engine\Rendering</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\Engine\Engine\Rendering\LightSelection.cpp">
       <Filter>Engine\Rendering</Filter>
     </ClCompile>
@@ -1326,6 +1329,9 @@
     <ClCompile Include="..\src\Engine\Renderer\Passes\GhostMeshPass.cpp">
       <Filter>Renderer\Passes</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\Engine\Renderer\Passes\GroupMaskPass.cpp">
+      <Filter>Renderer\Passes</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\Engine\Renderer\Passes\HzbDebugPass.cpp">
       <Filter>Renderer\Passes</Filter>
     </ClCompile>
@@ -1402,6 +1408,9 @@
       <Filter>Renderer\PostFx</Filter>
     </ClCompile>
     <ClCompile Include="..\src\Engine\Renderer\PostFx\FxStackSelfTest.cpp">
+      <Filter>Renderer\PostFx</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Engine\Renderer\PostFx\GroupMaskComposite.cpp">
       <Filter>Renderer\PostFx</Filter>
     </ClCompile>
     <ClCompile Include="..\src\Engine\Renderer\PostFx\PostProcess.cpp">
@@ -2223,6 +2232,9 @@
     <ClInclude Include="..\src\Engine\Engine\Rendering\DistanceCullSelfTest.h">
       <Filter>Engine\Rendering</Filter>
     </ClInclude>
+    <ClInclude Include="..\src\Engine\Engine\Rendering\GroupMaskSelfTest.h">
+      <Filter>Engine\Rendering</Filter>
+    </ClInclude>
     <ClInclude Include="..\src\Engine\Engine\Rendering\LightSelection.h">
       <Filter>Engine\Rendering</Filter>
     </ClInclude>
@@ -2610,6 +2622,9 @@
     <ClInclude Include="..\src\Engine\Renderer\Passes\GhostMeshPass.h">
       <Filter>Renderer\Passes</Filter>
     </ClInclude>
+    <ClInclude Include="..\src\Engine\Renderer\Passes\GroupMaskPass.h">
+      <Filter>Renderer\Passes</Filter>
+    </ClInclude>
     <ClInclude Include="..\src\Engine\Renderer\Passes\HzbDebugPass.h">
       <Filter>Renderer\Passes</Filter>
     </ClInclude>
@@ -2704,6 +2719,9 @@
       <Filter>Renderer\PostFx</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Renderer\PostFx\FxStackSelfTest.h">
+      <Filter>Renderer\PostFx</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Engine\Renderer\PostFx\GroupMaskComposite.h">
       <Filter>Renderer\PostFx</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Renderer\PostFx\PostFxMath.h">

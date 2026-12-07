@@ -1,7 +1,7 @@
 # sub-04: ルックの重ね (LookOverride) と FxStackLibrary
 
 - 依存: sub-01
-- 状態: 未着手
+- 状態: OK (commit 2c1a0914)
 - 往復: 0
 
 ## やること

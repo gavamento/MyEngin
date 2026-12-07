@@ -3093,6 +3093,8 @@ void RenderSystem::ResolvePost(World& world, GraphicsDevice& device, ShaderManag
                             d.priority       = entry.priority;
                             d.enabled        = entry.enabled && entry.valid; // 範囲外の行は描かない (消さない)
                             d.propertyValues = entry.properties;
+                            d.group          = entry.group;
+                            d.maskDilatePx   = entry.maskDilatePx;
                             postDescs.push_back(std::move(d));
                         } else if (entry.kind == FxStackKind::Compute) {
                             ProjectComputePassDesc d;
@@ -3136,6 +3138,37 @@ void RenderSystem::ResolvePost(World& world, GraphicsDevice& device, ShaderManag
         if (ShouldInjectProjectFxStack(cameraOverride != nullptr, f.look != nullptr)) {
             injectPostFx     = &effectRunner;
             injectComputeFx  = &computeRunner;
+        }
+
+        // M109: グループ付きの有効なポストがあるビューだけ、グループのマスクを作る (無ければ何も触らない)。
+        // 対象は主描画のあとの不透明キュー。深度比較はジッタ無しの射影で描いた専用深度とシーン深度で行う
+        if (injectPostFx != nullptr && effectRunner.HasGroupedPasses()) {
+            groupMaskItems_.clear();
+            const uint8_t usedGroups = effectRunner.UsedGroupMask(); // パスが使わないグループの物はマスクに描かない
+            if (RenderGroups::AnyInWorld(world)) {
+                for (const RenderItem& item : queue_.opaque) {
+                    const uint8_t mask = RenderGroups::EffectiveMask(world, item.entity) & usedGroups;
+                    if (mask == 0) {
+                        continue;
+                    }
+                    GroupMaskItem gi;
+                    gi.mesh = item.mesh;
+                    gi.world = item.world;
+                    gi.bones = item.bones;
+                    gi.boneCount = item.boneCount;
+                    gi.lod = item.lod;
+                    gi.groupMask = mask;
+                    gi.doubleSided = resources.materials.GetSurfaceDoubleSided(item.material);
+                    groupMaskItems_.push_back(gi);
+                }
+            }
+            // マスクに描く物が 1 つも無いビューはパスを走らせない (マスクなし = グループ付きのポストは入力を写すだけ)
+            if (!groupMaskItems_.empty() &&
+                groupMaskPass_.Render(device, shaders, resources, view, view.depthSRV, groupMaskItems_)) {
+                view.groupMaskSRV[0] = groupMaskPass_.VisibleSRV(0);
+                view.groupMaskSRV[1] = groupMaskPass_.VisibleSRV(1);
+                view.groupMaskSRV[2] = groupMaskPass_.VisibleSRV(2);
+            }
         }
 
         // M78d: BeforePost コンピュートを Resolve 前に実行する (HDR 描画完了直後)
@@ -3196,6 +3229,7 @@ void RenderSystem::ReleaseGpu()
     sprite2dPass_ = Sprite2DPass();
     pixelPerfectRt_ = RenderTexture();
     pixelPerfectBlit_ = PixelPerfectBlitPass();
+    groupMaskPass_ = GroupMaskPass();
     envBaker_ = EnvMapBaker();
     rtScene_ = RtScene();
     rtPasses_ = RtPasses();

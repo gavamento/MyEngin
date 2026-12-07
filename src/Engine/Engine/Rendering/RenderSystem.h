@@ -22,6 +22,7 @@
 #include "Engine/Renderer/Passes/EditorLinePass.h"
 #include "Engine/Renderer/Passes/EnvMapBaker.h"
 #include "Engine/Renderer/Passes/FroxelPass.h"
+#include "Engine/Renderer/Passes/GroupMaskPass.h" // M109: ポストの物単位のマスク
 #include "Engine/Renderer/Passes/NavFillPass.h"
 #include "Engine/Renderer/PostFx/FxStackAsset.h" // M109: ビューごとの fxstack 文書
 #include "Engine/Renderer/PostFx/PostProcess.h"
@@ -390,6 +391,10 @@ public:
     CameraPostFxComponent LookBaselinePostFx() const;
     // M109: 直近の Render で表面の上書きがしたこと (描画専用。窓の「対象数」と SelfTest が読む)
     const SurfaceOverrideStats& LastSurfaceOverrideStats() const { return surfaceOverrideStats_; }
+    // M109 sub-03: グループマスクパスの実行回数 (累計) と、直近のマスクに描いたアイテム数 (うちスキン)。SelfTest 用
+    uint64_t GroupMaskPassRuns() const { return groupMaskPass_.RunCount(); }
+    int LastGroupMaskDrawCount() const { return groupMaskPass_.LastDrawCount(); }
+    int LastGroupMaskSkinnedDrawCount() const { return groupMaskPass_.LastSkinnedDrawCount(); }
     // M58c: 地形の統計 (ProfilerWindow / 手動確認用)。検査したチャンク総数と可視数
     uint32_t TerrainChunkCount() const { return terrainSystem_.LastChunkCount(); }
     uint32_t TerrainVisibleCount() const { return terrainSystem_.LastVisibleCount(); }
@@ -589,6 +594,9 @@ private:
     bool                 fxRunnerStale_[4] = {};
     uint64_t             surfaceOverrideSerial_[4] = {}; // viewKey 毎の描画通番 (派生マテリアルの Sweep の印)
     bool                 surfaceOverrideActive_[4] = {}; // 直前の描画で表面の上書きを掛けたか (止めたとき派生を捨てる)
+    // M109 sub-03: ポストの物単位。グループ付きの有効なポストがあるビューでだけ ResolvePost が走らせる
+    GroupMaskPass              groupMaskPass_;
+    std::vector<GroupMaskItem> groupMaskItems_; // フレーム毎に再利用
     uint32_t             lastViewFrameIndex_ = 0;
     SurfaceOverrideStats surfaceOverrideStats_;           // 直近の描画の表面の上書き
     uint32_t             viewLane_ = 0;               // M101: SetViewLane

@@ -29,8 +29,8 @@
 | sub-01 fxstack v2 と表面の上書き描画 (全体・タグ) | OK | 1 | 8be62544 (M109a) | should 2 件は sub-05 9b / sub-09 5 へ移管 |
 | sub-10 スキンメッシュのサーフェス | OK | 1 | 968e2c0a (M109b) | ホットリロード/復旧後の作り直し確認は sub-09 5b へ |
 | sub-02 描画グループと表面上書きのグループ範囲 | OK | 1 | 987a307b (M109c) | SimSnapshot は v82 据え置き。Inspector 実操作は sub-05 6b へ |
-| sub-04 LookOverride・FxStackLibrary・Scene ビュー注入 | 実装中 | 0 | | 依存 sub-01 |
-| sub-03 ポストの物単位 (グループマスク + 合成) | 未着手 | 0 | | 依存 sub-02 |
+| sub-04 LookOverride・FxStackLibrary・Scene ビュー注入 | OK | 1 | 2c1a0914 (M109d) | RT 併用確認は sub-09 5c、ポストのサムネ経路は sub-07 4 |
+| sub-03 ポストの物単位 (グループマスク + 合成) | 差し戻し (round 2 実装中) | 1 | | must 2: ジッタ無しビューのしみ出し / 膨張が手前の物に効く |
 | sub-05 ルック窓 | 未着手 | 0 | | 依存 sub-02/03/04 |
 | sub-06 Game ビューの左右比較 + Scene ビューのルック表示 | 未着手 | 0 | | 依存 sub-05 |
 | sub-07 ポスト共通 CB + 標準ポスト 12 本 | 未着手 | 0 | | 依存 sub-05 |
@@ -59,3 +59,4 @@
 - (planner 2026-12-07 ユーザー回答の反映) spec を「確定」に。#4 スキン → sub-10 新設 (依存 sub-01、sub-09 が依存)、#5 Scene ビュー「ルックを表示」(既定 OFF) → sub-04 (方針変更・CameraFxState の規則)・sub-06 (切替 UI)。件名の英字はコミット順に司会が振り直す
 - (planner) 台帳の合意から変えた点: ポストの時計は tick ではなく描画通番 (viewFrameIndex/60、サーフェスと同じ)。「選んだ物」は描画グループ経由。番号: TypeId 102 / SimSnapshot v83 / ADR-043 / ABI 変更なし / check_rules 新規則なし
 - (司会 sub-01) selftest-full の modalsynth (transient burst 1 件) / terminalconpty (ConPTY 入出力 3 件) は FAIL。経路外。sub-09 で基点 62993424 と切り分け
+- (ユーザー依頼 2026-12-07) sub-05 完了後、各シェーダーを適用した見た目のスクショを Google Drive に入れる (司会が撮影・アップロード)。sub-05 時点では既存の自作シェーダー + 組み込みポストのみ。標準シェーダー (sub-07/08) は完了後に同じフォルダへ追加する

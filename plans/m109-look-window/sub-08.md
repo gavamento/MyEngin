@@ -35,6 +35,7 @@ spec §4.3「標準シェーダー集 (表面)」。
 3. 各シェーダーで球を描いてマゼンタでなく、入力 (既定値) と期待の性質が合う: Toon の陰影が段 (_Steps) / UvScroll と Pulse が gTime で変わる / Wobble の影が変位込み (影マップが変わる) / Hologram が半透明 (背景が透ける) / Triplanar が UV なしでも模様が出る / Dissolve の _Amount 1 で全部欠ける — SelfTest (WARP)
 4. 全体上書きで 9 本それぞれを使ったとき、forward_lit のシーンで引き継ぎ (`_BaseColor` が元の色) が効く — SelfTest
 5. ライブラリのカードと行に球のサムネイルが出る — スクショ (一時プローブ)
+5b. (ユーザーの追加依頼) 標準表面 9 本それぞれを全体上書きで適用した見た目を、sub-05 実装メモの「撮影手順」で撮る (同じ見本シーン・同じカメラ。スキンのキャラクターを 1 体入れる。gTime で変わるものは固定のフレームで)。画像パスの一覧を実装メモへ (Drive へ入れるのは司会) — スクショ
 6. 新規 UI 文字列が日英そろう — `tools\check_rules.ps1`
 7. 既存の絵・replay が変わらない — `--selftest-full` + `tools\replay_verify.bat`
 

@@ -64,6 +64,8 @@ void ProjectEffectRunner::SetPasses(std::vector<ProjectPostPassDesc> newDescs)
                 cp.desc.propertyValues = std::move(nd.propertyValues);
                 cp.desc.priority       = nd.priority;
                 cp.desc.enabled        = nd.enabled;
+                cp.desc.group          = nd.group;
+                cp.desc.maskDilatePx   = nd.maskDilatePx;
                 next.push_back(std::move(cp));
                 found = true;
                 break;
@@ -91,6 +93,31 @@ bool ProjectEffectRunner::HasPasses(PostInsertionPoint insertion) const
         }
     }
     return false;
+}
+
+bool ProjectEffectRunner::HasGroupedPasses() const
+{
+    for (const auto& cp : passes_)
+    {
+        if (cp.desc.enabled && cp.desc.group != 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+uint8_t ProjectEffectRunner::UsedGroupMask() const
+{
+    unsigned used = 0;
+    for (const auto& cp : passes_)
+    {
+        if (cp.desc.enabled && cp.desc.group >= 1 && cp.desc.group <= 8)
+        {
+            used |= 1u << static_cast<unsigned>(cp.desc.group - 1);
+        }
+    }
+    return static_cast<uint8_t>(used);
 }
 
 // ---------------------------------------------------------------------------
@@ -284,7 +311,8 @@ ID3D11ShaderResourceView* ProjectEffectRunner::RunPasses(
     ID3D11BlendState*         blendOff,
     ID3D11RasterizerState*    rasterizer,
     ID3D11SamplerState*       linearClamp,
-    AssetID                   magentaShaderID)
+    AssetID                   magentaShaderID,
+    ID3D11ShaderResourceView* const* groupVisibleSRV)
 {
     // enabled な対象パスを収集し priority 昇順で安定ソート (spec §4.1)
     std::vector<CachedPass*> active;
@@ -344,11 +372,28 @@ ID3D11ShaderResourceView* ProjectEffectRunner::RunPasses(
             dstRTV = (pingIdx == 0) ? pingRTA.RTV() : pingRTB.RTV();
         }
 
+        // M109: group != 0 のパスは、効果を一時バッファへ描いてから lerp(入力, 効果, マスク) で dstRTV へ出す。
+        // マスクが無いビューでは効果を描かず、入力を dstRTV へ写すだけ (チェーンの ping-pong は同じ)
+        const bool grouped = cp.desc.group != 0;
+        RenderTexture* effectRT = nullptr;
+        if (grouped && groupVisibleSRV != nullptr)
+        {
+            effectRT = &groupComposite_.EffectTarget(device, width, height,
+                                                     insertion == PostInsertionPoint::BeforeTonemap);
+        }
+        // 効果を描けない (マスクが無い / 一時バッファを作れない) グループ付きのパスは、全体に掛けず入力を写すだけにする
+        const bool skipEffect = grouped && (effectRT == nullptr || !effectRT->IsValid());
+        ID3D11RenderTargetView* drawRTV = (grouped && !skipEffect) ? effectRT->RTV() : dstRTV;
+
         // シェーダの取得
         ShaderProgram* prog = shaders.Get(cp.shaderID);
         const bool     valid = prog && prog->valid && prog->vs && prog->ps;
 
-        if (!valid)
+        if (skipEffect)
+        {
+            // 描かない。下の合成だけが走る (入力のコピー)
+        }
+        else if (!valid)
         {
             // コンパイル失敗 → マゼンタ (spec §4.1)
             MYE_LOG_ERROR("ProjectEffectRunner: シェーダ '%s' が無効。マゼンタで代替描画します。",
@@ -358,7 +403,7 @@ ID3D11ShaderResourceView* ProjectEffectRunner::RunPasses(
                 DrawFullscreen(dc, magenta->vs.Get(), magenta->ps.Get(),
                                curSRV, depthSRV,
                                cp.engineCB.Get(), nullptr,
-                               dstRTV, width, height,
+                               drawRTV, width, height,
                                depthDisabled, blendOff, rasterizer, linearClamp);
             }
         }
@@ -426,9 +471,18 @@ ID3D11ShaderResourceView* ProjectEffectRunner::RunPasses(
             DrawFullscreen(dc, prog->vs.Get(), prog->ps.Get(),
                            curSRV, depthSRV,
                            cp.engineCB.Get(), cp.userCB.Get(),
-                           dstRTV, width, height,
+                           drawRTV, width, height,
                            depthDisabled, blendOff, rasterizer, linearClamp,
                            texSRVs);
+        }
+
+        if (grouped)
+        {
+            groupComposite_.Apply(device, shaders, curSRV,
+                                  skipEffect ? nullptr : effectRT->SRV(),
+                                  groupVisibleSRV, cp.desc.group, cp.desc.maskDilatePx,
+                                  dstRTV, width, height,
+                                  GroupMaskComposite::States{ depthDisabled, blendOff, rasterizer });
         }
 
         // 次パスの入力を更新 (AfterTonemap の最終パスで finalDstRTV に書いた場合は curSRV 不要)

@@ -14,6 +14,7 @@
 #include <wrl/client.h>
 
 #include "Engine/Core/Ecs/EntityID.h"
+#include "Engine/Renderer/PostFx/GroupMaskComposite.h"
 #include "Engine/Renderer/Shader/ProjectShaderProperties.h"
 #include "Engine/Renderer/Device/RenderTexture.h"
 
@@ -39,6 +40,10 @@ struct ProjectPostPassDesc
     // プロパティ値 (Inspector / fxstack JSON から流入。sub-03 まで空でも可)
     std::unordered_map<std::string, PropValue> propertyValues;
     std::string id;
+    // M109: 物単位。0 = 全体 (従来)、1..8 = そのグループの画素だけ (GroupMaskPass のマスクで合成)。
+    // maskDilatePx = マスクを広げる px (0..8)
+    int group        = 0;
+    int maskDilatePx = 1;
 };
 
 // プロジェクトポストパスのランタイム管理 / 実行クラス (M78b)。
@@ -73,6 +78,16 @@ public:
     // 指定挿入点に enabled なパスが 1 件以上あるか (Resolve の事前判定用)
     bool HasPasses(PostInsertionPoint insertion) const;
 
+    // enabled で group != 0 のパスが 1 件以上あるか (どの挿入点でも)。RenderSystem がグループマスクパスを
+    // 走らせるかの判定に使う
+    bool HasGroupedPasses() const;
+
+    // enabled なグループ付きパスが使うグループのビット (bit i = グループ i+1) の和。マスクに描く物を絞るのに使う
+    uint8_t UsedGroupMask() const;
+
+    // 統計 (SelfTest 用): グループ付きの合成を行った回数
+    uint64_t GroupCompositeCount() const { return groupComposite_.ApplyCount(); }
+
     // シェーダのプリロード / キャッシュ更新 (Resolve 前に呼ぶと起動が速い。省略可)
     void PrepareShaders(ShaderManager& shaders);
 
@@ -91,6 +106,9 @@ public:
     //   AfterTonemap  = 外部 LDR RTV (dst) に直接書く
     // depthSRV  : ProjectPostCommon.hlsli の gSceneDepth。null 可 (その場合 t1 は null)
     // magentaShaderID : コンパイル失敗時に代替描画するマゼンタシェーダのID
+    // groupVisibleSRV : GroupMaskPass の可視マスク 2 枚 + zlimit (3 要素) (null = このビューにはマスクが無い)。
+    //   group != 0 のパスは効果を一時バッファへ描き、lerp(入力, 効果, 広げたマスク) を書き先へ出す。
+    //   マスクが無ければそのパスは効果を描かず入力をそのまま写す (ping-pong は崩さない)
     //
     // 戻り値 (BeforeTonemap): 最終出力の SRV (Resolve が sceneSRV を更新するために使う)
     //        パス 0 件 / AfterTonemap では nullptr
@@ -109,7 +127,8 @@ public:
         ID3D11BlendState*         blendOff,
         ID3D11RasterizerState*    rasterizer,
         ID3D11SamplerState*       linearClamp,
-        AssetID                   magentaShaderID);
+        AssetID                   magentaShaderID,
+        ID3D11ShaderResourceView* const* groupVisibleSRV = nullptr);
 
 private:
     CameraFxState* cameraState_ = nullptr;
@@ -158,6 +177,7 @@ private:
 
     std::vector<CachedPass> passes_;
     TextureResolver         texResolver_; // Tex2D 名 → SRV (null 可)
+    GroupMaskComposite      groupComposite_; // group != 0 のパスの合成 (M109)
 };
 
 } // namespace mye

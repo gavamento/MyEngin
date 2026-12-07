@@ -787,6 +787,10 @@ void PostProcess::Resolve(GraphicsDevice& device, ShaderManager& shaders, Target
     // M43b: ゴッドレイ (結果 = t.godA)。off/不成立時は t3 に null = 従来とビット同一
     const bool godrayActive = RunGodray(device, shaders, t, s, view);
 
+    // M109: グループ付きのポストへ渡す可視マスク (GroupMaskPass が走っていなければ null = 効果を描かない)
+    ID3D11ShaderResourceView* const* groupMaskSRV =
+        (view.groupMaskSRV[0] != nullptr && view.groupMaskSRV[1] != nullptr && view.groupMaskSRV[2] != nullptr) ? view.groupMaskSRV : nullptr;
+
     // M78d/M78b: BeforeTonemap コンピュートとポスト (spec §4.1: AE/Bloom/Godray 後・Tonemap 前)
     // コンピュートを先に実行し UAV を確保してから、ポストが SRV として参照できる状態にする。
     // runner/computeRunner が null またはパス 0 件のとき sceneSRV は変化しない (恒等経路)
@@ -806,7 +810,8 @@ void PostProcess::Resolve(GraphicsDevice& device, ShaderManager& shaders, Target
                                   width, height,
                                   depthDisabled_.Get(), blendOff_.Get(),
                                   rasterizer_.Get(), linearClamp_.Get(),
-                                  magentaShader_))
+                                  magentaShader_,
+                                  groupMaskSRV))
         {
             sceneSRV = postOut;
         }
@@ -926,7 +931,8 @@ void PostProcess::Resolve(GraphicsDevice& device, ShaderManager& shaders, Target
                           width, height,
                           depthDisabled_.Get(), blendOff_.Get(),
                           rasterizer_.Get(), linearClamp_.Get(),
-                          magentaShader_);
+                          magentaShader_,
+                          groupMaskSRV);
     }
     else if (hasAfterTonemapCs)
     {

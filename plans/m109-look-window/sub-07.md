@@ -38,6 +38,7 @@ spec §4.2「MyEnginePostFrame」と §4.3「標準シェーダー集 (ポスト
 4. 12 本すべてコンパイルが通り Properties がパースできる — SelfTest
 5. 効果の性質テスト (WARP、決まった入力画像): Grayscale (_Amount 1, _Sepia 0) で r=g=b / HueShift の反転で 1-x / Pixelate でブロック内一定 / Posterize の値が _Levels 段 / FilmGrain が gTime で変わり同じ gTime で一致 / Outline が深度の段差に線を出し平面には出さない / 残りは入力と違う絵になりマゼンタでない — SelfTest
 6. ライブラリのカードにポストのサムネイルが出る — スクショ (一時プローブ)
+6b. (ユーザーの追加依頼) 標準ポスト 12 本それぞれを適用した見た目を、sub-05 実装メモの「撮影手順」で撮る (同じ見本シーン・同じカメラ。グループ付きの例として Outline を G1 で 1 枚追加)。画像パスの一覧を実装メモへ (Drive へ入れるのは司会) — スクショ
 7. 新規 UI 文字列が日英そろう — `tools\check_rules.ps1`
 8. 既存の絵・replay が変わらない — `--selftest-full` + `tools\replay_verify.bat`
 

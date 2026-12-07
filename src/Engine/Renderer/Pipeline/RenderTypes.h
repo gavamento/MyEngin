@@ -484,6 +484,10 @@ struct RenderView {
     const struct Frustum* cullFrustum = nullptr;
     // 1 = hzbDebugMax でなくてもオクルージョンで隠れた物の AABB を集める (--cull-debug。GPU 待ちの読み戻しが走る)
     int32_t occlusionBoxCollect = 0;
+    // ---- M109: ポストの物単位 (末尾 append。null = このビューにマスクは無い = グループ付きのポストは効果を描かない) ----
+    // GroupMaskPass の可視マスク 2 枚 (グループ 1..4 / 5..8) と zlimit (膨張の深度判定用)。RenderSystem が ResolvePost の直前に埋め、
+    // PostProcess::Resolve が ProjectEffectRunner へ渡す。非所有 (GroupMaskPass が持つ)
+    ID3D11ShaderResourceView* groupMaskSRV[3] = { nullptr, nullptr, nullptr };
 };
 
 // --hzb-debug-max 用: GPU オクルージョンが隠れていると判定した項目のワールド AABB
