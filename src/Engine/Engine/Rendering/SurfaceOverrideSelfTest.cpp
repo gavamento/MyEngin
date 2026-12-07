@@ -1,0 +1,777 @@
+//====================================================================================
+//                          SurfaceOverrideSelfTest.cpp
+//  MyEngin/ 秋田蓮音                                                       12/07/2026
+//                                          表面の上書き (M109 sub-01) の回帰テストの実装
+//====================================================================================
+#include "Engine/Engine/Rendering/SurfaceOverrideSelfTest.h"
+
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include <DirectXMath.h>
+#include "nlohmann/json.hpp"
+
+#include "Engine/Core/Asset/AssetGuidResolver.h"
+#include "Engine/Core/Diagnostics/Log.h"
+#include "Engine/Core/Ecs/ComponentRegistry.h"
+#include "Engine/Core/Ecs/Components.h"
+#include "Engine/Core/Ecs/World.h"
+#include "Engine/Core/Util/Hash.h"
+#include "Engine/Engine/Rendering/RenderSystem.h"
+#include "Engine/Engine/Rendering/SurfaceOverride.h"
+#include "Engine/Engine/Scene/GameObject.h"
+#include "Engine/Engine/Scene/Scene.h"
+#include "Engine/Engine/Scene/Tags.h"
+#include "Engine/Platform/PathUtil.h"
+#include "Engine/Renderer/Device/GpuResources.h"
+#include "Engine/Renderer/Device/GraphicsDevice.h"
+#include "Engine/Renderer/Device/RenderTexture.h"
+#include "Engine/Renderer/Pipeline/DeferredPath.h"
+#include "Engine/Renderer/Pipeline/ForwardPath.h"
+#include "Engine/Renderer/PostFx/FxStackAsset.h"
+#include "Engine/Renderer/Shader/ShaderManager.h"
+
+using namespace DirectX;
+
+namespace mye {
+namespace {
+
+int g_fails = 0;
+
+void Check(bool cond, const char* what)
+{
+    if (cond) {
+        MYE_LOG_INFO("  PASS: %s", what);
+    } else {
+        MYE_LOG_ERROR("  FAIL: %s", what);
+        ++g_fails;
+    }
+}
+
+// 解決関数に渡す surface の行
+FxStackEntry SurfaceEntry(const char* id, SurfaceScope scope, int tag = -1, int group = 0)
+{
+    FxStackEntry e;
+    e.kind = FxStackKind::Surface;
+    e.id = id;
+    e.shader = "ToonFlat.surface";
+    e.scope = scope;
+    e.tag = tag;
+    e.group = group;
+    return e;
+}
+
+// ---------------------------------------------------------------------------
+// 解決関数 (ヘッドレス)
+// ---------------------------------------------------------------------------
+void TestResolve()
+{
+    MYE_LOG_INFO("-- ResolveSurfaceOverride: 範囲・後勝ち・除外 --");
+    SurfaceOverrideItem plain;
+    plain.tagMask = 1ull << 3;
+    SurfaceOverrideItem noTag;
+
+    // 全体
+    {
+        const std::vector<FxStackEntry> passes = { SurfaceEntry("a", SurfaceScope::All) };
+        Check(ResolveSurfaceOverride(passes, plain, false).entry == 0, "全体: 何でも対象");
+        Check(ResolveSurfaceOverride(passes, noTag, false).entry == 0, "全体: タグ無しの物も対象");
+    }
+    // タグ (実効マスク = 祖先込みの値が item.tagMask に入る)
+    {
+        const std::vector<FxStackEntry> passes = { SurfaceEntry("a", SurfaceScope::Tag, 3) };
+        Check(ResolveSurfaceOverride(passes, plain, false).entry == 0, "タグ: bit が立つ物は対象");
+        Check(ResolveSurfaceOverride(passes, noTag, false).entry == -1, "タグ: 立たない物は対象外");
+        SurfaceOverrideItem other;
+        other.tagMask = 1ull << 4;
+        Check(ResolveSurfaceOverride(passes, other, false).entry == -1, "タグ: 別のタグだけの物は対象外");
+        SurfaceOverrideItem hi;
+        hi.tagMask = 1ull << 63;
+        const std::vector<FxStackEntry> p63 = { SurfaceEntry("a", SurfaceScope::Tag, 63) };
+        Check(ResolveSurfaceOverride(p63, hi, false).entry == 0, "タグ: 上端の 63 番も効く");
+    }
+    // グループ (このサブでは groupMask は常に 0 だが、解決関数自体は正しく動くこと)
+    {
+        const std::vector<FxStackEntry> passes = { SurfaceEntry("a", SurfaceScope::Group, -1, 2) };
+        SurfaceOverrideItem g;
+        g.groupMask = 1u << 1;
+        Check(ResolveSurfaceOverride(passes, g, false).entry == 0, "グループ: bit が立つ物は対象");
+        Check(ResolveSurfaceOverride(passes, noTag, false).entry == -1, "グループ: 立たない物 (0) は対象外");
+    }
+    // 後勝ち
+    {
+        std::vector<FxStackEntry> passes = { SurfaceEntry("a", SurfaceScope::All),
+                                             SurfaceEntry("b", SurfaceScope::Tag, 3),
+                                             SurfaceEntry("c", SurfaceScope::Tag, 9) };
+        Check(ResolveSurfaceOverride(passes, plain, false).entry == 1, "後勝ち: 範囲に合う最後の行 (c は合わない)");
+        Check(ResolveSurfaceOverride(passes, noTag, false).entry == 0, "後勝ち: 後の行が合わなければ前の行");
+        passes[1].enabled = false;
+        Check(ResolveSurfaceOverride(passes, plain, false).entry == 0, "後勝ち: enabled=false の行は飛ばす");
+        passes[0].valid = false;
+        Check(ResolveSurfaceOverride(passes, plain, false).entry == -1, "valid=false の行は候補にならない");
+    }
+    // 種別
+    {
+        FxStackEntry post;
+        post.kind = FxStackKind::Post;
+        const std::vector<FxStackEntry> passes = { post };
+        Check(ResolveSurfaceOverride(passes, plain, false).entry == -1, "post の行は上書きにならない");
+    }
+    // スキン: フラグ false の間は除外 (件数だけ数える)、true なら対象
+    {
+        const std::vector<FxStackEntry> passes = { SurfaceEntry("a", SurfaceScope::All) };
+        SurfaceOverrideItem skin;
+        skin.skinned = true;
+        const SurfaceOverrideResolution off = ResolveSurfaceOverride(passes, skin, false);
+        Check(off.entry == -1 && off.skinExcluded && !off.customExcluded, "スキン: フラグ false なら除外して件数だけ立てる");
+        const SurfaceOverrideResolution on = ResolveSurfaceOverride(passes, skin, true);
+        Check(on.entry == 0 && !on.skinExcluded, "スキン: フラグ true なら対象");
+        Check(!kSkinSurfaceOverrideEnabled, "スキン対応の一時フラグは sub-10 まで false");
+    }
+    // 自作サーフェス: 既定は除外、includeCustomSurface で含む。行ごとに判定される
+    {
+        std::vector<FxStackEntry> passes = { SurfaceEntry("a", SurfaceScope::All) };
+        SurfaceOverrideItem custom;
+        custom.customSurface = true;
+        const SurfaceOverrideResolution off = ResolveSurfaceOverride(passes, custom, false);
+        Check(off.entry == -1 && off.customExcluded && !off.skinExcluded, "自作サーフェス: 既定は除外 (件数だけ立てる)");
+        passes[0].includeCustomSurface = true;
+        Check(ResolveSurfaceOverride(passes, custom, false).entry == 0, "自作サーフェス: includeCustomSurface で含む");
+        passes.push_back(SurfaceEntry("b", SurfaceScope::All)); // 含めない行が後ろにある
+        const SurfaceOverrideResolution mixed = ResolveSurfaceOverride(passes, custom, false);
+        Check(mixed.entry == 0 && !mixed.customExcluded, "自作サーフェス: 含める行が勝つなら除外件数に数えない");
+    }
+    // 該当なし
+    {
+        const std::vector<FxStackEntry> empty;
+        const SurfaceOverrideResolution r = ResolveSurfaceOverride(empty, plain, false);
+        Check(r.entry == -1 && !r.skinExcluded && !r.customExcluded, "該当なし: 空の fxstack");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 派生マテリアルの鍵・MaterialLibrary の API (ヘッドレス)
+// ---------------------------------------------------------------------------
+void TestDerivedMaterialApi()
+{
+    MYE_LOG_INFO("-- 派生マテリアル: 鍵・作り直し・寿命 --");
+    const AssetID base{ 0x1234 };
+    Check(DerivedSurfaceKey(3, 7, HashStr("a"), base) == DerivedSurfaceKey(3, 7, HashStr("a"), base),
+          "鍵: 同じ入力は同じ値 (決定的)");
+    Check(DerivedSurfaceKey(3, 7, HashStr("a"), base) != DerivedSurfaceKey(3, 7, HashStr("b"), base)
+              && DerivedSurfaceKey(3, 7, HashStr("a"), base) != DerivedSurfaceKey(3, 7, HashStr("a"), AssetID{ 0x1235 })
+              && DerivedSurfaceKey(3, 7, HashStr("a"), base) != DerivedSurfaceKey(1, 7, HashStr("a"), base)
+              && DerivedSurfaceKey(3, 7, HashStr("a"), base) != DerivedSurfaceKey(3, 8, HashStr("a"), base),
+          "鍵: エントリ id / 元マテリアル / ビュー / fxstack の識別のどれが違っても別の値");
+
+    MaterialLibrary lib;
+    Material baseMat;
+    baseMat.shader = AssetID{ HashStr("forward_lit") };
+    baseMat.baseColor = { 0.8f, 0.2f, 0.2f, 1.0f };
+    baseMat.metallic = 0.4f;
+    baseMat.shadingModel = 2;
+    const AssetID baseId = lib.Register("sel_base", baseMat);
+
+    FxStackEntry entry = SurfaceEntry("toon", SurfaceScope::All);
+    entry.boundsPadding = 0.5f;
+    entry.doubleSided = true;
+    entry.properties["_Steps"] = 4.0f;
+    SurfaceOverrideParams params = MakeSurfaceOverrideParams(entry, L"C:\\assets");
+    Check(params.shaderName == "ToonFlat.surface" && params.boundsPadding == 0.5f && params.doubleSided
+              && params.inheritBase && !params.forceTransparent && params.assetsRoot == L"C:\\assets"
+              && params.properties.size() == 1,
+          "MakeSurfaceOverrideParams: 行の中身がそのまま写る");
+    const uint64_t fp = SurfaceOverrideFingerprint(params);
+
+    const uint64_t key = DerivedSurfaceKey(3, 1, HashStr("toon"), baseId);
+    const AssetID derived = lib.AcquireDerivedSurface(3, 1, key, fp, baseId, params);
+    Check(derived.value == key && lib.DerivedSurfaceCount() == 1, "Acquire: 鍵そのものを ID に派生マテリアルを 1 つ作る");
+    const Material* dm = lib.Get(derived);
+    Check(dm != nullptr && dm->shader.value == HashStr("ToonFlat.surface") && dm->transparent == 0
+              && dm->metallic == 0.4f && dm->shadingModel == 2 && dm->baseColor.x == 0.8f,
+          "Acquire: 元の Material を写し、シェーダだけ上書きのものにする");
+    const std::string* shaderName = lib.SurfaceShaderName(derived);
+    Check(shaderName != nullptr && *shaderName == "ToonFlat.surface", "Acquire: サーフェスの横テーブルに上書きのシェーダ名が入る");
+    Check(lib.GetSurfaceBoundsPadding(derived) == 0.5f && lib.GetSurfaceDoubleSided(derived),
+          "Acquire: boundsPadding / doubleSided は上書きの値");
+    Check(lib.GetSurfaceBoundsPadding(baseId) == 0.0f && lib.SurfaceShaderName(baseId) == nullptr,
+          "元マテリアルは変わらない (サーフェスにならない)");
+    Check(lib.Enumerate().size() == 1, "派生マテリアルは Enumerate に出ない (名前なし)");
+
+    // 変わっていなければ作り直さない / 変われば作り直す
+    params.boundsPadding = 1.0f;
+    const AssetID same = lib.AcquireDerivedSurface(3, 2, key, fp, baseId, params);
+    Check(same.value == key && lib.GetSurfaceBoundsPadding(derived) == 0.5f,
+          "指紋が同じなら作り直さない (横テーブルは前のまま)");
+    const uint64_t fp2 = SurfaceOverrideFingerprint(params);
+    Check(fp2 != fp, "指紋: boundsPadding が違えば別の値");
+    lib.AcquireDerivedSurface(3, 3, key, fp2, baseId, params);
+    Check(lib.GetSurfaceBoundsPadding(derived) == 1.0f, "指紋が変われば作り直す (横テーブルが新しい値になる)");
+    // 元マテリアルが変わったとき
+    Material changed = baseMat;
+    changed.baseColor = { 0.1f, 0.2f, 0.3f, 1.0f };
+    changed.transparent = 1;
+    lib.Register("sel_base", changed);
+    lib.AcquireDerivedSurface(3, 4, key, fp2, baseId, params);
+    Check(lib.Get(derived)->baseColor.x == 0.1f && lib.Get(derived)->transparent == 1,
+          "元マテリアルが変われば作り直す (半透明は元から引き継ぐ)");
+    // forceTransparent
+    {
+        SurfaceOverrideParams force = params;
+        force.forceTransparent = true;
+        const uint64_t forceKey = DerivedSurfaceKey(3, 1, HashStr("force"), baseId);
+        lib.Register("sel_base", baseMat); // 不透明へ戻す
+        lib.AcquireDerivedSurface(3, 4, forceKey, SurfaceOverrideFingerprint(force), baseId, force);
+        Check(lib.Get(AssetID{ forceKey })->transparent == 1, "forceTransparent: 元が不透明でも半透明にする");
+    }
+    // properties の並び順に依らない指紋
+    {
+        SurfaceOverrideParams a;
+        SurfaceOverrideParams b;
+        a.shaderName = b.shaderName = "X.surface";
+        a.properties["_A"] = 1.0f;
+        a.properties["_B"] = 2.0f;
+        a.properties["_C"] = std::array<float, 4>{ 1, 2, 3, 4 };
+        b.properties["_C"] = std::array<float, 4>{ 1, 2, 3, 4 };
+        b.properties["_B"] = 2.0f;
+        b.properties["_A"] = 1.0f;
+        Check(SurfaceOverrideFingerprint(a) == SurfaceOverrideFingerprint(b), "指紋: properties の挿入順に依らない");
+        b.properties["_A"] = 1.5f;
+        Check(SurfaceOverrideFingerprint(a) != SurfaceOverrideFingerprint(b), "指紋: 値が違えば別の値");
+    }
+    // 元マテリアルが無ければ作らない
+    {
+        const size_t before = lib.DerivedSurfaceCount();
+        const AssetID none = lib.AcquireDerivedSurface(3, 4, 99, fp, AssetID{ 0xDEAD }, params);
+        Check(none.IsNull() && lib.DerivedSurfaceCount() == before, "元マテリアルが未登録なら作らない");
+    }
+    // 寿命: owner ごとの描画で使われなかった物だけ捨てる
+    {
+        const uint64_t otherKey = DerivedSurfaceKey(1, 1, HashStr("toon"), baseId);
+        lib.AcquireDerivedSurface(1, 10, otherKey, fp2, baseId, params);
+        const size_t total = lib.DerivedSurfaceCount();
+        Check(total >= 3, "寿命の前提: owner 3 と owner 1 の派生がある");
+        lib.SweepDerivedSurfaces(3, 5); // owner 3 の通番 5: どれも通番 4 で Acquire したきり
+        Check(lib.Get(derived) == nullptr && lib.SurfaceShaderName(derived) == nullptr,
+              "Sweep: この描画で使われなかった派生は消える (Material も横テーブルも)");
+        Check(lib.Get(AssetID{ otherKey }) != nullptr, "Sweep: 別の owner の派生には触れない");
+        lib.SweepDerivedSurfaces(1, 11);
+        Check(lib.Get(AssetID{ otherKey }) == nullptr && lib.DerivedSurfaceCount() == 0,
+              "Sweep: owner 1 の描画で使われなければ全部消えて 0 件");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// WARP のオフスクリーン描画 (RenderSystem::Render を通す)
+// ---------------------------------------------------------------------------
+constexpr int kImage = 64;
+
+// GUID → fxstack のパス (assetguid の注入フック)
+struct GuidTable {
+    std::vector<std::pair<uint64_t, std::wstring>> entries;
+};
+
+std::wstring ResolveTestGuid(void* user, uint64_t guid)
+{
+    for (const auto& kv : static_cast<GuidTable*>(user)->entries) {
+        if (kv.first == guid) {
+            return kv.second;
+        }
+    }
+    return {};
+}
+
+void WriteText(const std::filesystem::path& path, const std::string& text)
+{
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    f << text;
+}
+
+struct Pixel {
+    int r, g, b;
+};
+
+class RenderRig {
+public:
+    bool Init(GraphicsDevice& device)
+    {
+        device_ = &device;
+        return target_.Create(device, kImage, kImage);
+    }
+
+    // rs でシーンを 1 回描いて画像を返す。cameraOverride があれば Scene ビュー (viewKey 2)、なければ Game ビュー (3)
+    std::vector<uint8_t> Render(RenderSystem& rs, World& world, IRenderPath& path, ShaderManager& shaders,
+                                RenderResources& resources, const CameraOverride* cameraOverride)
+    {
+        FrameTarget target;
+        target.rtv = target_.RTV();
+        target.dsv = target_.DSV();
+        target.width = kImage;
+        target.height = kImage;
+        target.clearColor[0] = target.clearColor[1] = target.clearColor[2] = 0.0f;
+        target.clearColor[3] = 1.0f;
+        target.viewKey = cameraOverride ? 2u : 3u;
+        rs.Render(world, *device_, path, shaders, resources, target, cameraOverride, nullptr, nullptr);
+        std::vector<uint8_t> image;
+        target_.ReadbackRgba8(*device_, image);
+        return image;
+    }
+
+private:
+    GraphicsDevice* device_ = nullptr;
+    RenderTexture target_;
+};
+
+Pixel At(const std::vector<uint8_t>& image, int x, int y)
+{
+    const size_t i = (static_cast<size_t>(y) * kImage + x) * 4;
+    return { image[i], image[i + 1], image[i + 2] };
+}
+
+bool Near(const Pixel& p, int r, int g, int b, int tol = 4)
+{
+    return std::abs(p.r - r) <= tol && std::abs(p.g - g) <= tol && std::abs(p.b - b) <= tol;
+}
+
+void LogPixel(const char* label, const Pixel& p)
+{
+    MYE_LOG_INFO("    %s = (%d,%d,%d)", label, p.r, p.g, p.b);
+}
+
+// シーン上の観測点 (カメラは真上から見下ろす。+Z が画面の上、1 ユニット ≒ 6.9 px)
+constexpr int kCubeTopX = 32, kCubeTopY = 32;      // 赤い箱の上面中央 (y=1)
+constexpr int kLitPlaneX = 52, kLitPlaneY = 46;    // 日向の床 (3, 0, -2)
+constexpr int kShadowX = 32, kShadowY = 26;        // 箱の影の中の床 (0, 0, 0.8)
+constexpr int kCustomCubeX = 8, kCustomCubeY = 48; // 自作サーフェスの箱の上面中央 (-3, 1, -2)
+constexpr int kRedTag = 3;                         // 赤い箱に付けるタグ番号
+
+// 1 つのレンダーパス (Forward / Deferred) で全シナリオを通す
+void RunScenarios(const char* label, GraphicsDevice& device, ShaderManager& shaders, RenderResources& resources,
+                  IRenderPath& path, RenderRig& rig, const std::filesystem::path& dir, GuidTable& guids,
+                  AssetID redMat, AssetID grayMat, AssetID customMat, uint64_t& guidCounter)
+{
+    MYE_LOG_INFO("-- RenderSystem (%s): 表面の上書き --", label);
+    Scene scene;
+    World& w = scene.GetWorld();
+    auto makeEntity = [&](const char* name) {
+        GameObject go = scene.CreateGameObjectTracked(name);
+        w.ApplyStructuralChanges();
+        if (!w.GetComponent<WorldMatrixComponent>(go.Id())) {
+            w.AddComponent<WorldMatrixComponent>(go.Id());
+        }
+        w.ApplyStructuralChanges();
+        return go.Id();
+    };
+    auto setWorld = [&](EntityID e, const XMMATRIX& m) {
+        XMStoreFloat4x4(&w.GetComponent<WorldMatrixComponent>(e)->value, m);
+    };
+    const EntityID camera = makeEntity("Camera");
+    const EntityID sun = makeEntity("Sun");
+    const EntityID plane = makeEntity("Plane");
+    const EntityID redCube = makeEntity("RedCube");
+    const EntityID customCube = makeEntity("CustomCube");
+    w.AddComponent<CameraComponent>(camera);
+    w.AddComponent<LightComponent>(sun);
+    w.AddComponent<MeshRendererComponent>(plane);
+    w.AddComponent<MeshRendererComponent>(redCube);
+    w.AddComponent<MeshRendererComponent>(customCube);
+    w.ApplyStructuralChanges();
+
+    // 真上から見下ろすカメラ (+Z が画面の上)。ワールド行列 = ビュー行列の逆
+    const XMMATRIX view =
+        XMMatrixLookAtLH(XMVectorSet(0, 8, 0, 1), XMVectorSet(0, 0, 0, 1), XMVectorSet(0, 0, 1, 0));
+    setWorld(camera, XMMatrixInverse(nullptr, view));
+    w.GetComponent<CameraComponent>(camera)->farZ = 100.0f;
+    // 太陽は斜め下 (+Z 向きへ傾く) = 箱の影が +Z 側の床に落ちる。向きはエンティティの前方 (+Z) を X 軸回転した方向
+    setWorld(sun, XMMatrixRotationX(XMConvertToRadians(60.0f)));
+    w.GetComponent<LightComponent>(sun)->ambient = { 0.1f, 0.1f, 0.1f };
+    setWorld(plane, XMMatrixScaling(10.0f, 1.0f, 10.0f));
+    w.GetComponent<MeshRendererComponent>(plane)->mesh = resources.meshes.Plane();
+    w.GetComponent<MeshRendererComponent>(plane)->material = grayMat;
+    setWorld(redCube, XMMatrixTranslation(0.0f, 0.5f, 0.0f));
+    w.GetComponent<MeshRendererComponent>(redCube)->mesh = resources.meshes.Cube();
+    w.GetComponent<MeshRendererComponent>(redCube)->material = redMat;
+    setWorld(customCube, XMMatrixTranslation(-3.0f, 0.5f, -2.0f));
+    w.GetComponent<MeshRendererComponent>(customCube)->mesh = resources.meshes.Cube();
+    w.GetComponent<MeshRendererComponent>(customCube)->material = customMat;
+    Tags::SetOwnMask(w, redCube, 1ull << kRedTag); // タグ範囲の試験用 (赤い箱だけ)
+    w.ApplyStructuralChanges();
+
+    RenderSystem rs;
+    rs.enablePostFx = false; // HDR を使わず R8G8B8A8 へ直描き (色はシェーダ出力のまま読める)
+    rs.enableShadows = true; // CSM が落ちること
+    rs.enableLocalShadows = false;
+    rs.enableSsao = false;
+    rs.enableOcclusionCulling = false;
+
+    CameraOverride sceneCam;
+    XMStoreFloat4x4(&sceneCam.view, view);
+    sceneCam.position = { 0.0f, 8.0f, 0.0f };
+    sceneCam.fovYDeg = 60.0f;
+    sceneCam.nearZ = 0.1f;
+    sceneCam.farZ = 100.0f;
+
+    // fxstack を書き、カメラの CameraPostFx.fxStack をそれへ向ける (シナリオごとに別 GUID = 必ず読み直す)
+    auto useFxStack = [&](const std::vector<FxStackEntry>& entries) {
+        const uint64_t guid = ++guidCounter;
+        const std::filesystem::path file =
+            dir / (std::wstring(L"look_") + std::to_wstring(guid) + L".fxstack.json");
+        FxStackAsset asset;
+        asset.passes = entries;
+        std::string err;
+        const bool saved = SaveFxStack(file.wstring(), asset, &err);
+        Check(saved, "fxstack を書き出せる");
+        guids.entries.push_back({ guid, file.wstring() });
+        if (!w.GetComponent<CameraPostFxComponent>(camera)) {
+            w.AddComponent<CameraPostFxComponent>(camera);
+            w.ApplyStructuralChanges();
+        }
+        w.GetComponent<CameraPostFxComponent>(camera)->fxStack = AssetID{ guid };
+    };
+    auto toonEntry = [&](const char* id, SurfaceScope scope, int tag) {
+        FxStackEntry e = SurfaceEntry(id, scope, tag);
+        e.properties["_ShadowColor"] = std::array<float, 4>{ 0.0f, 0.0f, 0.0f, 1.0f }; // 影 = 黒 (影の有無が読める)
+        return e;
+    };
+    auto render = [&](const CameraOverride* override) {
+        return rig.Render(rs, w, path, shaders, resources, override);
+    };
+    (void)device;
+
+    // S0: CameraPostFx なし (従来の絵)
+    const std::vector<uint8_t> base = render(nullptr);
+    const std::vector<uint8_t> baseScene = render(&sceneCam);
+    LogPixel("S0 cube", At(base, kCubeTopX, kCubeTopY));
+    LogPixel("S0 lit plane", At(base, kLitPlaneX, kLitPlaneY));
+    Check(resources.materials.DerivedSurfaceCount() == 0, "S0: 上書きの無いシーンは派生マテリアルを作らない");
+    Check(!Near(At(base, kCubeTopX, kCubeTopY), 0, 0, 0, 3), "S0: シーンが実際に描けている (箱が背景色ではない)");
+
+    // S1: surface 行の無い fxstack (post 行だけ) → 絵がビット一致・派生なし
+    {
+        FxStackEntry post;
+        post.kind = FxStackKind::Post;
+        post.id = "p";
+        post.shader = "NoSuchPost.post";
+        useFxStack({ post });
+        const std::vector<uint8_t> img = render(nullptr);
+        Check(img == base, "S1: surface 行の無い fxstack では絵が従来とビット一致");
+        Check(resources.materials.DerivedSurfaceCount() == 0 && rs.LastSurfaceOverrideStats().activeEntries == 0,
+              "S1: 派生マテリアルを 1 つも作らない");
+    }
+
+    // S7: Scene ビュー (cameraOverride) は fxstack があっても上書きしない
+    {
+        useFxStack({ toonEntry("t", SurfaceScope::All, -1) });
+        const std::vector<uint8_t> img = render(&sceneCam);
+        Check(img == baseScene, "S7: Scene ビュー (cameraOverride) は上書きの fxstack があっても絵が変わらない");
+        Check(resources.materials.DerivedSurfaceCount() == 0, "S7: Scene ビューは派生マテリアルを作らない");
+    }
+
+    // S2: 全体
+    {
+        useFxStack({ toonEntry("t", SurfaceScope::All, -1) });
+        const std::vector<uint8_t> img = render(nullptr);
+        const Pixel cube = At(img, kCubeTopX, kCubeTopY);
+        const Pixel lit = At(img, kLitPlaneX, kLitPlaneY);
+        const Pixel shadow = At(img, kShadowX, kShadowY);
+        const Pixel custom = At(img, kCustomCubeX, kCustomCubeY);
+        LogPixel("S2 cube", cube);
+        LogPixel("S2 lit plane", lit);
+        LogPixel("S2 shadow", shadow);
+        LogPixel("S2 custom", custom);
+        // 赤い箱 (sRGB 0.8, 0.2, 0.2 → リニア 0.604, 0.033, 0.033) の _BaseColor を引き継ぎ、トゥーン 2/3 段 (ndotl 0.866)
+        Check(Near(cube, 103, 6, 6), "S2: 全体上書きで _BaseColor が元の色 (リニア 1 回変換) を引き継いだトゥーンになる");
+        const Pixel baseLit = At(base, kLitPlaneX, kLitPlaneY);
+        Check(Near(lit, 36, 36, 36) && !Near(lit, baseLit.r, baseLit.g, baseLit.b, 1),
+              "S2: 床も上書きされる (元の灰色 0.5 を引き継いだトゥーン、従来の絵とは別)");
+        Check(Near(shadow, 0, 0, 0, 3), "S2: CSM 影が上書きしたサーフェスにも落ちる (箱の影の中の床は影色)");
+        Check(Near(custom, 51, 204, 76), "S2: 自作サーフェスの物は既定で上書きされない");
+        const SurfaceOverrideStats stats = rs.LastSurfaceOverrideStats();
+        Check(stats.activeEntries == 1 && stats.overridden == 2 && stats.customExcluded == 1 && stats.skinExcluded == 0
+                  && stats.derivedTotal == 2,
+              "S2: 統計 (差し替え 2 = 床と赤い箱、自作サーフェス除外 1、派生マテリアル 2)");
+    }
+
+    // S3: includeCustomSurface
+    {
+        FxStackEntry e = toonEntry("t", SurfaceScope::All, -1);
+        e.includeCustomSurface = true;
+        useFxStack({ e });
+        const std::vector<uint8_t> img = render(nullptr);
+        const Pixel custom = At(img, kCustomCubeX, kCustomCubeY);
+        LogPixel("S3 custom", custom);
+        Check(Near(custom, 170, 170, 170), "S3: includeCustomSurface で自作サーフェスの物も上書きされる");
+        Check(rs.LastSurfaceOverrideStats().overridden == 3 && rs.LastSurfaceOverrideStats().customExcluded == 0,
+              "S3: 統計 (差し替え 3、除外 0)");
+    }
+
+    // S4: タグ範囲 (赤い箱だけ)
+    {
+        useFxStack({ toonEntry("t", SurfaceScope::Tag, kRedTag) });
+        const std::vector<uint8_t> img = render(nullptr);
+        const Pixel cube = At(img, kCubeTopX, kCubeTopY);
+        const Pixel lit = At(img, kLitPlaneX, kLitPlaneY);
+        LogPixel("S4 cube", cube);
+        LogPixel("S4 lit plane", lit);
+        Check(Near(cube, 103, 6, 6), "S4: タグ範囲の物 (赤い箱) だけ上書きされる");
+        const Pixel baseLit = At(base, kLitPlaneX, kLitPlaneY);
+        Check(Near(lit, baseLit.r, baseLit.g, baseLit.b, 2), "S4: タグの無い物 (床) は従来の絵のまま");
+        Check(rs.LastSurfaceOverrideStats().overridden == 1 && resources.materials.DerivedSurfaceCount() == 1,
+              "S4: 派生マテリアルは対象の 1 つだけ (前のシナリオの分は捨てられた)");
+    }
+
+    // S5: 後勝ち + inheritBase=false (上書き側の _BaseColor を使う)
+    {
+        FxStackEntry later = toonEntry("later", SurfaceScope::Tag, kRedTag);
+        later.inheritBase = false;
+        later.properties["_BaseColor"] = std::array<float, 4>{ 0.0f, 1.0f, 0.0f, 1.0f };
+        useFxStack({ toonEntry("first", SurfaceScope::All, -1), later });
+        const std::vector<uint8_t> img = render(nullptr);
+        const Pixel cube = At(img, kCubeTopX, kCubeTopY);
+        const Pixel lit = At(img, kLitPlaneX, kLitPlaneY);
+        LogPixel("S5 cube", cube);
+        Check(Near(cube, 0, 170, 0), "S5: 後の行 (タグ) が勝ち、inheritBase=false は上書き側の _BaseColor を使う");
+        Check(Near(lit, 36, 36, 36), "S5: 後の行の範囲外 (床) は前の行 (全体) が効く");
+    }
+
+    // S6: 上書きのシェーダ名が無い → マゼンタ + ERROR 1 回
+    {
+        FxStackEntry e = toonEntry("t", SurfaceScope::All, -1);
+        e.shader = std::string("NoSuchOverride") + label + ".surface"; // パスごとに別名 (ERROR の重複抑止を跨がない)
+        useFxStack({ e });
+        uint64_t cursor = logging::TotalWritten();
+        const std::vector<uint8_t> img = render(nullptr);
+        const Pixel cube = At(img, kCubeTopX, kCubeTopY);
+        const Pixel lit = At(img, kLitPlaneX, kLitPlaneY);
+        LogPixel("S6 cube", cube);
+        Check(Near(cube, 255, 0, 255) && Near(lit, 255, 0, 255), "S6: 上書きのシェーダが見つからない物はマゼンタで描かれる");
+        render(nullptr); // 2 回目の描画でも ERROR を増やさない
+        int errors = 0;
+        LogEntry entries[128];
+        size_t got = 0;
+        while ((got = logging::ReadSince(cursor, entries, 128)) > 0) {
+            for (size_t i = 0; i < got; ++i) {
+                if (entries[i].level == LogLevel::Error && std::strstr(entries[i].message, "NoSuchOverride") != nullptr
+                    && std::strstr(entries[i].message, "surface material") != nullptr) {
+                    ++errors;
+                }
+            }
+        }
+        Check(errors == 1, "S6: Console ERROR は物の数 (2) ではなく 1 回");
+        if (errors != 1) {
+            MYE_LOG_ERROR("    errors = %d", errors);
+        }
+    }
+
+    // 上書きが消えた → 派生マテリアルを捨てる。元の絵に戻る
+    {
+        FxStackEntry post;
+        post.kind = FxStackKind::Post;
+        post.id = "p";
+        post.shader = "NoSuchPost.post";
+        useFxStack({ post });
+        const std::vector<uint8_t> img = render(nullptr);
+        Check(img == base, "上書きの行を消すと絵が従来に戻る (ビット一致)");
+        Check(resources.materials.DerivedSurfaceCount() == 0, "上書きの行を消すと派生マテリアルが全部捨てられる");
+    }
+    // fxstack 自体を外した → 同じく 0 件
+    {
+        useFxStack({ toonEntry("t", SurfaceScope::All, -1) });
+        render(nullptr);
+        Check(resources.materials.DerivedSurfaceCount() == 2,
+              "再び全体を付けると派生マテリアルが 2 つ (自作サーフェスは除外)");
+        w.GetComponent<CameraPostFxComponent>(camera)->fxStack = AssetID{};
+        const std::vector<uint8_t> img = render(nullptr);
+        Check(img == base && resources.materials.DerivedSurfaceCount() == 0,
+              "fxstack を外すと派生マテリアルが捨てられ、絵は従来どおり");
+    }
+}
+
+// 引き継ぎの色空間・テクスチャ (CB の中身を直接見る)
+void TestInheritance(GraphicsDevice& device, ShaderManager& shaders, RenderResources& resources)
+{
+    MYE_LOG_INFO("-- 派生マテリアル: _BaseColor / _MainTex / _NormalMap の引き継ぎ --");
+    Material baseMat;
+    baseMat.shader = AssetID{ HashStr("forward_lit") };
+    baseMat.baseColor = { 0.8f, 0.2f, 0.5f, 0.75f };
+    baseMat.texture = resources.textures.CreateSolid("sel_inherit_main", 10, 20, 30, 255);
+    baseMat.normalTex = resources.textures.CreateSolid("sel_inherit_normal", 128, 128, 255, 255);
+    const AssetID baseId = resources.materials.Register("sel_inherit_base", baseMat);
+
+    auto build = [&](bool inherit, uint64_t key) {
+        SurfaceOverrideParams params;
+        params.shaderName = "OverrideProbe.surface";
+        params.inheritBase = inherit;
+        params.properties["_BaseColor"] = std::array<float, 4>{ 0.0f, 1.0f, 0.0f, 1.0f };
+        params.properties["_Tint"] = std::array<float, 4>{ 0.9f, 0.8f, 0.7f, 1.0f };
+        const AssetID id = resources.materials.AcquireDerivedSurface(1, 1, key, SurfaceOverrideFingerprint(params),
+                                                                     baseId, params);
+        return resources.materials.GetOrBuildSurfaceState(id, shaders, resources.textures, device);
+    };
+    auto floats = [](const SurfaceMaterialState* st, size_t floatOffset) {
+        std::array<float, 4> v = { -1, -1, -1, -1 };
+        if (st != nullptr && st->perMaterialCB.size() >= (floatOffset + 4) * sizeof(float)) {
+            std::memcpy(v.data(), st->perMaterialCB.data() + floatOffset * sizeof(float), sizeof(v));
+        }
+        return v;
+    };
+    auto closeF = [](const std::array<float, 4>& a, float x, float y, float z, float w) {
+        return std::abs(a[0] - x) < 1e-4f && std::abs(a[1] - y) < 1e-4f && std::abs(a[2] - z) < 1e-4f
+            && std::abs(a[3] - w) < 1e-4f;
+    };
+
+    const SurfaceMaterialState* inherited = build(true, 0xA1);
+    Check(inherited != nullptr && inherited->ready, "引き継ぎ: 派生マテリアルのシェーダがコンパイルできる");
+    const std::array<float, 4> linear = { SrgbToLinear(0.8f), SrgbToLinear(0.2f), SrgbToLinear(0.5f), 0.75f };
+    Check(closeF(floats(inherited, 0), linear[0], linear[1], linear[2], linear[3]),
+          "引き継ぎ: _BaseColor は元の baseColor を sRGB → リニアへ 1 回だけ変換した値 (alpha はそのまま、上書き側の値より優先)");
+    Check(closeF(floats(inherited, 4), 0.9f, 0.8f, 0.7f, 1.0f), "引き継ぎ: 引き継ぎ対象でない _Tint は上書き側の値のまま");
+    Check(inherited != nullptr && inherited->textures.count("_MainTex") != 0
+              && inherited->textures.at("_MainTex") == baseMat.texture,
+          "引き継ぎ: _MainTex は元の texture");
+    Check(inherited != nullptr && inherited->textures.count("_NormalMap") != 0
+              && inherited->textures.at("_NormalMap") == baseMat.normalTex,
+          "引き継ぎ: _NormalMap は元の normalMap");
+
+    const SurfaceMaterialState* own = build(false, 0xA2);
+    Check(own != nullptr && closeF(floats(own, 0), 0.0f, 1.0f, 0.0f, 1.0f),
+          "inheritBase=false: _BaseColor は上書き側の値 (変換しない)");
+    Check(own != nullptr && own->textures.count("_MainTex") != 0 && own->textures.at("_MainTex") != baseMat.texture,
+          "inheritBase=false: _MainTex は元の texture を使わない (スキーマの既定)");
+}
+
+} // namespace
+
+bool RunSurfaceOverrideSelfTest()
+{
+    MYE_LOG_INFO("==== M109 surface override self test (sub-01) ====");
+    g_fails = 0;
+    TestResolve();
+    TestDerivedMaterialApi();
+    if (g_fails != 0) {
+        MYE_LOG_ERROR("==== M109 surface override self test: %d FAILURE(S) ====", g_fails);
+        return false;
+    }
+    MYE_LOG_INFO("==== M109 surface override self test: ALL PASS ====");
+    return true;
+}
+
+bool RunSurfaceOverrideRenderSelfTest()
+{
+    MYE_LOG_INFO("==== M109 surface override render self test (sub-01) ====");
+    g_fails = 0;
+    RegisterBuiltinComponents();
+
+    GraphicsDevice device;
+    if (!device.Init(true)) {
+        MYE_LOG_ERROR("  FAIL: WARP device init");
+        return false;
+    }
+    const std::wstring engineShaderDir = FindEngineShaderDir();
+    Check(!engineShaderDir.empty(), "engine shader dir found");
+    if (engineShaderDir.empty()) {
+        device.Shutdown();
+        return false;
+    }
+
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path dir = fs::temp_directory_path(ec) / L"mye_surface_override_selftest";
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+
+    // 自作サーフェスの見本: 固定色 (0.2, 0.8, 0.3)。TestInheritance 用に引き継ぎ対象の Properties も持つ
+    WriteText(dir / L"OverrideProbe.surface.hlsl", R"HLSL(
+/*@MyEngineProperties
+_BaseColor ("Base Color", Color) = (1, 1, 1, 1)
+_Tint ("Tint", Color) = (0.2, 0.4, 0.6, 1)
+_MainTex ("Main Tex", 2D) = "white" {}
+_NormalMap ("Normal Map", 2D) = "white" {}
+@*/
+#include "MyEngineSurface.hlsli"
+cbuffer MyEnginePerMaterial
+{
+    float4 _BaseColor;
+    float4 _Tint;
+};
+Texture2D _MainTex;
+Texture2D _NormalMap;
+struct VSIn { float3 pos : POSITION; };
+struct VSOut { float4 pos : SV_Position; };
+VSOut VSMain(VSIn v)
+{
+    VSOut o;
+    o.pos = mul(mul(float4(v.pos, 1.0f), gWorld), gViewProj);
+    return o;
+}
+float4 PSMain(VSOut i) : SV_Target
+{
+    // cbuffer の変数は使われていないと最適化で反射から消え、CB の中身を検査できない。畳み込めない条件で参照しておく
+    if (_BaseColor.a < -1000.0f || _Tint.a < -1000.0f) {
+        return float4(1.0f, 0.0f, 0.0f, 1.0f);
+    }
+    return float4(0.2f, 0.8f, 0.3f, 1.0f);
+}
+)HLSL");
+    {
+        nlohmann::json j;
+        j["shader"] = "OverrideProbe.surface";
+        WriteText(dir / L"Custom.mat.json", j.dump(2));
+    }
+
+    ShaderManager shaders;
+    Check(shaders.Init(device, { dir.wstring(), engineShaderDir }), "shader manager init");
+    RenderResources resources;
+    resources.Init(device);
+    ForwardPath forwardPath;
+    DeferredPath deferredPath;
+    Check(forwardPath.Init(device, shaders) && deferredPath.Init(device, shaders), "Forward / DeferredPath::Init");
+
+    Material red;
+    red.shader = AssetID{ HashStr("forward_lit") };
+    red.texture = resources.textures.White();
+    red.baseColor = { 0.8f, 0.2f, 0.2f, 1.0f };
+    const AssetID redMat = resources.materials.Register("sel_red", red);
+    Material gray = red;
+    gray.baseColor = { 0.5f, 0.5f, 0.5f, 1.0f };
+    const AssetID grayMat = resources.materials.Register("sel_gray", gray);
+    const AssetID customMat =
+        resources.materials.LoadFromFile((dir / L"Custom.mat.json").wstring(), resources.textures, dir.wstring());
+    Check(!customMat.IsNull() && resources.materials.SurfaceShaderName(customMat) != nullptr,
+          "自作サーフェスのマテリアルが読める");
+
+    RenderRig rig;
+    Check(rig.Init(device), "描画先 (RTV / DSV / staging) を作成できる");
+
+    GuidTable guids;
+    assetguid::Install(&ResolveTestGuid, &guids);
+    uint64_t guidCounter = 0xF000;
+
+    TestInheritance(device, shaders, resources);
+    resources.materials.SweepDerivedSurfaces(1, 2); // 引き継ぎの試験で作った派生 (owner 1) を捨てる
+    RunScenarios("Forward", device, shaders, resources, forwardPath, rig, dir, guids, redMat, grayMat, customMat,
+                 guidCounter);
+    RunScenarios("Deferred", device, shaders, resources, deferredPath, rig, dir, guids, redMat, grayMat, customMat,
+                 guidCounter);
+
+    assetguid::Install(nullptr, nullptr);
+    forwardPath.Shutdown();
+    deferredPath.Shutdown();
+    device.Shutdown();
+    fs::remove_all(dir, ec);
+
+    if (g_fails != 0) {
+        MYE_LOG_ERROR("==== M109 surface override render self test: %d FAILURE(S) ====", g_fails);
+        return false;
+    }
+    MYE_LOG_INFO("==== M109 surface override render self test: ALL PASS ====");
+    return true;
+}
+
+} // namespace mye

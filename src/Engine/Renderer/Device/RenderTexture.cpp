@@ -1,6 +1,7 @@
 #include "Engine/Renderer/Device/RenderTexture.h"
 
 #include <cstdio>
+#include <cstring>
 
 #include "Engine/Renderer/Device/GpuMemoryTracker.h"
 
@@ -108,6 +109,37 @@ void RenderTexture::Resize(GraphicsDevice& device, int width, int height, DXGI_F
         return;
     }
     Create(device, width, height, format, withDepth, withUav);
+}
+
+bool RenderTexture::ReadbackRgba8(GraphicsDevice& device, std::vector<uint8_t>& out) const
+{
+    if (color_ == nullptr || format_ != DXGI_FORMAT_R8G8B8A8_UNORM) {
+        return false;
+    }
+    D3D11_TEXTURE2D_DESC desc = {};
+    color_->GetDesc(&desc);
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.MiscFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> staging;
+    if (FAILED(device.Device()->CreateTexture2D(&desc, nullptr, staging.GetAddressOf()))) {
+        return false;
+    }
+    ID3D11DeviceContext* context = device.Context();
+    context->CopyResource(staging.Get(), color_.Get());
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped))) {
+        return false;
+    }
+    const size_t rowBytes = static_cast<size_t>(width_) * 4;
+    out.assign(rowBytes * static_cast<size_t>(height_), 0);
+    for (int y = 0; y < height_; ++y) {
+        std::memcpy(out.data() + static_cast<size_t>(y) * rowBytes,
+                    static_cast<const uint8_t*>(mapped.pData) + static_cast<size_t>(y) * mapped.RowPitch, rowBytes);
+    }
+    context->Unmap(staging.Get(), 0);
+    return true;
 }
 
 void RenderTexture::Release()

@@ -27,6 +27,7 @@ spec §4.1「一覧」「詳細」「グループ割当」「試し・適用・�
    - 窓が閉じている間は試しを描画に出さない
 8. Game ビューへ試しを渡す: 窓が開いていて試しに変更があるとき、Game ビューの `FrameTarget::look` に試しを入れる (sub-04)。試しに変更があれば Game ビュー左上に「試し中」の札
 9. 新規 UI 文字列は全部 `LocalizationTable.inl` + `Tr()` (日英)
+9b. (sub-01 round 1 の残り) Inspector の fxstack 一覧で、`surface` 行と未知 kind の行の種別ラベルと右側の表示 (挿入点ではなく範囲) を正しく出す。今は Post のラベルと `BeforeTonemap p=100` で出る
 10. SelfTest
 
 ## やらないこと (このサブでは)

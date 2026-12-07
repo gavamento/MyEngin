@@ -9,8 +9,8 @@
 2. **engine_spec.md**: ルック窓・fxstack v2・RenderGroup (TypeId 102)・SimSnapshot v83・`MyEnginePostFrame` の拡張・標準シェーダー集・制限 (Deferred の画面空間効果・半透明マスク・スキン速度の v1 制限・アトラス影の変位なし) と、Scene ビューの「ルックを表示」、M79 の「スキン + サーフェス未対応」の記述の削除・更新を該当章へ。§6.3 の規則 15 許可リストに足したものがあれば同時に更新
 3. **作者向け docs**: 標準シェーダーの一覧と、自作シェーダーを上書きで使うときの規約 (`_BaseColor` / `_MainTex` / `_NormalMap` の名前で引き継がれる、ポストの新しい定数)、スキンで使うときの規約 (`gWorld` を使う・`BLENDINDICES` / `BLENDWEIGHT` は予約)
 4. **docs/test_checklists.md**: ルック窓の手動確認 (試し / 適用 / Undo / 保存 / 未保存で閉じる / Play 中 / 比較の分割線と Play 中のクリック / Runtime での見え方)
-5. **Runtime 確認**: 表面の全体上書き (StdToon、スキンのキャラクターを含む) + グループ付きポスト (StdOutline を G1) を適用・保存したシーンを Runtime.exe で撮り、エディタの Game ビューの絵と同じ見た目であることを確かめる (画像パスを実装メモへ。シーンは一時物でよい)
-6. 提出前の全体検証
+5. **Runtime 確認** (撮影は `--frames N` (N > `--shot-frame`) を必ず付ける。`--screenshot` だけではプロセスが終わらない既知の挙動。sub-01 round 1 で「撮影後に Runtime.exe が終了しない」と報告があったので、`--frames` 付きで正常終了することもここで確かめ、付けても終わらなければ不具合として planner へ返す): 表面の全体上書き (StdToon、スキンのキャラクターを含む) + グループ付きポスト (StdOutline を G1) を適用・保存したシーンを Runtime.exe で撮り、エディタの Game ビューの絵と同じ見た目であることを確かめる (画像パスを実装メモへ。シーンは一時物でよい)
+6. 提出前の全体検証。`modalsynth` / `terminalconpty` が FAIL のままなら基点 (`62993424`) のビルドで同じ FAIL が出るかを切り分け、出るなら既存の不具合として台帳の申し送りへ、出なければ M109 の退行として planner へ返す (sub-01 round 1 から持ち越し。ConPTY は Claude Code 配下のコンソール起動による環境依存の疑い)
 
 ## やらないこと (このサブでは)
 - 新しい機能・コードの変更 (見つかった不具合は「仕様との差分」に出し、planner が差し戻しサブを判断する)

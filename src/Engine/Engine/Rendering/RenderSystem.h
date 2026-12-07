@@ -11,6 +11,7 @@
 #include "Engine/Engine/Rendering/DebugDraw.h"
 #include "Engine/Engine/Rendering/LightSelection.h"
 #include "Engine/Engine/Rendering/SkinPaletteCache.h"
+#include "Engine/Engine/Rendering/SurfaceOverride.h" // M109: 表面の上書きの統計
 #include "Engine/Engine/Rendering/Sprite2D/Sprite2DRenderer.h"
 #include "Engine/Engine/RayTracing/RtScene.h"
 #include "Engine/Engine/Scene/TagNames.h" // RtTagRules (タグによる RT の一括 ON/OFF)
@@ -22,6 +23,7 @@
 #include "Engine/Renderer/Passes/EnvMapBaker.h"
 #include "Engine/Renderer/Passes/FroxelPass.h"
 #include "Engine/Renderer/Passes/NavFillPass.h"
+#include "Engine/Renderer/PostFx/FxStackAsset.h" // M109: ビューごとの fxstack 文書
 #include "Engine/Renderer/PostFx/PostProcess.h"
 #include "Engine/Renderer/PostFx/ProjectEffectRunner.h" // M78c: fxstack 駆動ユーザーポスト
 #include "Engine/Renderer/Compute/ProjectComputeRunner.h" // M78d: fxstack 駆動ユーザーコンピュート
@@ -370,6 +372,8 @@ public:
     // M54b: 直近フレームのライト選別結果 (カリング + 決定論ソート + 上限)。
     // shadowSlot は M54c のシャドウアトラス (Render のアトラス割当) が読む
     LightSelection lightSelection;
+    // M109: 直近の Render で表面の上書きがしたこと (描画専用。窓の「対象数」と SelfTest が読む)
+    const SurfaceOverrideStats& LastSurfaceOverrideStats() const { return surfaceOverrideStats_; }
     // M58c: 地形の統計 (ProfilerWindow / 手動確認用)。検査したチャンク総数と可視数
     uint32_t TerrainChunkCount() const { return terrainSystem_.LastChunkCount(); }
     uint32_t TerrainVisibleCount() const { return terrainSystem_.LastVisibleCount(); }
@@ -381,6 +385,10 @@ private:
     struct FrameContext;
     void BeginView(GraphicsDevice& device, ShaderManager& shaders, const FrameTarget& target, FrameContext& f);
     void ResolveCamera(World& world, const CameraOverride* cameraOverride, FrameContext& f);
+    // M109: このビューのカメラが参照する fxstack を、アイテム収集より前に 1 回だけ解決する (読み込みはここだけ)。
+    // 結果は f.fxDoc (表面の上書きの収集と、ユーザーポストへの反映が読む)
+    void ResolveFxStack(World& world, const FrameTarget& target, const CameraOverride* cameraOverride,
+                        FrameContext& f);
     void DecideTaaAndFroxel(World& world, IRenderPath& path, const FrameTarget& target,
                             const CameraOverride* cameraOverride, FrameContext& f);
     void CollectLights(World& world, FrameContext& f);
@@ -557,6 +565,14 @@ private:
     FailedTextureLoad    noiseMapLoadFailed_[8];
     AssetID              loadedFxStackId_[4];       // 直前に読んだ fxStack ID
     int64_t              loadedFxStackStamp_[4] = {}; // 直前に読んだ fxstack.json の更新時刻 (再読込の判定用)
+    // M109: viewKey 毎に読んだ fxstack 文書。ResolveFxStack が読み、f.fxDoc がこれを指す (const 参照)。
+    // fxDocValid_ が false = 文書なし (fxStack 無し / 読めない / このビューは注入しない)
+    FxStackAsset         fxDoc_[4];
+    bool                 fxDocValid_[4] = {};
+    // 文書が変わったのに、まだユーザーポスト / コンピュートのランナーへ流していない (ResolvePost が流す)
+    bool                 fxRunnerStale_[4] = {};
+    uint64_t             surfaceOverrideSerial_[4] = {}; // viewKey 毎の描画通番 (派生マテリアルの Sweep の印)
+    SurfaceOverrideStats surfaceOverrideStats_;           // 直近の描画の表面の上書き
     uint32_t             viewLane_ = 0;               // M101: SetViewLane
 };
 

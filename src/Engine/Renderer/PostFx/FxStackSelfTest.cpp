@@ -9,6 +9,7 @@
 #include <fstream>
 #include <string>
 #include <system_error>
+#include <unordered_set>
 #include <variant>
 
 #include "Engine/Core/Diagnostics/Log.h"
@@ -50,7 +51,7 @@ void TestEmptyJson()
         std::string err;
         FX_CHECK(LoadFxStack(tmp, loaded, &err));
         FX_CHECK(loaded.passes.empty());
-        FX_CHECK(loaded.version == 1);
+        FX_CHECK(loaded.version == 2); // 書き出しは常に v2
     }
     { std::error_code ec_; fs::remove(tmp, ec_); }
 }
@@ -422,6 +423,249 @@ void TestFxStackReloadDecision()
     FX_CHECK(!NeedsFxStackReload(a, 100, AssetID{}, 0));
 }
 
+
+// ---------------------------------------------------------------------------
+// M109 sub-01: fxstack v2 (表面の上書き・ポストのグループ)
+// ---------------------------------------------------------------------------
+
+// テキストをそのまま temp ファイルへ書いて読み込む (壊れた / 古い形式の再現用)
+bool LoadText(const char* text, FxStackAsset& out, std::string* err = nullptr)
+{
+    namespace fs = std::filesystem;
+    const std::wstring tmp = fs::temp_directory_path().wstring() + L"\\mye_fxstack_test_v2.fxstack.json";
+    {
+        std::ofstream f(tmp, std::ios::binary);
+        f << text;
+    }
+    const bool ok = LoadFxStack(tmp, out, err);
+    { std::error_code ec_; fs::remove(tmp, ec_); }
+    return ok;
+}
+
+// テスト 11: v2 の往復 (surface の全欄・post の group / maskDilatePx) と、書き出しは常に version 2
+void TestV2RoundTrip()
+{
+    MYE_LOG_INFO("[selftest] FxStack: v2 round-trip");
+
+    namespace fs = std::filesystem;
+    const std::wstring tmp = fs::temp_directory_path().wstring() + L"\\mye_fxstack_test_v2rt.fxstack.json";
+
+    FxStackAsset orig;
+    orig.version = 1; // 古い版で持っていても、書き出しは 2
+    {
+        FxStackEntry e;
+        e.kind = FxStackKind::Post;
+        e.id = "StdPixelate#1";
+        e.shader = "StdPixelate.post";
+        e.insertion = PostInsertionPoint::AfterTonemap;
+        e.priority = 100;
+        e.group = 2;
+        e.maskDilatePx = 3;
+        e.properties["_PixelSize"] = 6.0f;
+        orig.passes.push_back(e);
+    }
+    {
+        FxStackEntry e;
+        e.kind = FxStackKind::Surface;
+        e.id = "StdToon#1";
+        e.shader = "StdToon.surface";
+        e.enabled = false;
+        e.scope = SurfaceScope::Tag;
+        e.scopeText = "tag";
+        e.tag = 5;
+        e.group = 0;
+        e.inheritBase = false;
+        e.includeCustomSurface = true;
+        e.forceTransparent = true;
+        e.boundsPadding = 0.25f;
+        e.doubleSided = true;
+        e.properties["_Steps"] = 3.0f;
+        e.properties["_ShadowColor"] = std::array<float, 4>{ 0.35f, 0.35f, 0.45f, 1.0f };
+        orig.passes.push_back(e);
+    }
+    {
+        FxStackEntry e;
+        e.kind = FxStackKind::Surface;
+        e.id = "G";
+        e.shader = "StdRim.surface";
+        e.scope = SurfaceScope::Group;
+        e.scopeText = "group";
+        e.group = 4;
+        orig.passes.push_back(e);
+    }
+    FX_CHECK(SaveFxStack(tmp, orig));
+
+    FxStackAsset loaded;
+    std::string err;
+    FX_CHECK(LoadFxStack(tmp, loaded, &err));
+    FX_CHECK(loaded.version == 2);
+    FX_CHECK(loaded.passes.size() == 3);
+    if (loaded.passes.size() == 3) {
+        const FxStackEntry& p = loaded.passes[0];
+        FX_CHECK(p.kind == FxStackKind::Post && p.group == 2 && p.maskDilatePx == 3 && p.valid);
+        const FxStackEntry& s = loaded.passes[1];
+        FX_CHECK(s.kind == FxStackKind::Surface && s.id == "StdToon#1" && s.shader == "StdToon.surface");
+        FX_CHECK(!s.enabled && s.scope == SurfaceScope::Tag && s.tag == 5 && s.valid);
+        FX_CHECK(!s.inheritBase && s.includeCustomSurface && s.forceTransparent && s.doubleSided);
+        FX_CHECK(s.boundsPadding > 0.249f && s.boundsPadding < 0.251f);
+        FX_CHECK(s.properties.size() == 2);
+        const FxStackEntry& g = loaded.passes[2];
+        FX_CHECK(g.scope == SurfaceScope::Group && g.group == 4 && g.valid);
+    }
+    {
+        std::ifstream in(tmp, std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        FX_CHECK(bytes.find("\"version\": 2") != std::string::npos);
+        FX_CHECK(bytes.find('\r') == std::string::npos);
+    }
+    { std::error_code ec_; fs::remove(tmp, ec_); }
+}
+
+// テスト 12: v1 のファイルをそのまま読める (欠損は既定値)。version 1 のまま読み、書き出すと 2
+void TestV1Compat()
+{
+    MYE_LOG_INFO("[selftest] FxStack: v1 compatibility / defaults");
+
+    FxStackAsset loaded;
+    FX_CHECK(LoadText(R"({"version":1,"passes":[
+        {"kind":"post","shader":"MyTint.post","insertion":"AfterTonemap","priority":200,"properties":{"_Intensity":0.5}},
+        {"kind":"compute","shader":"MySim.cs","dispatchPoint":"BeforePost"},
+        {"shader":"NoKind.post"}
+    ]})", loaded));
+    FX_CHECK(loaded.version == 1);
+    FX_CHECK(loaded.passes.size() == 3);
+    if (loaded.passes.size() == 3) {
+        const FxStackEntry& a = loaded.passes[0];
+        FX_CHECK(a.kind == FxStackKind::Post && a.group == 0 && a.maskDilatePx == 1 && a.valid);
+        FX_CHECK(a.priority == 200 && a.insertion == PostInsertionPoint::AfterTonemap);
+        FX_CHECK(loaded.passes[1].kind == FxStackKind::Compute && loaded.passes[1].valid);
+        FX_CHECK(loaded.passes[2].kind == FxStackKind::Post); // kind 省略 = post (従来どおり)
+    }
+
+    // surface: 欠損時の既定 (scope all / tag -1 / group 0 / inheritBase true / 他は false / padding 0)
+    FxStackAsset d;
+    FX_CHECK(LoadText(R"({"version":2,"passes":[{"kind":"surface","shader":"ToonFlat.surface"}]})", d));
+    FX_CHECK(d.passes.size() == 1);
+    if (d.passes.size() == 1) {
+        const FxStackEntry& e = d.passes[0];
+        FX_CHECK(e.kind == FxStackKind::Surface && e.enabled && e.valid);
+        FX_CHECK(e.scope == SurfaceScope::All && e.tag == -1 && e.group == 0);
+        FX_CHECK(e.inheritBase && !e.includeCustomSurface && !e.forceTransparent && !e.doubleSided);
+        FX_CHECK(e.boundsPadding == 0.0f);
+    }
+}
+
+// テスト 13: 範囲外の値は WARN して無効扱い (消さずに書き戻す)
+void TestOutOfRangeIsInvalid()
+{
+    MYE_LOG_INFO("[selftest] FxStack: out-of-range -> invalid (kept)");
+
+    FxStackAsset loaded;
+    FX_CHECK(LoadText(R"({"version":2,"passes":[
+        {"kind":"surface","id":"a","shader":"A.surface","scope":"tag","tag":64},
+        {"kind":"surface","id":"b","shader":"B.surface","scope":"tag","tag":-1},
+        {"kind":"surface","id":"c","shader":"C.surface","scope":"group","group":0},
+        {"kind":"surface","id":"d","shader":"D.surface","scope":"group","group":9},
+        {"kind":"surface","id":"e","shader":"E.surface","scope":"weird"},
+        {"kind":"surface","id":"f","shader":"F.surface","boundsPadding":-1},
+        {"kind":"post","id":"g","shader":"G.post","group":9},
+        {"kind":"post","id":"h","shader":"H.post","maskDilatePx":9},
+        {"kind":"surface","id":"ok1","shader":"Ok.surface","scope":"tag","tag":63},
+        {"kind":"surface","id":"ok2","shader":"Ok.surface","scope":"group","group":8},
+        {"kind":"post","id":"ok3","shader":"Ok.post","group":8,"maskDilatePx":8}
+    ]})", loaded));
+    FX_CHECK(loaded.passes.size() == 11);
+    if (loaded.passes.size() == 11) {
+        for (int i = 0; i < 8; ++i) {
+            FX_CHECK(!loaded.passes[i].valid);
+        }
+        for (int i = 8; i < 11; ++i) {
+            FX_CHECK(loaded.passes[i].valid);
+        }
+        FX_CHECK(loaded.passes[4].scope == SurfaceScope::Unknown);
+    }
+
+    // 無効の行も消えずに書き戻る (scope の読めない文字列もそのまま)
+    namespace fs = std::filesystem;
+    const std::wstring tmp = fs::temp_directory_path().wstring() + L"\\mye_fxstack_test_invalid.fxstack.json";
+    FX_CHECK(SaveFxStack(tmp, loaded));
+    FxStackAsset again;
+    FX_CHECK(LoadFxStack(tmp, again));
+    FX_CHECK(again.passes.size() == 11);
+    if (again.passes.size() == 11) {
+        FX_CHECK(again.passes[4].scopeText == "weird" && !again.passes[4].valid);
+        FX_CHECK(again.passes[0].tag == 64 && !again.passes[0].valid);
+        FX_CHECK(again.passes[6].group == 9 && !again.passes[6].valid);
+    }
+    { std::error_code ec_; fs::remove(tmp, ec_); }
+}
+
+// テスト 14: 未知の kind は保持して書き戻す (消さない・描かない・id にも触らない)
+void TestUnknownKindPreserved()
+{
+    MYE_LOG_INFO("[selftest] FxStack: unknown kind is preserved");
+
+    FxStackAsset loaded;
+    FX_CHECK(LoadText(R"({"version":2,"passes":[
+        {"kind":"post","id":"a","shader":"A.post"},
+        {"kind":"hologram","id":"a","payload":{"x":[1,2,3],"s":"text"}},
+        {"kind":"surface","id":"b","shader":"B.surface"}
+    ]})", loaded));
+    FX_CHECK(loaded.passes.size() == 3);
+    if (loaded.passes.size() == 3) {
+        FX_CHECK(loaded.passes[1].kind == FxStackKind::Unknown && !loaded.passes[1].enabled);
+        FX_CHECK(loaded.passes[1].id == ""); // 中身を知らない行の id は触らない (post の "a" と重複扱いにしない)
+        FX_CHECK(loaded.passes[0].id == "a");
+    }
+
+    namespace fs = std::filesystem;
+    const std::wstring tmp = fs::temp_directory_path().wstring() + L"\\mye_fxstack_test_unknown.fxstack.json";
+    FX_CHECK(SaveFxStack(tmp, loaded));
+    std::ifstream in(tmp, std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    FX_CHECK(bytes.find("\"hologram\"") != std::string::npos);
+    FX_CHECK(bytes.find("\"payload\"") != std::string::npos);
+    FX_CHECK(bytes.find("\"text\"") != std::string::npos);
+    FxStackAsset again;
+    FX_CHECK(LoadFxStack(tmp, again));
+    FX_CHECK(again.passes.size() == 3 && again.passes[1].kind == FxStackKind::Unknown);
+    { std::error_code ec_; fs::remove(tmp, ec_); }
+}
+
+// テスト 15: id が空・重複なら "<shader 短名>#n" を振って一意にする (重複でロードを失敗させない)
+void TestUniqueIds()
+{
+    MYE_LOG_INFO("[selftest] FxStack: unique ids");
+
+    FxStackAsset loaded;
+    std::string err;
+    FX_CHECK(LoadText(R"({"version":2,"passes":[
+        {"kind":"post","id":"dup","shader":"A.post"},
+        {"kind":"post","id":"dup","shader":"B.post"},
+        {"kind":"post","shader":"StdPixelate.post"},
+        {"kind":"post","shader":"StdPixelate.post"},
+        {"kind":"surface","shader":"StdToon.surface"},
+        {"kind":"compute","shader":"MySim.cs"},
+        {"kind":"post","id":"StdPixelate#2","shader":"X.post"}
+    ]})", loaded, &err));
+    FX_CHECK(loaded.passes.size() == 7);
+    if (loaded.passes.size() == 7) {
+        FX_CHECK(loaded.passes[0].id == "dup");        // 最初の出現はそのまま
+        FX_CHECK(loaded.passes[1].id == "B#1");        // 重複は振り直す
+        FX_CHECK(loaded.passes[2].id == "StdPixelate#1");
+        FX_CHECK(loaded.passes[3].id == "StdPixelate#3"); // 後ろの明示 id (#2) とぶつからない
+        FX_CHECK(loaded.passes[4].id == "StdToon#1");
+        FX_CHECK(loaded.passes[5].id == "MySim#1");
+        FX_CHECK(loaded.passes[6].id == "StdPixelate#2");
+        std::unordered_set<std::string> ids;
+        for (const FxStackEntry& e : loaded.passes) {
+            ids.insert(e.id);
+        }
+        FX_CHECK(ids.size() == loaded.passes.size());
+    }
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -443,6 +687,11 @@ bool RunFxStackSelfTest()
     TestProjectFxStackInjectionPolicy();
     TestEffectiveFxStack();      // レビュー #7
     TestFxStackReloadDecision(); // レビュー #6
+    TestV2RoundTrip();           // M109 sub-01
+    TestV1Compat();
+    TestOutOfRangeIsInvalid();
+    TestUnknownKindPreserved();
+    TestUniqueIds();
 
     if (g_failCount == 0) {
         MYE_LOG_INFO("=== FxStack SelfTest: ALL PASS ===");

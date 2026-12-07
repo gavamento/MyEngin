@@ -206,7 +206,7 @@
 - 欠損時の既定: `group` 0 / `maskDilatePx` 1 / `scope` "all" / `tag` -1 / `inheritBase` true / `includeCustomSurface` false / `forceTransparent` false / `boundsPadding` 0 / `doubleSided` false
 - `scope`: "all" | "tag" | "group"。"tag" は `tag` (0..63)、"group" は `group` (1..8) を使う。範囲外は読み込みで WARN し、その行を無効扱い (描かない、消さない)
 - `surface` エントリの並び順 = 後勝ちの優先順。`post` の順序は従来どおり `priority` (並べ替えは priority を振り直す)
-- 読み込みは version 1 / 2 を受ける。書き出しは常に 2。未知の `kind` は保持して書き戻す (消さない)
+- 読み込みは version 1 / 2 を受ける (それ以外の version は WARN して読み続ける)。書き出しは常に 2。未知の `kind` は保持して書き戻す (消さない)。負の `boundsPadding` は範囲外 = その行を無効扱い (`.mat.json` の 0 へ丸める規則とは別。fxstack は「範囲外 = WARN + 無効」で統一)
 - `id` が空・重複のエントリは読み込み時に一意な id を振る (`<shader短名>#n`)
 
 #### `RenderGroupComponent` (TypeId 102)
@@ -399,3 +399,4 @@ C++ 側の構造体を正本にし、SelfTest がリフレクションのオフ�
 - 2026-12-07 (ユーザー回答 #4、司会経由): スキンメッシュへの表面上書きを「後回し」から M109 のスコープへ。sub-10 を新設 (依存 sub-01)、sub-09 の依存に sub-10 を追加、受け入れ条件 #23〜25 を追加、#3 のスキン除外を「sub-10 まで」に変更。スキン + サーフェスは個別のマテリアル付けでも使えるようになる (M79 の制限の解消)
 - 2026-12-07 (ユーザー回答 #5、司会経由): Scene ビューに「ルックを表示」切替 (既定 OFF) を追加。`ProjectFxStackPolicy.h` の注入規則を「cameraOverride でも look があれば注入」に変更 (M78 §4.1 #5 の方針を条件付きで変える。ADR-043 に記録)。sub-04 に方針変更と `CameraFxState` を消すビューの規則、sub-06 に切替 UI と受け入れ条件 #26。#9 を書き換え
 - 2026-12-07 (ユーザー回答 #0): 状態を「確定」に
+- 2026-12-07 (coder SELF_EVAL sub-01 round 1): (1) sub-01 の「viewKey 0 は文書なし」を訂正。viewKey 0 はポスト用には従来どおり文書を読み、表面の上書きだけ掛けない (字義どおりだと既存のポスト挙動が変わる = 仕様の誤り)。(2) §4.2 に未知 version の扱い (WARN で継続) と負の boundsPadding (無効行) を追記。(3) fxstack は `enablePostFx = false` (HDR 無し) のビューでも読まれるようになった (表面の上書きは HDR 配管と無関係に効くべきなので妥当)

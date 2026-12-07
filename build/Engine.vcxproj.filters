@@ -1026,6 +1026,12 @@
     <ClCompile Include="..\src\Engine\Engine\Rendering\Sprite2D\SpriteShapeSelfTest.cpp">
       <Filter>Engine\Rendering\Sprite2D</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\Engine\Engine\Rendering\SurfaceOverride.cpp">
+      <Filter>Engine\Rendering</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Engine\Engine\Rendering\SurfaceOverrideSelfTest.cpp">
+      <Filter>Engine\Rendering</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\Engine\Engine\Rendering\TerrainSystem.cpp">
       <Filter>Engine\Rendering</Filter>
     </ClCompile>
@@ -2258,6 +2264,12 @@
     </ClInclude>
     <ClInclude Include="..\src\Engine\Engine\Rendering\Sprite2D\SpriteShapeSelfTest.h">
       <Filter>Engine\Rendering\Sprite2D</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Engine\Engine\Rendering\SurfaceOverride.h">
+      <Filter>Engine\Rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Engine\Engine\Rendering\SurfaceOverrideSelfTest.h">
+      <Filter>Engine\Rendering</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Engine\Rendering\TerrainSystem.h">
       <Filter>Engine\Rendering</Filter>

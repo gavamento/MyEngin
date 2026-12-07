@@ -12,6 +12,7 @@
 #include "Engine/Core/Asset/AssetGuidResolver.h"
 #include "Engine/Core/Ecs/Components.h"
 #include "Engine/Core/Jobs/JobSystem.h"
+#include "Engine/Core/Util/Hash.h" // M109: 上書きエントリ id の指紋
 #include "Engine/Core/Diagnostics/Log.h"
 #include "Engine/Renderer/PostFx/FxStackAsset.h"  // M78c: fxstack ロード
 #include "Engine/Renderer/Compute/ProjectComputeRunner.h" // M78d: DispatchPointFromString
@@ -24,6 +25,7 @@
 #include "Engine/Engine/Navigation/NavDebugDraw.h" // M82e: ナビメッシュの塗り・輪郭
 #include "Engine/Engine/Particles/ParticleSystem.h"
 #include "Engine/Engine/Rendering/DistanceCull.h"
+#include "Engine/Engine/Scene/Tags.h" // M109: 表面の上書きのタグ範囲 (EffectiveMask)
 #include "Engine/Engine/Physics/Ragdoll/Ragdoll.h" // M60g1: 剛体が骨を駆動しているときのパレット
 #include "Engine/Engine/Animation/SkinningSystem.h" // M18 追補: クロスフェード込みのポーズ評価
 #include "Engine/Engine/RayTracing/RtScope.h" // RT の適用範囲 (個別設定 / タグ規則)
@@ -640,6 +642,13 @@ struct RenderSystem::FrameContext {
     float orthoSizeOverride = 0.0f;                    // > 0: 主カメラの orthoSize の代わりに使う
     bool pixelPerfect = false;                         // TAA ジッタと FXAA を止める (PixelPerfectCamera2D が有効な間は常に)
     float pixelSnapUnit = 0.0f;                        // > 0: カメラ位置をこの格子 (ワールド単位) へ丸める
+    // M109: このビューの fxstack (ResolveFxStack が決める)。fxDoc が null = 文書なし。fxId は CameraFxState の鍵、
+    // fxDocIdentity は派生マテリアルの鍵の一部。surfaceOverrideView = 表面の上書きを掛けるビュー
+    // (シーンカメラで描く viewKey 1..3。エディタ視界と viewKey 0 は掛けない)
+    const FxStackAsset* fxDoc = nullptr;
+    AssetID fxId = {};
+    uint64_t fxDocIdentity = 0;
+    bool surfaceOverrideView = false;
 };
 
 namespace {
@@ -753,6 +762,7 @@ bool RenderSystem::Render(World& world, GraphicsDevice& device, IRenderPath& pat
     sprite2dRenderer_.SetFrustumCulling(enableFrustumCulling);
     BeginView(device, shaders, target, f);
     ResolveCamera(world, cameraOverride, f);
+    ResolveFxStack(world, target, cameraOverride, f); // アイテム収集より前に 1 回だけ (読み込みはここだけ)
     DecideTaaAndFroxel(world, path, target, cameraOverride, f);
     CollectLights(world, f);
     // 草 (サーフェスシェーダの VS) が影エントリでも同じ場を読むので、カスケード影より前に束縛する
@@ -920,6 +930,58 @@ void RenderSystem::ResolveCamera(World& world, const CameraOverride* cameraOverr
             XMStoreFloat4x4(&view.view, XMMatrixIdentity());
             XMStoreFloat4x4(&view.proj, XMMatrixIdentity());
         }
+    }
+}
+
+// このビューのカメラが参照する fxstack を解決する。ファイルは fxStack の ID が変わったか更新時刻が変わったときだけ
+// 読み (エディタで保存した値は更新時刻で拾う。同期読み込みを毎フレーム走らせない)、読めた文書を viewKey 毎に持つ。
+// エディタ視界 (CameraOverride) / fxStack 無し / 解決不能は「文書なし」。ユーザーポストへの反映は ResolvePost が
+// fxRunnerStale_ を見て行う (HDR を使わない描画ではランナーに触れない)
+void RenderSystem::ResolveFxStack(World& world, const FrameTarget& target, const CameraOverride* cameraOverride,
+                                  FrameContext& f)
+{
+    const uint32_t fxKey = (target.viewKey < 4) ? target.viewKey : 0u;
+    f.surfaceOverrideView = cameraOverride == nullptr && target.viewKey >= 1 && target.viewKey < 4;
+
+    const CameraPostFxComponent* camPostFx =
+        f.camEntity.IsNull() ? nullptr : world.GetComponent<CameraPostFxComponent>(f.camEntity);
+    const AssetID requestedFx = camPostFx ? camPostFx->fxStack : AssetID{};
+    const std::wstring fxPath = requestedFx.IsNull() ? std::wstring() : assetguid::ResolvePath(requestedFx.value);
+    const AssetID fxId = EffectiveFxStack(cameraOverride != nullptr, camPostFx != nullptr, requestedFx,
+                                          !fxPath.empty());
+    f.fxId = fxId;
+    if (fxId.IsNull()) {
+        if (!loadedFxStackId_[fxKey].IsNull()) {
+            fxDoc_[fxKey] = FxStackAsset{};
+            fxDocValid_[fxKey] = false;
+            fxRunnerStale_[fxKey] = true; // ランナーのパスを消す
+            loadedFxStackId_[fxKey] = {};
+            loadedFxStackStamp_[fxKey] = 0;
+        }
+        return;
+    }
+
+    std::error_code stampEc;
+    const auto writeTime = std::filesystem::last_write_time(fxPath, stampEc);
+    const int64_t stamp = stampEc ? 0 : static_cast<int64_t>(writeTime.time_since_epoch().count());
+    if (NeedsFxStackReload(loadedFxStackId_[fxKey], loadedFxStackStamp_[fxKey], fxId, stamp)) {
+        FxStackAsset fx;
+        std::string errMsg;
+        if (LoadFxStack(fxPath, fx, &errMsg)) {
+            fxDoc_[fxKey] = std::move(fx);
+            fxDocValid_[fxKey] = true;
+        } else {
+            MYE_LOG_WARN("RenderSystem: fxstack ロード失敗 (%s): %s", WideToUtf8(fxPath).c_str(), errMsg.c_str());
+            fxDoc_[fxKey] = FxStackAsset{};
+            fxDocValid_[fxKey] = false;
+        }
+        fxRunnerStale_[fxKey] = true;
+        loadedFxStackId_[fxKey] = fxId;
+        loadedFxStackStamp_[fxKey] = stamp;
+    }
+    if (fxDocValid_[fxKey]) {
+        f.fxDoc = &fxDoc_[fxKey];
+        f.fxDocIdentity = fxId.value;
     }
 }
 
@@ -1442,6 +1504,44 @@ void RenderSystem::CollectDrawables(World& world, RenderResources& resources, co
                                [&](Archetype& a) { anyRenderCulling = anyRenderCulling || a.Count() != 0; });
     }
     const bool resolveRenderCulling = anyRenderCulling || anyTagDistance;
+
+    // ---- M109: 表面の上書き (fxstack の surface 行)。物ごとに勝つ行を決め、元マテリアルとの組の派生マテリアルへ
+    //      差し替える。以後の Forward / Deferred / CSM 影 / 速度は M79 のサーフェス経路がそのまま描く。
+    //      有効な surface 行が無ければ何も作らず、何も引かない (従来の経路と同じ) ----
+    struct ActiveSurfaceOverride {
+        SurfaceOverrideParams params;
+        uint64_t fingerprint = 0;
+        uint64_t idHash = 0;
+    };
+    std::vector<ActiveSurfaceOverride> activeOverrides; // f.fxDoc->passes と同じ添字 (surface 以外は空のまま)
+    std::vector<uint8_t> overrideActive;                 // 同添字で有効 (surface && enabled && valid) か
+    bool overrideNeedsTags = false;
+    const uint32_t overrideOwner = target.viewKey;
+    uint64_t overrideSerial = 0;
+    SurfaceOverrideStats overrideStats;
+    if (f.surfaceOverrideView) {
+        overrideSerial = ++surfaceOverrideSerial_[overrideOwner];
+        if (f.fxDoc != nullptr) {
+            const std::vector<FxStackEntry>& entries = f.fxDoc->passes;
+            overrideActive.assign(entries.size(), 0);
+            for (size_t i = 0; i < entries.size(); ++i) {
+                const FxStackEntry& entry = entries[i];
+                if (entry.kind != FxStackKind::Surface || !entry.enabled || !entry.valid) {
+                    continue;
+                }
+                if (activeOverrides.empty()) {
+                    activeOverrides.resize(entries.size());
+                }
+                ActiveSurfaceOverride& active = activeOverrides[i];
+                active.params = MakeSurfaceOverrideParams(entry, assetsRoot);
+                active.fingerprint = SurfaceOverrideFingerprint(active.params);
+                active.idHash = HashStr(entry.id);
+                overrideActive[i] = 1;
+                overrideNeedsTags = overrideNeedsTags || entry.scope == SurfaceScope::Tag;
+                ++overrideStats.activeEntries;
+            }
+        }
+    }
     const ComponentTypeId req[] = { MeshRendererComponent::sTypeId, WorldMatrixComponent::sTypeId };
     world.ForEachArchetype(req, [&](Archetype& arch) {
         const int mi = arch.FindTypeIndex(MeshRendererComponent::sTypeId);
@@ -1507,6 +1607,29 @@ void RenderSystem::CollectDrawables(World& world, RenderResources& resources, co
             CullCand cand{ e, mr->mesh, mr->material, worldMat, meshPtr, 0.0f, 1,
                            skinComp != nullptr ? uint8_t{ 1 } : uint8_t{ 0 },
                            resources.materials.GetSurfaceBoundsPadding(mr->material) };
+            if (overrideStats.activeEntries != 0) {
+                // 範囲 (全体 / タグ) と除外 (スキン / 自作サーフェス) から勝つ行を決め、派生マテリアルへ差し替える
+                SurfaceOverrideItem item;
+                item.skinned = skinComp != nullptr;
+                item.customSurface = resources.materials.SurfaceShaderName(mr->material) != nullptr;
+                item.tagMask = overrideNeedsTags ? Tags::EffectiveMask(world, e) : 0;
+                const SurfaceOverrideResolution won =
+                    ResolveSurfaceOverride(f.fxDoc->passes, item, kSkinSurfaceOverrideEnabled);
+                overrideStats.skinExcluded += won.skinExcluded ? 1 : 0;
+                overrideStats.customExcluded += won.customExcluded ? 1 : 0;
+                if (won.entry >= 0) {
+                    const ActiveSurfaceOverride& active = activeOverrides[static_cast<size_t>(won.entry)];
+                    const uint64_t key = DerivedSurfaceKey(overrideOwner, f.fxDocIdentity, active.idHash,
+                                                           mr->material);
+                    const AssetID derived = resources.materials.AcquireDerivedSurface(
+                        overrideOwner, overrideSerial, key, active.fingerprint, mr->material, active.params);
+                    if (!derived.IsNull()) {
+                        cand.material = derived;
+                        cand.boundsPadding = resources.materials.GetSurfaceBoundsPadding(derived);
+                        ++overrideStats.overridden;
+                    }
+                }
+            }
             if (meshPtr != nullptr) {
                 cand.boundsMin = meshPtr->aabbMin;
                 cand.boundsMax = meshPtr->aabbMax;
@@ -1539,6 +1662,12 @@ void RenderSystem::CollectDrawables(World& world, RenderResources& resources, co
             cullCands.push_back(cand);
         }
     });
+    if (f.surfaceOverrideView) {
+        // この描画で使われなかった派生マテリアル (fxstack から消えた上書き / 居なくなった物) を捨てる
+        resources.materials.SweepDerivedSurfaces(overrideOwner, overrideSerial);
+        overrideStats.derivedTotal = static_cast<int>(resources.materials.DerivedSurfaceCount());
+        surfaceOverrideStats_ = overrideStats;
+    }
 
     // ---- ステージ 2 (並列): 視錐台テスト + viewZ + LOD の段 (要素独立・純関数、M25) ----
     // 履歴は読むだけ (書き込みはステージ 3)。履歴の無いビュー (viewKey 0) は距離だけで決まる
@@ -2814,25 +2943,18 @@ void RenderSystem::ResolvePost(World& world, GraphicsDevice& device, ShaderManag
                 effective.lutSRV = lut->srv.Get();
             }
         }
-        // M78c/d: fxStack からこのビューのユーザーポスト／コンピュートを更新する。
+        // M78c/d: fxStack (ResolveFxStack が読んだ文書) からこのビューのユーザーポスト／コンピュートを更新する。
         // ランナーは viewKey 毎 (Scene View と Game View が互いのパスを消し合わない)。
-        // 実効 fxStack が null (Scene View / fxStack を持たないカメラ / 解決不能) ならパスを消す
+        // 文書なし (Scene View / fxStack を持たないカメラ / 解決不能) ならパスを消す
         const uint32_t fxKey = (target.viewKey < 4) ? target.viewKey : 0u;
         ProjectEffectRunner&  effectRunner  = projectEffectRunner_[fxKey];
         ProjectComputeRunner& computeRunner = projectComputeRunner_[fxKey];
-        const CameraPostFxComponent* camPostFx =
-            camEntity.IsNull() ? nullptr : world.GetComponent<CameraPostFxComponent>(camEntity);
-        const AssetID requestedFx = camPostFx ? camPostFx->fxStack : AssetID{};
-        const std::wstring fxPath =
-            requestedFx.IsNull() ? std::wstring() : assetguid::ResolvePath(requestedFx.value);
-        const AssetID fxId = EffectiveFxStack(cameraOverride != nullptr, camPostFx != nullptr,
-                                              requestedFx, !fxPath.empty());
+        const AssetID fxId = f.fxId;
         if (fxId.IsNull()) {
-            if (!loadedFxStackId_[fxKey].IsNull()) {
+            if (fxRunnerStale_[fxKey]) {
                 effectRunner.ClearPasses();
                 computeRunner.ClearPasses();
-                loadedFxStackId_[fxKey]    = {};
-                loadedFxStackStamp_[fxKey] = 0;
+                fxRunnerStale_[fxKey] = false;
             }
         } else {
             // Tex2D リゾルバをフレームごとに設定 (resources の参照は ResolvePost が生きている間有効)
@@ -2892,30 +3014,24 @@ void RenderSystem::ResolvePost(World& world, GraphicsDevice& device, ShaderManag
                     return getWhite();
                 });
 
-            // fxstack.json は ID が変わったかファイルが書き換わったときだけ読む
-            // (エディタで保存した値は更新時刻の変化で拾う。同期読み込みを毎フレーム走らせない)
-            std::error_code stampEc;
-            const auto writeTime = std::filesystem::last_write_time(fxPath, stampEc);
-            const int64_t stamp = stampEc ? 0 : static_cast<int64_t>(writeTime.time_since_epoch().count());
-            if (NeedsFxStackReload(loadedFxStackId_[fxKey], loadedFxStackStamp_[fxKey], fxId, stamp)) {
-                FxStackAsset fx;
-                std::string errMsg;
-                if (LoadFxStack(fxPath, fx, &errMsg)) {
+            // 文書が読み直された (ResolveFxStack) ときだけランナーへ流す
+            if (fxRunnerStale_[fxKey]) {
+                if (f.fxDoc != nullptr) {
                     // M78c: Post パスを ProjectEffectRunner へ流す
                     std::vector<ProjectPostPassDesc> postDescs;
-                    postDescs.reserve(fx.passes.size());
+                    postDescs.reserve(f.fxDoc->passes.size());
                     // M78d: Compute パスを ProjectComputeRunner へ流す
                     std::vector<ProjectComputePassDesc> compDescs;
-                    compDescs.reserve(fx.passes.size());
+                    compDescs.reserve(f.fxDoc->passes.size());
 
-                    for (const auto& entry : fx.passes) {
+                    for (const auto& entry : f.fxDoc->passes) {
                         if (entry.kind == FxStackKind::Post) {
                             ProjectPostPassDesc d;
                             d.id = entry.id;
                             d.shaderName     = entry.shader;
                             d.insertion      = entry.insertion;
                             d.priority       = entry.priority;
-                            d.enabled        = entry.enabled;
+                            d.enabled        = entry.enabled && entry.valid; // 範囲外の行は描かない (消さない)
                             d.propertyValues = entry.properties;
                             postDescs.push_back(std::move(d));
                         } else if (entry.kind == FxStackKind::Compute) {
@@ -2934,13 +3050,10 @@ void RenderSystem::ResolvePost(World& world, GraphicsDevice& device, ShaderManag
                     effectRunner.SetPasses(std::move(postDescs));
                     computeRunner.SetPasses(std::move(compDescs));
                 } else {
-                    MYE_LOG_WARN("RenderSystem: fxstack ロード失敗 (%s): %s",
-                                 WideToUtf8(fxPath).c_str(), errMsg.c_str());
-                    effectRunner.ClearPasses();
+                    effectRunner.ClearPasses(); // ロード失敗 (WARN は ResolveFxStack が出した)
                     computeRunner.ClearPasses();
                 }
-                loadedFxStackId_[fxKey]    = fxId;
-                loadedFxStackStamp_[fxKey] = stamp;
+                fxRunnerStale_[fxKey] = false;
             }
         }
 
@@ -3035,6 +3148,9 @@ void RenderSystem::ReleaseGpu()
     for (int i = 0; i < 4; ++i) {
         loadedFxStackId_[i] = {};
         loadedFxStackStamp_[i] = 0;
+        fxDoc_[i] = FxStackAsset{}; // 次の描画で読み直す (ランナーは作り直したので流し直しは ResolveFxStack が立てる)
+        fxDocValid_[i] = false;
+        fxRunnerStale_[i] = false;
     }
     skyLoadFailed_ = FailedTextureLoad();
     lutLoadFailed_ = FailedTextureLoad();

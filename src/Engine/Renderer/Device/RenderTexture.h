@@ -1,4 +1,7 @@
 #pragma once
+#include <cstdint>
+#include <vector>
+
 #include <d3d11.h>
 #include <wrl/client.h>
 
@@ -20,6 +23,10 @@ public:
                 DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM, bool withDepth = true,
                 bool withUav = false);
     void Release();
+
+    // カラーを CPU へ読み戻す (R8G8B8A8_UNORM 専用。行は詰めて width*height*4 バイト)。GPU の完了を待つので
+    // 毎フレームの経路では使わない (検証・撮影用)。フォーマットが違う / 未作成なら false
+    bool ReadbackRgba8(GraphicsDevice& device, std::vector<uint8_t>& out) const;
 
     ID3D11RenderTargetView* RTV() const { return rtv_.Get(); }
     ID3D11DepthStencilView* DSV() const { return dsv_.Get(); }

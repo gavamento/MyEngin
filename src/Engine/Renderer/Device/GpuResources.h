@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -20,6 +21,7 @@
 // RtTypes.h は <cstdint> と <DirectXMath.h> しか引かない (どちらも上で取り込み済み)
 #include "Engine/Renderer/RayTracing/RtTypes.h"
 #include "Engine/Renderer/Mesh/Skeleton.h"
+#include "Engine/Renderer/Shader/ProjectShaderProperties.h" // PropValue (M109: 表面の上書きの Properties)
 
 namespace mye {
 
@@ -398,6 +400,21 @@ struct SurfaceMaterialState {
     uint64_t builtFromGeneration = 0;
 };
 
+// M109: 表面の上書き 1 件の中身。Engine 層が FxStackEntry から写す (Renderer 層は fxstack を知らない)
+struct SurfaceOverrideParams {
+    std::string shaderName;                                // "StdToon.surface" など
+    std::unordered_map<std::string, PropValue> properties; // 上書き側の値 (Properties の名前 → 値)
+    bool inheritBase = true;       // 元マテリアルの baseColor / texture / normalMap を同名の Properties へ引き継ぐ
+    bool forceTransparent = false; // 元が不透明でも半透明にする (元が半透明ならそのまま)
+    float boundsPadding = 0.0f;    // 視錐台カリング / 影 AABB の余白 [m]
+    bool doubleSided = false;
+    std::wstring assetsRoot;       // Properties の Tex2D を assetsRoot 相対パスで書いたときの基準
+};
+
+// params の内容の指紋 (FNV-1a)。properties は名前順に畳むので unordered_map の走査順に依らない。
+// 派生マテリアルを作り直すかの判定に使う (毎フレーム 1 エントリにつき 1 回だけ呼ぶ想定)
+uint64_t SurfaceOverrideFingerprint(const SurfaceOverrideParams& params);
+
 class MaterialLibrary {
 public:
     AssetID Register(std::string_view name, const Material& mat);
@@ -450,6 +467,22 @@ public:
     // 両面描画 (Cull None) か。サーフェスでなければ false
     bool GetSurfaceDoubleSided(AssetID materialId) const;
 
+    // ---- M109: 表面の上書きの派生マテリアル ----
+    // (上書き, 元マテリアル) の組ごとに名前なしマテリアルを登録し、サーフェスの横テーブルへ
+    // 「上書きのシェーダ + Properties (上書きの値 + 元からの引き継ぎ)」を入れる。以後の Forward / Deferred /
+    // CSM 影 / 速度は M79 のサーフェス経路がそのまま描く。key は呼び出し側が決める決定的な値
+    // (同じ上書き × 同じ元なら同じ key)。baseMaterial が未登録なら null (上書きしない)。
+    // owner はビュー番号、renderSerial はその owner の描画ごとに増える通番。
+    // 同じ key で paramsFingerprint (SurfaceOverrideFingerprint) と元の Material が変わらなければ作り直さない。
+    // 直列のステージから呼ぶこと (横テーブルを触る)
+    AssetID AcquireDerivedSurface(uint32_t owner, uint64_t renderSerial, uint64_t key,
+                                  uint64_t paramsFingerprint, AssetID baseMaterial,
+                                  const SurfaceOverrideParams& params);
+    // owner の描画の終わりに呼ぶ。この描画 (renderSerial) で Acquire されなかった owner の派生マテリアルを捨てる
+    // (fxstack から上書きが消えた / 元の物が居なくなった分)。他の owner の派生には触れない
+    void SweepDerivedSurfaces(uint32_t owner, uint64_t renderSerial);
+    size_t DerivedSurfaceCount() const { return derived_.size(); }
+
 private:
     std::unordered_map<uint64_t, Material> materials_;
     std::unordered_map<uint64_t, std::string> names_;
@@ -468,10 +501,29 @@ private:
         // 欠損 0・負値は 0 に丸め)。両面描画 (Cull None、.mat.json doubleSided、欠損 false)
         float boundsPadding = 0.0f;
         bool doubleSided = false;
+        // M109: 派生マテリアルだけが使う。inheritBase のとき GetOrBuildSurfaceState が
+        // _BaseColor / _MainTex / _NormalMap を元マテリアルの値で埋める (inheritColor はリニア)
+        bool isDerived = false;
+        bool inheritBase = false;
+        std::array<float, 4> inheritColor = { 1.0f, 1.0f, 1.0f, 1.0f };
+        AssetID inheritTexture = {};
+        AssetID inheritNormal = {};
     };
     std::unordered_map<uint64_t, SurfaceMaterialSource> surfaceSources_;
     std::unordered_map<uint64_t, SurfaceMaterialState> surfaceStates_;
     uint64_t nextSurfaceRevision_ = 1;
+
+    // ---- M109: 派生マテリアルの台帳 (materials_ / surfaceSources_ / surfaceStates_ に同じ key で入っている) ----
+    struct DerivedSurfaceRecord {
+        uint32_t owner = 0;
+        uint64_t lastRenderSerial = 0;  // 最後に Acquire された owner の描画通番 (Sweep が捨てる印)
+        uint64_t paramsFingerprint = 0;
+        Material base = {};             // 作ったときの元マテリアル (変わったら作り直す)
+    };
+    std::unordered_map<uint64_t, DerivedSurfaceRecord> derived_;
+    // 失敗したシェーダ名 → 最後に ERROR を出した理由。派生マテリアルは元の物ごとに増えるので、
+    // 同じシェーダの同じ失敗を物の数だけ出さず 1 回にする
+    std::unordered_map<std::string, std::string> derivedErrorLogged_;
 };
 
 // Renderer リソース一式 (Engine 層へはこの束で渡す)

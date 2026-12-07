@@ -25,6 +25,7 @@
 #include "Engine/Renderer/Device/GraphicsDevice.h"
 #include "Engine/Renderer/Shader/ProjectShaderProperties.h" // M79 sub-02: PackPropertiesReflected
 #include "Engine/Renderer/Device/ReflectionClassJson.h"
+#include "Engine/Renderer/Pipeline/RenderTypes.h" // SrgbToLinear (M109: 派生マテリアルの _BaseColor 引き継ぎ)
 #include "Engine/Renderer/Device/ShadingModelJson.h" // .mat.json の shadingModel 受理規則 // .mat.json の reflectionClass 受理規則 (M67h)
 #include "Engine/Renderer/Shader/ShaderManager.h"       // M79 sub-02: サーフェスマテリアルの遅延 Load
 #include "Engine/Renderer/Shader/SurfaceProgram.h"
@@ -1617,6 +1618,11 @@ AssetID MaterialLibrary::LoadFromFile(const std::wstring& path, TextureLibrary& 
 
 namespace {
 
+// M109: 表面の上書きが元マテリアルから引き継ぐ Properties の名前 (既存の ToonFlat / GrassField と同じ規約)
+constexpr const char* kInheritColorName = "_BaseColor";
+constexpr const char* kInheritTextureName = "_MainTex";
+constexpr const char* kInheritNormalName = "_NormalMap";
+
 // M79 sub-02: Properties の Tex2D 値をビルトイン名として解決する。
 // "white" 以外は専用 SRV 未整備 (M78 と同じ既定) なので white へ WARN 付きで落とす
 AssetID ResolveSurfaceBuiltinTex(const std::string& name, TextureLibrary& textures)
@@ -1723,7 +1729,16 @@ SurfaceMaterialState* MaterialLibrary::GetOrBuildSurfaceState(AssetID materialId
             ? wrongUseMessage
             : (prog ? prog->errorMessage : ("surface shader not found: " + src.shaderName));
         if (!st.useErrorFallback || st.errorMessage != msg) {
-            MYE_LOG_ERROR("surface material '%s': %s", src.shaderName.c_str(), msg.c_str());
+            // 派生マテリアル (M109) は元の物ごとに増えるので、同じシェーダの同じ失敗は 1 回だけ出す
+            bool report = true;
+            if (src.isDerived) {
+                std::string& lastReported = derivedErrorLogged_[src.shaderName];
+                report = lastReported != msg;
+                lastReported = msg;
+            }
+            if (report) {
+                MYE_LOG_ERROR("surface material '%s': %s", src.shaderName.c_str(), msg.c_str());
+            }
         }
         st.ready = false;
         st.useErrorFallback = true;
@@ -1756,7 +1771,14 @@ SurfaceMaterialState* MaterialLibrary::GetOrBuildSurfaceState(AssetID materialId
         }
         if (p.type == PropType::Tex2D) {
             AssetID texId;
-            if (propsRoot.is_object() && propsRoot.contains(p.name)) {
+            // M109: 派生マテリアルは元マテリアルのテクスチャを同名の Properties へ引き継ぐ
+            // (元に法線マップが無いときは上書き側の値 / 既定のまま)
+            if (src.inheritBase && p.name == kInheritTextureName) {
+                texId = src.inheritTexture;
+            } else if (src.inheritBase && p.name == kInheritNormalName && !src.inheritNormal.IsNull()) {
+                texId = src.inheritNormal;
+            }
+            if (texId.IsNull() && propsRoot.is_object() && propsRoot.contains(p.name)) {
                 texId = ResolveSurfaceTexProperty(propsRoot[p.name], textures, src.assetsRoot);
             }
             if (texId.IsNull()) {
@@ -1764,6 +1786,11 @@ SurfaceMaterialState* MaterialLibrary::GetOrBuildSurfaceState(AssetID materialId
                                                 textures);
             }
             st.textures[p.name] = texId;
+            continue;
+        }
+        if (src.inheritBase && p.name == kInheritColorName
+            && (p.type == PropType::Color || p.type == PropType::Vector)) {
+            values[p.name] = src.inheritColor; // M109: 元の baseColor (リニア化済み)
             continue;
         }
         if (!propsRoot.is_object() || !propsRoot.contains(p.name)) {
@@ -1842,6 +1869,9 @@ SurfaceMaterialState* MaterialLibrary::GetOrBuildSurfaceState(AssetID materialId
     st.errorMessage.clear();
     st.builtFromRevision = src.revision;
     st.builtFromGeneration = gen;
+    if (src.isDerived) {
+        derivedErrorLogged_.erase(src.shaderName); // 直ったら、次に壊れたときまた 1 回出せるように
+    }
     return &st;
 }
 
@@ -1872,6 +1902,121 @@ bool MaterialLibrary::GetSurfaceDoubleSided(AssetID materialId) const
 {
     const auto it = surfaceSources_.find(materialId.value);
     return it != surfaceSources_.end() && it->second.doubleSided;
+}
+
+// ---------------------------------------------------------------- M109 表面の上書きの派生マテリアル
+
+namespace {
+
+// 上書きの Properties (PropValue) を GetOrBuildSurfaceState が読む "properties" の JSON へ変換する
+std::string PropertiesToJsonText(const std::unordered_map<std::string, PropValue>& properties)
+{
+    nlohmann::json j = nlohmann::json::object();
+    for (const auto& [name, value] : properties) {
+        if (const float* scalar = std::get_if<float>(&value)) {
+            j[name] = *scalar;
+        } else if (const auto* vec = std::get_if<std::array<float, 4>>(&value)) {
+            j[name] = nlohmann::json::array({ (*vec)[0], (*vec)[1], (*vec)[2], (*vec)[3] });
+        } else if (const std::string* text = std::get_if<std::string>(&value)) {
+            j[name] = *text;
+        }
+    }
+    return j.dump();
+}
+
+} // namespace
+
+uint64_t SurfaceOverrideFingerprint(const SurfaceOverrideParams& params)
+{
+    uint64_t h = HashStr(params.shaderName);
+    const uint8_t flags = static_cast<uint8_t>((params.inheritBase ? 1 : 0)
+                                               | (params.forceTransparent ? 2 : 0)
+                                               | (params.doubleSided ? 4 : 0));
+    h = HashCombine(h, flags);
+    h = HashBytes(&params.boundsPadding, sizeof(params.boundsPadding), h);
+    h = HashBytes(params.assetsRoot.data(), params.assetsRoot.size() * sizeof(wchar_t), h);
+    // unordered_map の走査順は未規定なので、名前順に並べてから畳む
+    std::vector<const std::pair<const std::string, PropValue>*> sorted;
+    sorted.reserve(params.properties.size());
+    for (const auto& kv : params.properties) {
+        sorted.push_back(&kv);
+    }
+    std::sort(sorted.begin(), sorted.end(), [](const auto* a, const auto* b) { return a->first < b->first; });
+    for (const auto* kv : sorted) {
+        h = HashStr(kv->first, h);
+        h = HashCombine(h, static_cast<uint64_t>(kv->second.index()));
+        if (const float* scalar = std::get_if<float>(&kv->second)) {
+            h = HashBytes(scalar, sizeof(float), h);
+        } else if (const auto* vec = std::get_if<std::array<float, 4>>(&kv->second)) {
+            h = HashBytes(vec->data(), sizeof(float) * 4, h);
+        } else if (const std::string* text = std::get_if<std::string>(&kv->second)) {
+            h = HashStr(*text, h);
+        }
+    }
+    return h;
+}
+
+AssetID MaterialLibrary::AcquireDerivedSurface(uint32_t owner, uint64_t renderSerial, uint64_t key,
+                                               uint64_t paramsFingerprint, AssetID baseMaterial,
+                                               const SurfaceOverrideParams& params)
+{
+    const auto baseIt = materials_.find(baseMaterial.value);
+    if (baseIt == materials_.end()) {
+        return {};
+    }
+    const Material base = baseIt->second; // materials_ へ足す前に控える
+    const AssetID id{ key };
+
+    const auto recIt = derived_.find(key);
+    if (recIt != derived_.end() && recIt->second.paramsFingerprint == paramsFingerprint
+        && std::memcmp(&recIt->second.base, &base, sizeof(Material)) == 0
+        && surfaceSources_.find(key) != surfaceSources_.end()) {
+        recIt->second.owner = owner;
+        recIt->second.lastRenderSerial = renderSerial;
+        return id; // 変わっていない: 作り直さない (毎フレームの JSON 再パースと CB 再パックを避ける)
+    }
+
+    Material derived = base;
+    derived.shader = AssetID{ HashStr(params.shaderName) };
+    derived.transparent = (base.transparent != 0 || params.forceTransparent) ? 1 : 0;
+    RegisterAnonymous(key, derived);
+
+    SurfaceMaterialSource& src = surfaceSources_[key];
+    src.shaderName = params.shaderName;
+    src.propertiesJson = PropertiesToJsonText(params.properties);
+    src.assetsRoot = params.assetsRoot;
+    src.boundsPadding = params.boundsPadding;
+    src.doubleSided = params.doubleSided;
+    src.isDerived = true;
+    src.inheritBase = params.inheritBase;
+    // Properties の Color はシェーダへ値そのまま (リニア扱い) で渡る。元の baseColor は authored の sRGB なので、
+    // 元の物の gBaseColor と同じリニア値にして 1 回だけ変換する (二重変換しない)
+    const DirectX::XMFLOAT4 linear = SrgbToLinear(base.baseColor);
+    src.inheritColor = { linear.x, linear.y, linear.z, linear.w };
+    src.inheritTexture = base.texture;
+    src.inheritNormal = base.normalTex;
+    src.revision = ++nextSurfaceRevision_; // GetOrBuildSurfaceState が再パックする
+
+    DerivedSurfaceRecord& rec = derived_[key];
+    rec.owner = owner;
+    rec.lastRenderSerial = renderSerial;
+    rec.paramsFingerprint = paramsFingerprint;
+    rec.base = base;
+    return id;
+}
+
+void MaterialLibrary::SweepDerivedSurfaces(uint32_t owner, uint64_t renderSerial)
+{
+    for (auto it = derived_.begin(); it != derived_.end();) {
+        if (it->second.owner == owner && it->second.lastRenderSerial != renderSerial) {
+            materials_.erase(it->first);
+            surfaceSources_.erase(it->first);
+            surfaceStates_.erase(it->first);
+            it = derived_.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 } // namespace mye

@@ -7,6 +7,7 @@
 #include <array>
 #include <fstream>
 #include <string>
+#include <unordered_set>
 
 #include "Engine/Core/Diagnostics/Log.h"
 #include "nlohmann/json.hpp"
@@ -63,6 +64,74 @@ json SerializeProperties(const std::unordered_map<std::string, PropValue>& props
     return j;
 }
 
+
+// shader 名から拡張子 (.post / .surface / .cs) を除いた短名。id の自動採番に使う
+std::string ShaderShortName(const std::string& shader, const char* fallback)
+{
+    std::string name = shader;
+    for (const char* suffix : { ".post", ".surface", ".cs" }) {
+        const std::string suf = suffix;
+        if (name.size() > suf.size() && name.compare(name.size() - suf.size(), suf.size(), suf) == 0) {
+            name.resize(name.size() - suf.size());
+            break;
+        }
+    }
+    return name.empty() ? std::string(fallback) : name;
+}
+
+// 範囲外の値を持つ行を無効扱いにして WARN を出す (描かない。消さない)
+void MarkInvalid(FxStackEntry& entry, const char* reason)
+{
+    if (entry.valid) {
+        MYE_LOG_WARN("fxstack: '%s' (%s) は %s のため無効扱いにします", entry.id.c_str(), entry.shader.c_str(), reason);
+    }
+    entry.valid = false;
+}
+
+// v2 の欄を読んで検証する
+void ParseV2Fields(const json& ep, FxStackEntry& entry)
+{
+    if (entry.kind == FxStackKind::Post) {
+        entry.group        = ep.value("group", 0);
+        entry.maskDilatePx = ep.value("maskDilatePx", 1);
+        if (entry.group < 0 || entry.group > kFxStackMaxGroup) {
+            MarkInvalid(entry, "group が 0..8 の範囲外");
+        }
+        if (entry.maskDilatePx < 0 || entry.maskDilatePx > kFxStackMaxMaskDilate) {
+            MarkInvalid(entry, "maskDilatePx が 0..8 の範囲外");
+        }
+        return;
+    }
+    // Surface
+    entry.group = ep.value("group", 0);
+    entry.tag   = ep.value("tag", -1);
+    entry.scopeText = ep.value("scope", std::string("all"));
+    if (entry.scopeText == "all") {
+        entry.scope = SurfaceScope::All;
+    } else if (entry.scopeText == "tag") {
+        entry.scope = SurfaceScope::Tag;
+        if (entry.tag < 0 || entry.tag > kFxStackMaxTag) {
+            MarkInvalid(entry, "scope=tag の tag が 0..63 の範囲外");
+        }
+    } else if (entry.scopeText == "group") {
+        entry.scope = SurfaceScope::Group;
+        if (entry.group < 1 || entry.group > kFxStackMaxGroup) {
+            MarkInvalid(entry, "scope=group の group が 1..8 の範囲外");
+        }
+    } else {
+        entry.scope = SurfaceScope::Unknown;
+        MarkInvalid(entry, "scope が all / tag / group のどれでもない");
+    }
+    entry.inheritBase          = ep.value("inheritBase", true);
+    entry.includeCustomSurface = ep.value("includeCustomSurface", false);
+    entry.forceTransparent     = ep.value("forceTransparent", false);
+    entry.boundsPadding        = ep.value("boundsPadding", 0.0f);
+    entry.doubleSided          = ep.value("doubleSided", false);
+    if (entry.boundsPadding < 0.0f) {
+        MarkInvalid(entry, "boundsPadding が負");
+    }
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -84,6 +153,52 @@ PostInsertionPoint InsertionFromString(const std::string& s)
         return PostInsertionPoint::AfterTonemap;
     }
     return PostInsertionPoint::BeforeTonemap;
+}
+
+const char* SurfaceScopeToString(SurfaceScope scope)
+{
+    switch (scope) {
+    case SurfaceScope::Tag:   return "tag";
+    case SurfaceScope::Group: return "group";
+    default:                  return "all";
+    }
+}
+
+void EnsureUniqueFxStackIds(FxStackAsset& asset)
+{
+    // 先に明示された id を全部登録しておく (自動採番が後ろの明示 id とぶつからないように)
+    std::unordered_set<std::string> used;
+    for (const FxStackEntry& e : asset.passes) {
+        if (e.kind != FxStackKind::Unknown && !e.id.empty()) {
+            used.insert(e.id);
+        }
+    }
+    std::unordered_set<std::string> seen;
+    for (FxStackEntry& e : asset.passes) {
+        if (e.kind == FxStackKind::Unknown) {
+            continue; // 中身を知らない行の id は触らない
+        }
+        if (!e.id.empty() && seen.insert(e.id).second) {
+            continue; // 最初の出現はそのまま
+        }
+        const bool duplicate = !e.id.empty();
+        const char* fallback = e.kind == FxStackKind::Surface ? "surface"
+            : (e.kind == FxStackKind::Compute ? "compute" : "post");
+        const std::string base = ShaderShortName(e.shader, fallback);
+        std::string candidate;
+        for (int n = 1;; ++n) {
+            candidate = base + "#" + std::to_string(n);
+            if (used.find(candidate) == used.end()) {
+                break;
+            }
+        }
+        if (duplicate) {
+            MYE_LOG_WARN("fxstack: id '%s' が重複しているため '%s' に振り直します", e.id.c_str(), candidate.c_str());
+        }
+        e.id = candidate;
+        used.insert(candidate);
+        seen.insert(candidate);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -123,6 +238,9 @@ bool LoadFxStack(const std::wstring& path, FxStackAsset& out, std::string* error
     FxStackAsset parsed;
     try {
         parsed.version = j.value("version", 1);
+        if (parsed.version != 1 && parsed.version != 2) {
+            MYE_LOG_WARN("fxstack: version %d は未対応です (1 / 2 のつもりで読みます)", parsed.version);
+        }
 
         const json passes = j.value("passes", json::array());
         if (!passes.is_array()) {
@@ -139,27 +257,33 @@ bool LoadFxStack(const std::wstring& path, FxStackAsset& out, std::string* error
             }
             FxStackEntry entry;
 
-            // kind
+            // kind: 省略 = post。post / compute / surface 以外は中身を知らないので丸ごと保持する
             const std::string kind = ep.value("kind", "post");
             if (kind == "compute") {
                 entry.kind = FxStackKind::Compute;
-            } else {
+            } else if (kind == "surface") {
+                entry.kind = FxStackKind::Surface;
+            } else if (kind == "post") {
                 entry.kind = FxStackKind::Post;
+            } else {
+                MYE_LOG_WARN("fxstack: 未知の kind '%s' を保持します (描きません)", kind.c_str());
+                entry.kind    = FxStackKind::Unknown;
+                entry.enabled = false;
+                entry.rawJson = ep.dump();
+                parsed.passes.push_back(std::move(entry));
+                continue;
             }
 
-            entry.id = ep.value("id", "");
-            if (!entry.id.empty()) {
-                for (const auto& prev : parsed.passes) if (prev.id == entry.id) {
-                    if (errorMsg) *errorMsg = "duplicate fx pass id: " + entry.id;
-                    return false;
-                }
-            }
+            entry.id      = ep.value("id", "");
             entry.shader  = ep.value("shader", "");
             entry.enabled = ep.value("enabled", true);
 
             if (entry.kind == FxStackKind::Post) {
                 entry.insertion = InsertionFromString(ep.value("insertion", "BeforeTonemap"));
                 entry.priority  = ep.value("priority", 100);
+                ParseV2Fields(ep, entry);
+            } else if (entry.kind == FxStackKind::Surface) {
+                ParseV2Fields(ep, entry);
             } else {
                 entry.dispatchPoint = ep.value("dispatchPoint", "BeforePost");
                 entry.writesSceneColor = ep.value("output", "") == "sceneColor";
@@ -180,6 +304,7 @@ bool LoadFxStack(const std::wstring& path, FxStackAsset& out, std::string* error
         return false;
     }
 
+    EnsureUniqueFxStackIds(parsed);
     out = std::move(parsed);
     return true;
 }
@@ -191,12 +316,19 @@ bool LoadFxStack(const std::wstring& path, FxStackAsset& out, std::string* error
 bool SaveFxStack(const std::wstring& path, const FxStackAsset& asset, std::string* errorMsg)
 {
     json j;
-    j["version"] = asset.version;
+    j["version"] = kFxStackWriteVersion;
     j["passes"]  = json::array();
 
     for (const FxStackEntry& entry : asset.passes) {
+        if (entry.kind == FxStackKind::Unknown) {
+            // 未知の kind は読んだままの JSON を書き戻す。壊れていたら捨てずに空オブジェクトで残す
+            json raw = json::parse(entry.rawJson, nullptr, /*allow_exceptions=*/false);
+            j["passes"].push_back(raw.is_discarded() ? json::object() : std::move(raw));
+            continue;
+        }
         json ep;
-        ep["kind"]       = (entry.kind == FxStackKind::Compute) ? "compute" : "post";
+        ep["kind"] = (entry.kind == FxStackKind::Compute) ? "compute"
+            : (entry.kind == FxStackKind::Surface ? "surface" : "post");
         if (!entry.id.empty()) ep["id"] = entry.id;
         ep["shader"]     = entry.shader;
         ep["enabled"]    = entry.enabled;
@@ -204,6 +336,18 @@ bool SaveFxStack(const std::wstring& path, const FxStackAsset& asset, std::strin
         if (entry.kind == FxStackKind::Post) {
             ep["insertion"] = InsertionToString(entry.insertion);
             ep["priority"]  = entry.priority;
+            ep["group"]        = entry.group;
+            ep["maskDilatePx"] = entry.maskDilatePx;
+        } else if (entry.kind == FxStackKind::Surface) {
+            ep["scope"] = entry.scope == SurfaceScope::Unknown ? entry.scopeText
+                                                                : std::string(SurfaceScopeToString(entry.scope));
+            ep["tag"]   = entry.tag;
+            ep["group"] = entry.group;
+            ep["inheritBase"]          = entry.inheritBase;
+            ep["includeCustomSurface"] = entry.includeCustomSurface;
+            ep["forceTransparent"]     = entry.forceTransparent;
+            ep["boundsPadding"]        = entry.boundsPadding;
+            ep["doubleSided"]          = entry.doubleSided;
         } else {
             ep["dispatchPoint"] = entry.dispatchPoint;
             if (entry.writesSceneColor) ep["output"] = "sceneColor";
