@@ -113,10 +113,29 @@ struct Fixture
                 p[3] = 255;
             }
         }
+        UploadInput(inputPixels);
+        return true;
+    }
+
+    // 入力テクスチャへ RGBA8 (kSize x kSize) を書く
+    void UploadInput(const std::vector<uint8_t>& pixels)
+    {
         ComPtr<ID3D11Resource> res;
         input.RTV()->GetResource(res.GetAddressOf());
-        device.Context()->UpdateSubresource(res.Get(), 0, nullptr, inputPixels.data(), kSize * kPixelBytes, 0);
-        return true;
+        device.Context()->UpdateSubresource(res.Get(), 0, nullptr, pixels.data(), kSize * kPixelBytes, 0);
+    }
+
+    // 入力を単色にする (終わったら UploadInput(inputPixels) で戻す)
+    void UploadSolidInput(uint8_t r, uint8_t g, uint8_t b)
+    {
+        std::vector<uint8_t> solid(inputPixels.size());
+        for (size_t i = 0; i < solid.size(); i += kPixelBytes) {
+            solid[i] = r;
+            solid[i + 1] = g;
+            solid[i + 2] = b;
+            solid[i + 3] = 255;
+        }
+        UploadInput(solid);
     }
 
     // 深度テクスチャ (R32_FLOAT) を作る。depth は kSize x kSize のバッファ値
@@ -517,6 +536,228 @@ void TestEffectProperties(Fixture& fx)
     }
 }
 
+// ---------------------------------------------------------------------------
+// Halftone (色版 + 黒版)
+// ---------------------------------------------------------------------------
+double Luma255(const uint8_t* p)
+{
+    return 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+}
+
+double MeanLuma255(const std::vector<uint8_t>& img)
+{
+    double sum = 0.0;
+    for (size_t i = 0; i + 3 < img.size(); i += kPixelBytes) {
+        sum += Luma255(&img[i]);
+    }
+    return sum / static_cast<double>(img.size() / kPixelBytes);
+}
+
+// channel が threshold 未満の画素 (= 点) の連結成分の重心を返す。画像の縁に触れる成分 (欠けた点) は除く
+std::vector<std::array<double, 2>> DotCentroids(const std::vector<uint8_t>& img, int channel, int threshold)
+{
+    std::vector<int> label(static_cast<size_t>(kSize) * kSize, 0);
+    std::vector<std::array<double, 2>> out;
+    int next = 0;
+    for (int sy = 0; sy < kSize; ++sy) {
+        for (int sx = 0; sx < kSize; ++sx) {
+            const size_t start = static_cast<size_t>(sy) * kSize + sx;
+            if (label[start] != 0 || Px(img, sx, sy)[channel] >= threshold) {
+                continue;
+            }
+            ++next;
+            std::vector<std::array<int, 2>> stack = { { sx, sy } };
+            label[start] = next;
+            double sumX = 0.0, sumY = 0.0;
+            int count = 0;
+            bool touchesEdge = false;
+            while (!stack.empty()) {
+                const auto [x, y] = stack.back();
+                stack.pop_back();
+                sumX += x;
+                sumY += y;
+                ++count;
+                touchesEdge = touchesEdge || x == 0 || y == 0 || x == kSize - 1 || y == kSize - 1;
+                const int dx[4] = { 1, -1, 0, 0 };
+                const int dy[4] = { 0, 0, 1, -1 };
+                for (int k = 0; k < 4; ++k) {
+                    const int nx = x + dx[k];
+                    const int ny = y + dy[k];
+                    if (nx < 0 || ny < 0 || nx >= kSize || ny >= kSize) {
+                        continue;
+                    }
+                    const size_t ni = static_cast<size_t>(ny) * kSize + nx;
+                    if (label[ni] == 0 && Px(img, nx, ny)[channel] < threshold) {
+                        label[ni] = next;
+                        stack.push_back({ nx, ny });
+                    }
+                }
+            }
+            if (!touchesEdge) {
+                out.push_back({ sumX / count, sumY / count });
+            }
+        }
+    }
+    return out;
+}
+
+// 点の並びの向き (度、[-45, 45) に畳む = 正方格子の 90 度対称)。各点から最も近い点への向きの中央値。点が少なければ NaN
+double LatticeAngleDeg(const std::vector<std::array<double, 2>>& centers)
+{
+    constexpr double kPi = 3.14159265358979323846;
+    std::vector<double> angles;
+    for (size_t i = 0; i < centers.size(); ++i) {
+        double best = 1.0e9;
+        double bestAngle = 0.0;
+        for (size_t j = 0; j < centers.size(); ++j) {
+            if (i == j) {
+                continue;
+            }
+            const double dx = centers[j][0] - centers[i][0];
+            const double dy = centers[j][1] - centers[i][1];
+            const double d = dx * dx + dy * dy;
+            if (d < best) {
+                best = d;
+                bestAngle = std::atan2(dy, dx) * 180.0 / kPi;
+            }
+        }
+        if (best < 1.0e8) {
+            double a = std::fmod(bestAngle, 90.0);
+            if (a < -45.0) {
+                a += 90.0;
+            }
+            if (a >= 45.0) {
+                a -= 90.0;
+            }
+            angles.push_back(a);
+        }
+    }
+    if (angles.size() < 4) {
+        return std::nan("");
+    }
+    std::sort(angles.begin(), angles.end());
+    return angles[angles.size() / 2];
+}
+
+void TestHalftone(Fixture& fx)
+{
+    MYE_LOG_INFO("[selftest] StandardPost: Halftone (色版 + 黒版)");
+    const PostFrameParams frame0;
+    const std::unordered_map<std::string, PropValue> props = { { "_DotSize", 8.0f }, { "_Angle", 0.0f }, { "_Monochrome", 0.0f } };
+    constexpr int kPaper = 242; // 0.95 * 255
+
+    // 色相が残る: 純色の赤は R が最大で黒版が出ない。暗い赤は赤と黒の両方があり、平均が純色の赤より暗い
+    fx.UploadSolidInput(255, 0, 0);
+    const auto red = fx.Run("StdHalftone.post", props, frame0);
+    fx.UploadSolidInput(77, 0, 0);
+    const auto darkRed = fx.Run("StdHalftone.post", props, frame0);
+    STD_CHECK(!red.empty() && !darkRed.empty());
+    {
+        bool hueOk = !red.empty();
+        bool noBlack = !red.empty();
+        int redDots = 0;
+        for (size_t i = 0; i + 3 < red.size(); i += kPixelBytes) {
+            hueOk = hueOk && red[i] >= red[i + 1] && red[i] >= red[i + 2];
+            noBlack = noBlack && red[i] >= kPaper - 2;
+            redDots += (red[i + 1] < 50 && red[i + 2] < 50) ? 1 : 0;
+        }
+        STD_CHECK(hueOk);
+        STD_CHECK(noBlack);
+        STD_CHECK(redDots > kSize * kSize / 4);
+
+        int redPx = 0, blackPx = 0;
+        for (size_t i = 0; i + 3 < darkRed.size(); i += kPixelBytes) {
+            redPx += (darkRed[i] > 200 && darkRed[i + 1] < 60) ? 1 : 0;
+            blackPx += (darkRed[i] < 60 && darkRed[i + 1] < 60 && darkRed[i + 2] < 60) ? 1 : 0;
+        }
+        STD_CHECK(redPx > 0 && blackPx > 0);
+        STD_CHECK(!red.empty() && MeanLuma255(darkRed) < MeanLuma255(red));
+    }
+
+    // 暗さが残る: 黒はほぼ全面が黒、白は紙、灰色は彩度のある画素が出ない
+    fx.UploadSolidInput(0, 0, 0);
+    const auto black = fx.Run("StdHalftone.post", props, frame0);
+    STD_CHECK(!black.empty() && MeanLuma255(black) < 0.1 * 255.0);
+    fx.UploadSolidInput(255, 255, 255);
+    const auto white = fx.Run("StdHalftone.post", props, frame0);
+    {
+        bool paper = !white.empty();
+        for (size_t i = 0; i + 3 < white.size(); i += kPixelBytes) {
+            paper = paper && NearlyEqual(&white[i], &white[0], 0) && std::abs(white[i] - kPaper) <= 2;
+        }
+        STD_CHECK(paper);
+    }
+    fx.UploadSolidInput(128, 128, 128);
+    const auto gray = fx.Run("StdHalftone.post", props, frame0);
+    {
+        bool neutral = !gray.empty();
+        bool hasDots = false;
+        for (size_t i = 0; i + 3 < gray.size(); i += kPixelBytes) {
+            neutral = neutral && std::abs(gray[i] - gray[i + 1]) <= 1 && std::abs(gray[i + 1] - gray[i + 2]) <= 1;
+            hasDots = hasDots || gray[i] < 60;
+        }
+        STD_CHECK(neutral);
+        STD_CHECK(hasDots); // 黒版の点は出ている
+    }
+
+    // 黒版は別の角度の格子: _Angle = 0 で、色版だけの入力は軸平行、黒版だけの入力は 30 度傾いた列に点が並ぶ
+    // 色版だけ = K が 0 の淡い赤 (1, 0.8, 0.8)、黒版だけ = 灰色 (0.8) 。点が離れるよう面積を小さくし 6px のマスで測る
+    {
+        const std::unordered_map<std::string, PropValue> smallDots = { { "_DotSize", 6.0f }, { "_Angle", 0.0f }, { "_Monochrome", 0.0f } };
+        fx.UploadSolidInput(255, 204, 204);
+        const auto colorOnly = fx.Run("StdHalftone.post", smallDots, frame0);
+        fx.UploadSolidInput(204, 204, 204);
+        const auto blackOnly = fx.Run("StdHalftone.post", smallDots, frame0);
+        const double colorAngle = LatticeAngleDeg(DotCentroids(colorOnly, 1, 223));
+        const double blackAngle = LatticeAngleDeg(DotCentroids(blackOnly, 0, 121));
+        MYE_LOG_INFO("  格子の向き: 色版 %.1f 度 / 黒版 %.1f 度", colorAngle, blackAngle);
+        STD_CHECK(!std::isnan(colorAngle) && std::abs(colorAngle) < 5.0);
+        STD_CHECK(!std::isnan(blackAngle) && std::abs(blackAngle) > 25.0 && std::abs(blackAngle) < 35.0);
+    }
+
+    // 点の面積 ∝ 被覆率: 灰色 0.75 / 0.5 / 0.25 (K と 1 − 輝度が 0.25 / 0.5 / 0.75) で黒の被覆が 0.25 / 0.5 / 0.75 ± 0.06
+    // (円の半径を面積から求めていないと 0.5 で 0.78 になり落ちる)。黒版 (既定) と Mono1 の両方
+    {
+        const uint8_t grays[3] = { 191, 128, 64 };
+        const double expected[3] = { 0.25, 0.5, 0.75 };
+        for (int mono = 0; mono < 2; ++mono) {
+            for (int k = 0; k < 3; ++k) {
+                const std::unordered_map<std::string, PropValue> areaProps = {
+                    { "_DotSize", 8.0f }, { "_Angle", 0.0f }, { "_Monochrome", mono ? 1.0f : 0.0f } };
+                fx.UploadSolidInput(grays[k], grays[k], grays[k]);
+                const auto img = fx.Run("StdHalftone.post", areaProps, frame0);
+                // 紙 (黒版は 0.95、Mono1 は 1.0) に対する暗さの平均 = 点が覆った面積率 (縁の AA は平均で相殺される)
+                double sum = 0.0;
+                for (size_t i = 0; i + 3 < img.size(); i += kPixelBytes) {
+                    sum += img[i];
+                }
+                const double paper = mono ? 255.0 : static_cast<double>(kPaper);
+                const double ratio = img.empty() ? -1.0 : 1.0 - sum / (img.size() / kPixelBytes) / paper;
+                MYE_LOG_INFO("  面積率 %s gray %d: 被覆 %.3f (期待 %.2f)", mono ? "Mono1" : "黒版", grays[k], ratio, expected[k]);
+                STD_CHECK(std::abs(ratio - expected[k]) <= 0.06);
+            }
+        }
+    }
+
+    // 決定的: 同じ入力・同じ値で 2 回描いてビット一致
+    fx.UploadInput(fx.inputPixels);
+    {
+        const auto a = fx.Run("StdHalftone.post", {}, frame0);
+        const auto b = fx.Run("StdHalftone.post", {}, frame0);
+        STD_CHECK(!a.empty() && !Differs(a, b));
+    }
+    // _Monochrome = 1 は r = g = b の黒点 1 版
+    {
+        const auto mono = fx.Run("StdHalftone.post", { { "_Monochrome", 1.0f } }, frame0);
+        bool neutral = !mono.empty();
+        for (size_t i = 0; i + 3 < mono.size(); i += kPixelBytes) {
+            neutral = neutral && mono[i] == mono[i + 1] && mono[i + 1] == mono[i + 2];
+        }
+        STD_CHECK(neutral);
+        STD_CHECK(Differs(mono, fx.inputPixels));
+    }
+}
+
 } // namespace
 
 bool RunStandardPostSelfTest()
@@ -545,6 +786,7 @@ bool RunStandardPostSelfTest()
             TestExistingPostsCompile(fx, root / L"shaders");
             TestStandardPostsCompile(fx, engineShaderDir);
             TestEffectProperties(fx);
+            TestHalftone(fx);
         }
     }
     fs::remove_all(root, ec);

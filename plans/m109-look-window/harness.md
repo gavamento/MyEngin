@@ -33,8 +33,8 @@
 | sub-03 ポストの物単位 (グループマスク + 合成) | OK | 2 | 65d08a32 (M109e) | round 1 REWORK (must 2) → round 2 OK |
 | sub-05 ルック窓 | OK | 3 | 0c8713eb (M109f) | r1 must 3 (文字列・スライダー・画面確認) → r2 must 1 (GUID 衝突) → r3 OK |
 | sub-06 Game ビューの左右比較 + Scene ビューのルック表示 | OK | 1 | 2862870d (M109g) | 受け入れ 5 (Play 中の実機クリック) は sub-09 test_checklists と reviewer へ。nit: 比較中の「適用中」札が統計表示と近接 |
-| sub-07 ポスト共通 CB + 標準ポスト 12 本 | 差し戻し (ユーザー判断: Halftone 黒版。sub-08 OK 後に新 coder) | 2 | f3b2edb5 (M109h) | r1 must 3 → r2 OK。2026-12-08 ユーザーが Halftone の黒版 (B) を選択 → sub-07.md「追加修正 (round 3)」|
-| sub-08 標準表面シェーダー 9 本 | 判定待ち (round 2) | 1 | | r1 must 3: Toon が暗いシーンを持ち上げる / Matcap の既定で効果が見えない / ライブラリの閉じるボタンがカードに重なる |
+| sub-07 ポスト共通 CB + 標準ポスト 12 本 | 追加修正 判定待ち (round 4) | 3 | f3b2edb5 (M109h) | r1 must 3 → r2 OK。2026-12-08 ユーザーが Halftone の黒版 (B) を選択 → sub-07.md「追加修正 (round 3)」|
+| sub-08 標準表面シェーダー 9 本 | OK | 2 | ee98df4c (M109i) | r1 must 3 (Toon の持ち上げ・Matcap・閉じるボタン) → r2 OK。replay_verify は sub-09 の全体検証で |
 | sub-09 文書と仕上げ | 未着手 | 0 | | 依存 sub-06/07/08/10 |
 
 着手順は上の表の順 (1 本ずつ)。コミット件名の英字 (M109a, b, ...) はコミットした順に司会が振る。
@@ -64,3 +64,6 @@
 - (別件、M109 範囲外) 既存の D3D 警告「Pixel Shader unit expects a Sampler to be set at Slot 8/9」: flow_game、Runtime.exe --warp --frames 8 で 128 件 (ルック有無で同数)。呼び出し元 ForwardPath.cpp:733 / DeferredPath.cpp:1035,1080 のインスタンス run がサンプラーを束ねていない
 - (司会 2026-12-07) Drive 1 回目を上げた: フォルダ「M109 ルック窓」 https://drive.google.com/drive/folders/1-S1LjfsZq4ZVhH5h1bR_PDM8BwjfXIpb 。見た目 19 枚 (基準 Forward/Deferred、自作表面 4・自作ポスト 2、組み込み 12) + 窓・Inspector 7 枚。撮り方 = Runtime.exe (Release, --warp 960x540 --frames 30 --shot-frame 24 --no-fxaa、SSAO/SSR/TAA は --deferred) で flow_game の複製にカメラの CameraPostFx / fxstack を足した一時シーン (assets/scenes/_lookprobe.*、撮影後に削除済み)。flow_game では差が出ない ブルーム OFF・ゴッドレイ・LUT (同梱は lut_neutral のみ)・モーションブラー (カメラ静止) は上げていない。2 回目 = sub-07/08 の標準 21 本を同じフォルダへ
 - (司会 2026-12-08) Drive 2 回目: 標準ポスト 28 枚 (既定 12 = 401〜412、値つき 13 = 501〜512、窓 3 = 60〜62) を同じフォルダへ。表面 9 本は sub-08 後。Halftone を黒版つきに直したら 407 を撮り直して追加する
+- (司会 2026-12-08、sub-08 コミット後に発見) sub-08 の Deferred 撮影 f01/f02/f06/f09 (std_surf\*_deferred.png) は Forward の d01/d02/d06/d09 と**バイト一致**。撮影スクリプト sub08_cap.py は --deferred を渡しているのに絵が同じ = Deferred で描かれていない疑い (flow_game + CesiumMan の構成で Deferred が効かない? 要調査)。SelfTest standardsurface は Forward/Deferred の両方を描くので経路は試験済みだが、「Deferred が Forward と同じ見た目」の画像証拠は無効。sub-09 の全体検証か reviewer で Deferred の実画面を撮り直すこと
+- (司会 2026-12-08) Drive 3 回目: 標準表面 20 枚 (基準 700、既定 9 = 701〜709、値つき 7 = 8v01〜8v08・8g01、窓 3 = 90〜92) を同じフォルダへ。Deferred の f01/f02/f06/f09 は Forward と同一のため上げていない。Halftone 黒版の 407 差し替えは追加修正のコミット後
+- (司会 2026-12-08) sub-07 の往復: 本体は r1 REWORK → r2 OK。ユーザー判断 (黒版) の追加修正は r3 REWORK (網点の半径 sqrt(c)*0.7071 で面積が約 1.57 倍) → r4。上限 3 回は追加修正の差し戻しから数える (追加修正としては 1 回目)

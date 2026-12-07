@@ -3986,7 +3986,7 @@ MYE_STR(Look_StdOutlineDesc, "Draws lines where the depth jumps. Needs depth, so
 MYE_STR(Look_StdSharpen, "Sharpen", "シャープ")
 MYE_STR(Look_StdSharpenDesc, "Emphasizes edges and fine detail. Too strong leaves bright fringes.", "輪郭と細部を強調します。強すぎると縁に白い滲みが出ます。")
 MYE_STR(Look_StdHalftone, "Halftone", "ハーフトーン")
-MYE_STR(Look_StdHalftoneDesc, "Draws the picture as a grid of dots, bigger where it is darker. Heavy at small dot sizes.", "暗いほど大きくなる網点の模様で絵を描きます。")
+MYE_STR(Look_StdHalftoneDesc, "Lays colored dots and black dots over white paper so the picture looks printed. Heavy at small dot sizes.", "白い紙に色の網点と黒の網点を重ね、印刷物のように見せます。")
 MYE_STR(Look_StdKuwahara, "Oil painting", "油絵風")
 MYE_STR(Look_StdKuwaharaDesc, "Paints flat patches while keeping edges. Heavy: the cost grows with the radius.", "輪郭を残したまま塗りつぶして油絵のようにします。重く、半径が大きいほど遅くなります。")
 MYE_STR(Look_StdLensDistortion, "Lens distortion", "レンズ歪み")

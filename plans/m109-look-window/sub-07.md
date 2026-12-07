@@ -1,7 +1,7 @@
 # sub-07: ポスト共通 CB の拡張と標準ポスト 12 本
 
 - 依存: sub-05
-- 状態: 差し戻し (ユーザー判断: Halftone 黒版。M109h = f3b2edb5 の上に追加修正)
+- 状態: OK (M109h = f3b2edb5 + 追加修正 M109j、コミットは司会)
 - 往復: 0
 
 ## やること
@@ -221,6 +221,98 @@ SELF_EVAL: sub-07 (round 2)
     round 1 の値つき 16 枚 std_post\ のうち Halftone (07) と RadialBlur (10) は旧コードの絵。それ以外 (00_base, 01〜06, 08, 09, 11, 11b, 12, 05b Outline G1) は有効。Drive へは std_post2\ の d07 / d10 / v07 / v10 と窓の 3 枚で差し替えるとよい
   - 撮影スクリプト: scratchpad\std_cap2.py (既定値 + 値つき、出力 std_post2\)、プローブ add_probe7.py + 本文の追記 (rows モード) は remove_probe.py で撤去済み
 
+SELF_EVAL: sub-07 (round 3)
+実装:
+  - assets/shaders/StdHalftone.post.hlsl — 既定 (_Monochrome = 0) を「色版 + 黒版 (K)」の 2 版に作り直し。色版 = 格子 _Angle、インク = 色 / max(r,g,b)、点の面積 = 彩度 (1 − min/max)。黒版 = 格子 _Angle + 30° (定数 kBlackPlateAngleOffsetDeg、理由コメント付き)、点の面積 = K (1 − max(r,g,b))。各版は自分の格子のマス中心を 1 回読む (CellColor)。重ね = kPaperLevel (0.95) × lerp(ink, 1, 色版の抜け) × 黒版の抜け。0.85 正規化と 1 − sqrt(lum) の持ち上げは廃止。HalftoneDot の引数を darkness → coverage に改名し、coverage <= 0 は即「紙」(点なし = 灰色で色版に芯の点が出ないため)。_Monochrome = 1 は輝度だけの黒点 1 版 (面積 = 1 − 輝度、格子 _Angle、白地は 1.0 のまま = 従来どおり)。先頭コメントを書き直し (RGB → CMYK の K の考え方、一般的な印刷の変換式で記憶による、と明記)
+  - src/Engine/Core/Localization/LocalizationTable.inl — Look_StdHalftoneDesc の日英だけ新しい作りに ("白い紙に色の網点と黒の網点を重ね、印刷物のように見せます。" / "Lays colored dots and black dots over white paper so the picture looks printed. Heavy at small dot sizes.")。LookLibraryStandard.cpp は触っていない
+  - src/Engine/Renderer/PostFx/StandardPostSelfTest.cpp — Fixture に UploadInput / UploadSolidInput (単色入力) を足し、TestHalftone を新設 (下の検証欄)。Run の呼び出しに TestHalftone を追加。既存の「入力と違う・マゼンタでない」(StdHalftone を含む) は無改造で通る
+技術解説 (round 2 からの差分):
+  - 技術: CMYK の K 分離を 2 版に絞った網点 — 印刷の RGB → CMYK 変換の考え方 (K = 1 − max(r,g,b)、残りの色 = 色 / max = K を取り除いた色) を使い、C/M/Y の 3 版ではなく「K を除いた色を 1 版にまとめた色版」+「黒版」の 2 版にした。色の明るさは色版でなく K (黒版の点の面積) が担うので、暗いシーンは黒版の点が大きく紙が見えず暗いまま、その隙間と色版の点に色相が出る。純色の赤は K = 0 で黒版が出ず、灰色は彩度 0 で色版が出ない (灰色は黒版だけ)。round 2 の「1 版 + sqrt の持ち上げ + 0.85 正規化」は、暗さを色版だけで表すために紙を見せる側へ曲げていたのが原因で暗部が淡いラベンダーになっていた。却下案: (C) 持ち上げを弱める — 1 版では「暗いのに点が小さい」か「全面ベタ」のどちらかになり暗さと色相が両立しない。(D) 正規化をやめる — インクが暗色になり形が潰れる。CMY 3 版 — 角度 3 つ (15° ずつ) と色の分離が複雑で、仕様の「2 版」を超える
+  - 技術: 格子の角度ずらし (スクリーン角度) — 印刷では各版の網点を別の角度に置いて点の重なりを避ける。ここは色版 _Angle (既定 45°)、黒版 _Angle + 30° (既定 75°)。同じ角度だと点の中心が全て重なって暗い面が潰れ (モアレの代わりに黒の塊になる) ので別角度。30° の値は仕様 (planner) の指定で、私は他の値と比較していない (正方格子は 90° 対称なので最大の差は 45° だが、その場合の見た目は未検証)。重ね方は減法混色 (乗算): 紙 × 色版 × 黒版。黒版の点の内側は 0 を掛けるので色版が何であれ黒になる
+  - コード: StdHalftone.post.hlsl:PSMain — 入力 i.uv → pixel = uv × screen。色版: CellColor(pixel, screen, angle, size) で自分の格子のマス中心から色を 1 回読み、colorMax / colorMin から saturation と ink を出し、HalftoneDot で抜け (0 = 点、1 = 紙) を出す。黒版: blackAngle = angle + 30° の格子で同様に K を出す。出力は 1 本の乗算
+        const float3 rgb = kPaperLevel * lerp(ink, float3(1,1,1), colorPaper) * blackPaper;
+        return float4(rgb, here.a);
+    colorMax が 1e-4 以下 (真っ黒) は彩度 0 / インク白で、色版を消し黒版 1 版にする (0 除算を避ける)。点の半径は従来どおり sqrt(面積率) × 0.7071 なので面積 ∝ 面積率 (面積率 1 でマスの対角まで届く = ベタ)。AA は smoothstep のまま
+  - コード: StandardPostSelfTest.cpp:TestHalftone — WARP の 32x32 を単色入力に差し替え (UploadSolidInput) て 1 パス描き、読み戻して数える。格子の向きは DotCentroids (閾値未満の画素の 4 連結成分の重心、画像の縁に触れる欠けた点は除く) → LatticeAngleDeg (各点から最も近い点への向きを [−45°, 45°) に畳んだ中央値)。色版だけ = (1, 0.8, 0.8) (K = 0)、黒版だけ = 灰色 0.8 (彩度 0)、_DotSize 6、_Angle 0 で測り、色版 −0.0°、黒版 29.9°
+  - 前提・落とし穴: (1) 格子の傾きは画像座標 (y 下向き) で測った値。回転の符号を変えると黒版は 30° でなく −30° に出るが、テストは絶対値 25〜35° を見るので符号の変更には強い。(2) 色版の点の面積は彩度なので、彩度が低い色 (ほぼ灰色) では色版の点がほぼ見えず、色相は黒版の隙間 (= 明るい部分) にだけ出る。暗い低彩度の壁は色相が読めず黒 + 灰の点になる (印刷の K 版と同じ性質)。(3) 点の中心は格子の回転の都合で画素に揃わない。ホットリロードで定数 kBlackPlateAngleOffsetDeg を変えても Properties は増えない (仕様どおり固定)。(4) サムネイルの見本シーンは背景が明るい中間色なので黒の点が大きく出る (ライブラリのカードの絵はゲームの暗いシーンの絵と違う)
+仕様との差分:
+  - [追加] HalftoneDot の引数名を darkness → coverage にし、coverage <= 0 なら紙を返す早期 return を足した — 灰色 (彩度 0) で smoothstep(−aa, aa, 0) の 0.5 が中心に出て色版に点が残り受け入れ 2 (灰色で彩度画素なし) を満たさないため
+  - [追加] 色版だけの入力を純色の赤でなく淡い赤 (1, 0.8, 0.8) で測る — 純色の赤は彩度 1 で点がマスいっぱいに広がり (面積率 1 = ベタ) 点の並びが取れないため。純色の赤は受け入れ 1 (色相・黒版が出ない) 側の別のテストで使った
+  - [追加] 格子の向きのテストでは _DotSize を 6 にした — 32 px の画像で縁に触れない点を 4 つ以上取るため
+  - [追加] 白地の _Monochrome = 1 は 1.0 のまま (0.95 にしない) — 「今の Mono1 の絵と同等」の指示どおり
+検証:
+  - MSBuild Debug|x64 / Release|x64 → エラー 0・警告 0 (自分の変更分)
+  - MYE_SELFTEST_ONLY=standardpost Editor.exe --selftest (Debug) → ALL PASS (約 410 ms)。内訳 (TestHalftone): 純色の赤で R が最大・黒版なし (R ≥ 240)・赤い画素が過半数の 1/4 超 / 暗い赤 (0.3) で赤い画素と黒に近い画素の両方・平均輝度が純色の赤より低い / 黒で平均輝度 < 0.1 / 白で全画素が 242 ± 2 の紙 / 灰色 0.5 で r = g = b (全画素) かつ黒点あり / 格子の向き 色版 −0.0° 黒版 29.9° / 既定の入力で 2 回描いてビット一致 / _Monochrome = 1 が r = g = b で入力と違う。変異確認: シェーダーの kBlackPlateAngleOffsetDeg を 0 にすると「暗い赤の赤と黒」と「黒版の向き (−0.0°)」の 2 件が FAIL することを確認してから戻した
+  - Editor.exe --selftest-full (Debug、最終ビルド = プローブ撤去後) → 154 suites 中 2 FAIL = modalsynth / terminalconpty (既知・範囲外)。standardpost / look は PASS
+  - tools\check_rules.ps1 → 0 error (72 warn は既存)。UI 文字列の日英は Look_StdHalftoneDesc の 1 本だけ変更 (両言語を埋めた、書式指定子なし)
+  - MYE_REPLAY_JOBS=3 tools\replay_verify.bat → 全 24 ジョブ PASS (373 秒)。標準ポストは replay のシーンで使われないため、この変更で絵が変わらないことの確認
+  - 目視 (すべて開いて確認、scratchpad\std_post3\。Runtime.exe Release --warp 960x540 --frames 30 --shot-frame 24 --no-fxaa、flow_game 複製、撮影スクリプト std_cap3.py):
+      d07_StdHalftone_default.png — 暗い背景・壁は黒のまま (背景の平均 RGB 約 (2, 2, 3) / 255)、箱は水色、球は橙の点で色相が読め、床は暗い青みの白点で台形の形が読める。round 2 の淡いラベンダーへの持ち上がりは消えた。ただし床は白〜青白の細かい点で、青みは弱い (床の平均 RGB 約 (25, 27, 31))
+      v07_StdHalftone_Mono1.png — 黒地に白の網点、球・箱は大きな点、床は小さな点で形が読める (従来の Mono1 と同等)
+  - 目視 (窓、Editor Release + 一時プローブ、--lang ja。ライブラリ窓を 640x880 に広げ ポスト行は 3 行追加):
+      win_post_ja.png — ハーフトーンのカードのサムネイルは白い紙に黒と赤・青の点 (球と箱の形が読める)、説明は「白い紙に色の網点と黒の網点…」の 2 行で省略記号、複製ボタン付き。他のカードは変化なし
+      win_rows_ja.png — ポスト行 3 つ (MyTint / StdHalftone / StdOutline) の先頭に見本のサムネイルが出る。StdHalftone の行は白黒の網点の絵 (小さくて色は読めない)
+    プローブ (LookWindow.cpp / EditorApp.cpp / LookWindow.h の TEMP-LOOK-PROBE) は撮影後に remove_probe.py で撤去し、git status で一時物が無いことを確認 (Debug / Release を再ビルドして上の検証をその上で実施)
+  - 未実施 / 未確認: Deferred / Debug の実画面での Halftone。ゲーム以外 (明るいシーン) での見た目の好み。_Angle を変えたときの手触り
+自己採点 (1-5):
+  仕様適合: 4 — 追加修正の受け入れ 1〜7 を満たす。床の青みが弱いのは K 版が暗い低彩度の色を黒+灰にする性質で、仕様どおりの結果
+  正しさ: 4 — WARP の性質テスト 8 項目と変異確認、実画面 2 枚 + 窓 2 枚を目視、selftest-full / replay / check_rules 通過。Deferred は未撮影
+  コード品質: 4 — 定数に名前と理由コメント、HalftoneDot / CellColor を再利用。テストは Halftone 専用の関数に分離
+  テスト: 4 — 色相・暗さ・格子の向き・決定性を自動化。見た目 (形が読める) は目視のみ
+不安・質問:
+  - 暗い床 (低彩度の青) は色版の点が小さく、青みが弱い (白点が多い)。もっと色を出したければ色版の面積に下限を足すなどの調整になるが、仕様 (面積 ∝ 彩度) から外れるので planner の判断
+触ったファイル (この追加修正の分):
+  - assets/shaders/StdHalftone.post.hlsl
+  - src/Engine/Core/Localization/LocalizationTable.inl
+  - src/Engine/Renderer/PostFx/StandardPostSelfTest.cpp
+  - plans/m109-look-window/sub-07.md (実装メモ節のみ)
+申し送り:
+  - 画像 (すべて C:\Users\akita\AppData\Local\Temp\claude\s\298194957529\scratchpad\std_post3\): d07_StdHalftone_default.png / v07_StdHalftone_Mono1.png / win_post_ja.png (カード) / win_rows_ja.png (行)。Drive へは std_post2 の d07 / v07 / win_post_ja / win_rows_ja を std_post3 のものに差し替えるとよい
+  - 撮影スクリプト: scratchpad\std_cap3.py (std_cap2.py の Halftone 2 件だけ、出力 std_post3\)、プローブ add_probe_h.py (+ LookWindow.cpp への一時フックは手書き) は撤去済み
+  - 既知で範囲外: selftest-full の modalsynth / terminalconpty FAIL、D3D「Sampler Slot 8/9」警告
+
+SELF_EVAL: sub-07 (round 4)
+実装:
+  - #1: assets/shaders/StdHalftone.post.hlsl — 点の半径を「円とマス (単位正方形) の共通部分の面積 = 被覆率」から求めるように変更。CircleCellArea(r) (r ≤ 0.5 は π r²、それ以上は π r² − 4 (r² acos(0.5/r) − 0.5 sqrt(r² − 0.25)))、DotRadius(coverage) (被覆率 ≤ π/4 は r = sqrt(c/π)、それ以上は r ∈ [0.5, 0.7071] の二分法 10 回) を足し、HalftoneDot の `sqrt(coverage) * 0.7071` を DotRadius に置換。HalftoneDot は色版・黒版・Mono1 の 3 か所すべてが通るので 3 か所とも直った。白抜きへの切替はしない (被覆率 1 までベタの黒点で届く)
+  - #1: src/Engine/Renderer/PostFx/StandardPostSelfTest.cpp:TestHalftone — 被覆率テストを追加。灰色 191 / 128 / 64 (K = 1 − 輝度 = 0.25 / 0.5 / 0.75) を単色入力にし、_DotSize 8・_Angle 0 で、黒版 (既定) と Mono1 の両方 (計 6 件) について「紙に対する暗さの平均」から被覆を出して期待値 ± 0.06 を確認
+技術解説 (round 3 からの差分):
+  - 技術: 面積から半径を逆算 — round 3 は radius = sqrt(c) × 0.7071 (= 正方形に外接する円の半径 × sqrt(c)) で、円の面積は π r² = 1.571 c。c = 0.5 で半径 0.5 (マスの内接円) = 面積 0.785 となり、被覆の約 1.57 倍に塗っていた (0.64 でほぼベタ)。正しくは円とマスの共通部分の面積 A(r) = c を解く。r ≤ 0.5 は円がマスに収まるので r = sqrt(c/π) の閉形式。0.5 < r ≤ 0.7071 は円が 4 辺から弓形 (角度 2 acos(0.5/r) の扇形から三角形を引いた分、1 辺あたり r² acos(0.5/r) − 0.5 sqrt(r² − 0.25)) を飛び出すので A(r) = π r² − 4 × (その弓形) で、これは r に単調増加 → 二分法 10 回 (区間幅 0.2071 / 1024 ≈ 2e-4 = 8 px マスで 0.002 px)。A(0.7071) = 1 で被覆率 1 のとき円が角まで届く。式の出所は円と正方形の幾何 (弓形面積の標準式) で、自分で導出して A(0.7071) = 1.0000 を手計算で確認した。却下案: (a) Newton 法 — A'(r) の導関数と初期値が要り、10 回の二分法で十分な精度・単調性で収束が保証される。(b) 古典的な白抜き切替 (被覆 0.5 超で「紙の点」に反転) — 黒版が 1 つの黒点で連続的に大きくなる今の見た目を変える仕様外の変更になる。(c) 近似多項式 — 誤差が被覆の検証 (± 0.06) に効くので厳密式を選んだ
+  - コード: HalftoneDot — 入力 pixel / angleRad / size / coverage → 回した格子のセル内座標 local = frac(q) − 0.5、radius = DotRadius(saturate(coverage))、出力は smoothstep(radius − aa, radius + aa, length(local)) (0 = 点の内側)。呼び出し元は PSMain の色版 (被覆 = 彩度)・黒版 (被覆 = K)・Mono1 (被覆 = 1 − 輝度) の 3 か所。DotRadius の二分法は [unroll] の 10 回で、1 画素に最大 2 回 (色版 + 黒版) 呼ばれる
+        if (coverage <= 0.7853982f) { return sqrt(coverage / 3.14159265f); }   // 半径 0.5 の円の面積
+        for (k < 10) { mid = (lo + hi) / 2; if (CircleCellArea(mid) < coverage) lo = mid; else hi = mid; }
+  - コード: TestHalftone の被覆率 — 画素のしきい値数えは使わず、1 − (R の平均) / 紙 (黒版は 242、Mono1 は 255) で被覆を出す。しきい値数えだと 8 px マスの離散化で Mono1 の 0.75 が 0.81 になり (最初の版で実測)、縁の AA が平均で相殺される平均の方が実面積に近い (黒版 0.256 / 0.503 / 0.740、Mono1 0.256 / 0.503 / 0.750)
+  - 前提・落とし穴: (1) 被覆の検証は 32x32 に 8 px のマス (Mono1 は軸平行 16 個、黒版は 30° 回転で縁の欠けた点を含む) で ± 0.06 の誤差が出る前提。_DotSize を小さくすると離散化誤差が増える。(2) 二分法は被覆 ≥ π/4 の画素だけ 10 回回る (暗い・彩度の高い画素)。性能は未計測だが 1 画素あたり約 10 回の acos / sqrt (AGENTS 3.5 に従い計測はしていない、AfterTonemap の 1 パス)。(3) 被覆が実面積になったので round 3 より同じ入力で点が小さく紙が見える = 全体が明るくなる (床 (25,27,31) → (84,87,95))
+仕様との差分:
+  - [追加] 被覆率テストは画素のしきい値数えでなく平均の暗さで測った — 上記の離散化誤差のため。指示の「黒に近い画素の割合 ± 0.06」を、同じ被覆の別の測り方 (1 − 平均 / 紙) に置き換えている
+検証:
+  - MSBuild Debug|x64 / Release|x64 → エラー 0・警告 0 (自分の変更分)
+  - MYE_SELFTEST_ONLY=standardpost Editor.exe --selftest (Debug) → ALL PASS (約 650 ms)。被覆: 黒版 0.256 / 0.503 / 0.740、Mono1 0.256 / 0.503 / 0.750 (期待 0.25 / 0.5 / 0.75)。格子の向きは色版 −0.0° / 黒版 31.0° (round 3 は 29.9°、_DotSize 6 の離散化による)。変異確認: シェーダーの半径を修正前の `sqrt(c) * 0.7071` に戻すと被覆 黒版 0.400 / 0.767 / 0.952、Mono1 0.400 / 0.780 / 0.962 で 6 件すべてが FAIL することを確認してから戻した
+  - Editor.exe --selftest-full (Debug、最終ビルド = プローブ撤去後) → 154 suites 中 2 FAIL = modalsynth / terminalconpty (既知・範囲外)。standardpost / look は PASS
+  - tools\check_rules.ps1 → 0 error (72 warn は既存)
+  - tools\replay_verify.bat → 省略 (指示どおり): 変更はポスト用シェーダー StdHalftone.post.hlsl の半径の式とテストのみで、replay のシーンは標準ポストを使わず sim にも触れない (round 3 の全 24 ジョブ PASS からシェーダー定数のみの差)
+  - 目視 (すべて開いて確認、scratchpad\std_post3\。Runtime.exe Release --warp 960x540 --frames 30 --shot-frame 24 --no-fxaa、flow_game 複製、std_cap3.py)。床の平均 RGB (x 300..500, y 320..380): round 3 (25, 27, 31) → round 4 (84, 87, 95)。背景 (x 600..900, y 60..200): round 3 (2, 2, 3) → round 4 (22, 23, 24)
+      d07_StdHalftone_default.png — 床は白い紙の地に青灰色の点が規則的に並び、青みが出て台形の形が読める (R:B = 84:95)。暗い壁・背景は黒地に小さな白点で暗いまま (round 3 より白点が増えた)。箱は水色、球は橙で色相が読める。右側の影は黒の塊。round 2 の淡いラベンダーには戻っていない
+      v07_StdHalftone_Mono1.png — 黒地に白の網点。球・箱は大きな白い点、床は中間の点、影は黒で、形が読める (round 3 より床の白が増えた)
+      win_post_ja.png — ハーフトーンのカードのサムネイルは白い紙に黒の点と赤・青の点で、点が round 3 より小さく背景の中間色が黒の塊でなく点の網に見える。球 (赤) と箱 (青) の形が読める。説明は 2 行で省略記号、他のカードは変化なし
+    プローブ (LookWindow.cpp / EditorApp.cpp / LookWindow.h の TEMP-LOOK-PROBE) は撮影後に remove_probe.py で撤去し、git status で一時物が無いことを確認 (その後 Debug / Release を再ビルドして上の検証を実施)
+  - 未実施 / 未確認: planner の見込み「床は紙が約 4 割・青い点が約 3 割」との数値突き合わせ (面積比は測っていない。平均 RGB と目視のみ)。Deferred / Debug 実画面。二分法の性能計測
+自己採点 (1-5):
+  仕様適合: 4 — 点の面積 ∝ 被覆率が成り立ち、テストで 3 点 × 2 方式を確認。指示の「画素割合」を平均の暗さに替えたことは差分に明記
+  正しさ: 4 — 被覆の自動テスト + 変異試験、実画面 2 枚 + 窓 1 枚を目視、selftest-full / check_rules 通過。replay は省略 (理由を記載)
+  コード品質: 4 — CircleCellArea / DotRadius を HalftoneDot から分離し、3 版すべてが同じ経路を通る
+  テスト: 4 — 被覆の変異試験で落ちることを確認。形の読みやすさは目視のみ
+不安・質問:
+  - 背景 (暗い空) の平均が (2,2,3) → (22,23,24) と明るくなった (白点が増えた)。「暗い背景は暗いまま」の範囲かは planner の判断
+触ったファイル (この追加修正の分 = round 3 + 4 の通算、新規ファイルなし):
+  - C:\HAL\MyEngin\assets\shaders\StdHalftone.post.hlsl
+  - C:\HAL\MyEngin\src\Engine\Core\Localization\LocalizationTable.inl
+  - C:\HAL\MyEngin\src\Engine\Renderer\PostFx\StandardPostSelfTest.cpp
+  - C:\HAL\MyEngin\plans\m109-look-window\sub-07.md (実装メモ節のみ)
+申し送り:
+  - 画像 (C:\Users\akita\AppData\Local\Temp\claude\s\298194957529\scratchpad\std_post3\): d07_StdHalftone_default.png / v07_StdHalftone_Mono1.png / win_post_ja.png は round 4 で撮り直したもの。win_rows_ja.png は round 3 のまま (行のサムネイルは小さく round 4 で見た目が変わるが未撮り直し)
+  - 作業ツリーの plans/m109-look-window/harness.md, sub-08.md, sub-09.md の差分は触っていない
+  - 既知で範囲外: selftest-full の modalsynth / terminalconpty FAIL、D3D「Sampler Slot 8/9」警告
+
 ## フィードバック履歴
 - round 1: VERDICT REWORK (must 3 / should 1 / nit 1)。CB 拡張・リフレクション照合・性質テスト・サムネイル (方式 A)・カードの説明は良い。planner が std_post の未読 5 枚 (Pixelate / Posterize / Grayscale / Sharpen / HueShift) と Halftone / RadialBlur / lib_post_ja を開いて確認
   - must 1: StdHalftone の既定 (`_Monochrome = 0`) が、R/G/B を各チャネル 0/1 の点で描くので、彩度の高い虹色のノイズになり、暗いシーンではほぼ黒 (07_StdHalftone_default.png、ライブラリのサムネイルも同じ)。既定のままで「網点の印刷物」に見えること: 色は保ち (例: マスの中心の色で点を塗る 1 版、または紙の色の上に CMY の減法混色)、純色 R/G/B の 2 値は既定にしない。暗いシーンでも物の形と色相が読めること。方式は coder が選び、実装メモに理由
@@ -231,3 +323,10 @@ SELF_EVAL: sub-07 (round 2)
   - 了承: Bayer 8×8 のみ (spec の表を直した)、PostFrameParams と RunPasses の末尾引数、FilmGrain が gFrameIndex を使わない、カード幅とポップアップの既定サイズの変更、サムネイルの背景色、ポストのサムネイルの gTime = 0 固定
 - round 2: VERDICT OK。must 1〜3・should 4 を planner が画像で確認 (d07 / v10 / win_rows_ja / win_post_ja)。Halftone は 1 版になり虹色ノイズが消え形と色相が読める。RadialBlur は IGN のずらしで段が消えた。行の先頭にサムネイル (表面は球、ポストは見本の絵)。カードの説明は「、」が行末にぶら下がる。nit: Halftone の既定は暗いシーンが淡いラベンダーへ持ち上がる — 今のまま (A) と裁定し、別案 (B: 黒版を足す / C: 持ち上げを弱める / D: 正規化をやめる) を spec §7 に `[ユーザーに聞ける]` で残した。行末禁則・追い出しは不要 (指示どおり)。件名 "M109h: ポストの時間・深度定数と標準ポストシェーダー集"
 - 追加修正 (round 3 扱い): ユーザー判断 (2026-12-08) で StdHalftone の既定を B (黒版を足す) に変更。上の「追加修正」節の受け入れ 1〜7 で判定する (planner)
+- 追加修正 round 3: VERDICT REWORK (must 1)。2 版の構成・30° の別格子・決定性・説明文・変異試験は良い。planner が std_post3 の d07 と win_post_ja を開いて確認
+  - must 1: 点の面積が仕様の「面積 ∝ 被覆率」になっていない。`HalftoneDot` は `radius = sqrt(coverage) * 0.7071` で、円の面積は `π r² = 1.571 × coverage` (マスの辺で切れる分を除く)。被覆率 0.5 で半径 0.5 = マスの約 78.5%、0.64 でほぼベタ。黒版 K がこの分だけ過大になり、暗い床 (表示値 (69, 77, 103)、K ≈ 0.6) がほぼ黒で塗られ、隙間が細い白点の網になる (d07 の床の平均 (25, 27, 31)、ライブラリのサムネイルも黒の網が勝つ)。色版も同じ式なので彩度の点も過大。coder が不安・質問で挙げた「床の青みが弱い」の主因はこちら (仕様の面積 ∝ 彩度は変えない)。期待: 「円とマス (単位正方形) の共通部分の面積 = 被覆率」となる半径を使う。r ≤ 0.5 は `r = sqrt(c / π)`。0.5 < r ≤ 0.7071 は 共通部分の面積 `A(r) = π r² − 4 (r² acos(0.5 / r) − 0.5 sqrt(r² − 0.25))` を被覆率に合わせる (単調なので二分法 8〜10 回か Newton 数回。または 0.5 を超えたら白抜きの点に切り替える古典的な網点でもよい。方式は coder が選び実装メモへ)。色版・黒版・Mono1 の 3 か所すべて
+  - SelfTest を足す: 灰色の単色入力で黒版の被覆率を測る。表示値 0.75 / 0.5 / 0.25 の灰色 (K = 0.25 / 0.5 / 0.75) で、黒に近い画素の割合がそれぞれ 0.25 / 0.5 / 0.75 ± 0.06 (AA の分の許容。_DotSize は 8 以上、32x32 で足りなければ画像を広げる)。Mono1 も同じ 3 点。修正前の式でこのテストが落ちることも確かめる (変異試験)
+  - 撮り直し: d07 (既定) / v07 (Mono1) / win_post_ja (カード)。床の平均 RGB を round 3 と並べて実装メモへ書き、目視で「床に青みが出る・暗い壁と背景は暗いまま・箱と球の色相が読める」を 1 枚 1 行で
+  - 了承: HalftoneDot の coverage への改名と coverage <= 0 の早期 return、色版の格子テストを淡い赤で測ること、格子テストの _DotSize 6、Mono1 の白地 1.0
+- 追加修正 round 4: VERDICT OK。半径を「円とマスの共通部分の面積 = 被覆率」から求める形 (r ≤ 0.5 は閉形式、それ以上は二分法 10 回) に直り、被覆率テスト 6 件 (黒版・Mono1 × 0.25 / 0.5 / 0.75) が ±0.01 以内、修正前の式で 6 件とも FAIL を確認。planner が d07 を開いて確認: 床 (84, 87, 95) と背景 (22, 23, 24) は基準 (67, 77, 101) / (16, 18, 23) と平均の明るさがほぼ同じ = 面積が正しくなった結果。背景の白点は K ≈ 0.93 の黒版のマスの角から紙が覗く網点の性質で、平均は基準並みに暗いので「暗いまま」の範囲。被覆を「1 − 平均 / 紙」で測る置き換えは了承 (AA の縁が相殺され実面積に近い)。nit: replay_verify は省略 (シェーダーの式とテストだけ、round 3 で 24 ジョブ PASS、sub-09 で回る)、win_rows_ja は round 3 の画像のまま、二分法の費用は未計測 (AfterTonemap の 1 パス、被覆 ≥ π/4 の画素だけ)。件名 "M109j: ハーフトーンに黒版を足す (色版 + K の 2 版、暗さと色相を両方残す)"
+
