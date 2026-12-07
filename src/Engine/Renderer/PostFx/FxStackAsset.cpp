@@ -205,26 +205,11 @@ void EnsureUniqueFxStackIds(FxStackAsset& asset)
 // ロード
 // ---------------------------------------------------------------------------
 
-bool LoadFxStack(const std::wstring& path, FxStackAsset& out, std::string* errorMsg)
+namespace {
+
+// 解析済みの JSON から文書を作る (LoadFxStack と FxStackFromJsonText の共通の本体)
+bool ParseFxStackJson(const json& j, FxStackAsset& out, std::string* errorMsg)
 {
-    std::ifstream f(path);
-    if (!f.is_open()) {
-        if (errorMsg) {
-            *errorMsg = "ファイルを開けません";
-        }
-        return false;
-    }
-
-    json j;
-    try {
-        f >> j;
-    } catch (const std::exception& e) {
-        if (errorMsg) {
-            *errorMsg = std::string("JSON パース失敗: ") + e.what();
-        }
-        return false;
-    }
-
     if (!j.is_object()) {
         if (errorMsg) {
             *errorMsg = "ルートが JSON オブジェクトではありません";
@@ -309,11 +294,49 @@ bool LoadFxStack(const std::wstring& path, FxStackAsset& out, std::string* error
     return true;
 }
 
+} // namespace
+
+bool LoadFxStack(const std::wstring& path, FxStackAsset& out, std::string* errorMsg)
+{
+    std::ifstream f(path);
+    if (!f.is_open()) {
+        if (errorMsg) {
+            *errorMsg = "ファイルを開けません";
+        }
+        return false;
+    }
+
+    json j;
+    try {
+        f >> j;
+    } catch (const std::exception& e) {
+        if (errorMsg) {
+            *errorMsg = std::string("JSON パース失敗: ") + e.what();
+        }
+        return false;
+    }
+    return ParseFxStackJson(j, out, errorMsg);
+}
+
+bool FxStackFromJsonText(const std::string& text, FxStackAsset& out, std::string* errorMsg)
+{
+    const json j = json::parse(text, nullptr, /*allow_exceptions=*/false);
+    if (j.is_discarded()) {
+        if (errorMsg) {
+            *errorMsg = "JSON パース失敗";
+        }
+        return false;
+    }
+    return ParseFxStackJson(j, out, errorMsg);
+}
+
 // ---------------------------------------------------------------------------
 // 保存
 // ---------------------------------------------------------------------------
 
-bool SaveFxStack(const std::wstring& path, const FxStackAsset& asset, std::string* errorMsg)
+namespace {
+
+json FxStackToJson(const FxStackAsset& asset)
 {
     json j;
     j["version"] = kFxStackWriteVersion;
@@ -357,6 +380,30 @@ bool SaveFxStack(const std::wstring& path, const FxStackAsset& asset, std::strin
         ep["properties"] = SerializeProperties(entry.properties);
         j["passes"].push_back(std::move(ep));
     }
+    return j;
+}
+
+} // namespace
+
+std::string FxStackToJsonText(const FxStackAsset& asset)
+{
+    return FxStackToJson(asset).dump(2);
+}
+
+bool FxStackEntryEquals(const FxStackEntry& a, const FxStackEntry& b)
+{
+    return a.kind == b.kind && a.shader == b.shader && a.enabled == b.enabled && a.insertion == b.insertion
+           && a.priority == b.priority && a.id == b.id && a.writesSceneColor == b.writesSceneColor
+           && a.dispatchPoint == b.dispatchPoint && a.properties == b.properties && a.group == b.group
+           && a.maskDilatePx == b.maskDilatePx && a.scope == b.scope && a.scopeText == b.scopeText && a.tag == b.tag
+           && a.inheritBase == b.inheritBase && a.includeCustomSurface == b.includeCustomSurface
+           && a.forceTransparent == b.forceTransparent && a.boundsPadding == b.boundsPadding
+           && a.doubleSided == b.doubleSided && a.rawJson == b.rawJson;
+}
+
+bool SaveFxStack(const std::wstring& path, const FxStackAsset& asset, std::string* errorMsg)
+{
+    const json j = FxStackToJson(asset);
 
     std::ofstream f(path, std::ios::binary);
     if (!f.is_open()) {

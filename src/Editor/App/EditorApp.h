@@ -20,6 +20,7 @@
 #include "Editor/Tools/VisualStudioLauncher.h"
 #include "Editor/Tools/Browser/BrowserProbe.h"
 #include "Editor/Undo/UndoStack.h"
+#include "Editor/Windows/Look/LookWindow.h"
 #include "Editor/Windows/Animation/AnimationWindow.h"
 #include "Editor/Windows/Animation/AnimationPreviewWindow.h"
 #include "Editor/Windows/Animation/AnimatorControllerWindow.h"
@@ -136,6 +137,7 @@ private:
     void RequestGuardedAction(EngineContext& ctx, PendingAction action);
     void ExecuteAction(EngineContext& ctx, PendingAction action);
     void DrawSaveConfirmModal(EngineContext& ctx);
+    void DrawLookConfirmModal(EngineContext& ctx);
     // 開いているシーンへの外部変更の保留 (M104n)。未保存なら確認を出し、未保存でなければ自動で適用する
     void DrawExternalSceneChangeModal(EngineContext& ctx);
     void DrawProbePreview(); // M56e: 焼いた 6 面のサムネイル (専用の小窓)
@@ -203,6 +205,7 @@ private:
     ConsoleWindow console_;
     SceneViewWindow sceneView_;
     GameViewWindow gameView_;
+    LookWindow lookWindow_; // M109f: ルック窓 (試しは Game ビューへ渡す)
     ParticleSettingsWindow particleSettings_;
     ProfilerWindow profiler_;
     FeelMonitorWindow feelMonitor_; // M94i
@@ -297,6 +300,8 @@ private:
     PendingAction pendingAction_ = PendingAction::None;
     std::wstring pendingOpenScenePath_;    // OpenSceneAsset の対象 (AssetBrowser ダブルクリック)
     bool openSaveConfirm_ = false;         // 確認モーダルを開くリクエスト
+    bool openLookConfirm_ = false;         // 未適用のルックの確認 (適用 / 破棄 / キャンセル) を開くリクエスト
+    PendingAction lookPendingAction_ = PendingAction::None; // 確認のあとに続ける操作
     bool externalChangeConfirmShown_ = false; // 外部変更の確認を、保留 1 件につき 1 回だけ開くための印
     bool closeRequested_ = false;          // ウィンドウ × ボタン (WM_CLOSE を横取り)
     std::wstring baseTitle_;               // タイトルバー原文 (dirty で " *" を付ける)

@@ -134,6 +134,17 @@ bool FxStackLibrary::IsDirty(AssetID guid) const
     return it != entries_.end() && it->second.dirty;
 }
 
+void FxStackLibrary::Discard(AssetID guid)
+{
+    const auto it = entries_.find(guid.value);
+    if (it == entries_.end() || !it->second.dirty) {
+        return;
+    }
+    // 版は台帳全体で単調に進める。描画側の写し (viewKey 別) は identity か revision が変われば取り込み直す
+    entries_.erase(it);
+    ++revisionCounter_;
+}
+
 std::vector<AssetID> FxStackLibrary::DirtyDocuments() const
 {
     std::vector<AssetID> out;

@@ -187,6 +187,7 @@
     <ClCompile Include="..\src\Editor\Widgets\EditorComponentCatalog.cpp" />
     <ClCompile Include="..\src\Editor\Widgets\EditorToolbar.cpp" />
     <ClCompile Include="..\src\Editor\Widgets\EditorWidgets.cpp" />
+    <ClCompile Include="..\src\Editor\Widgets\PropertiesWidget.cpp" />
     <ClCompile Include="..\src\Editor\Widgets\StatusBar.cpp" />
     <ClCompile Include="..\src\Editor\Widgets\ToastCenter.cpp" />
     <ClCompile Include="..\src\Editor\Windows\AI\BehaviorTreeEditModel.cpp" />
@@ -209,6 +210,11 @@
     <ClCompile Include="..\src\Editor\Windows\Debug\ProfilerWindow.cpp" />
     <ClCompile Include="..\src\Editor\Windows\Debug\ProfilerWindowTabs.cpp" />
     <ClCompile Include="..\src\Editor\Windows\Debug\TimelineWindow.cpp" />
+    <ClCompile Include="..\src\Editor\Windows\Look\LookLibrary.cpp" />
+    <ClCompile Include="..\src\Editor\Windows\Look\LookLibraryStandard.cpp" />
+    <ClCompile Include="..\src\Editor\Windows\Look\LookSelfTest.cpp" />
+    <ClCompile Include="..\src\Editor\Windows\Look\LookSession.cpp" />
+    <ClCompile Include="..\src\Editor\Windows\Look\LookWindow.cpp" />
     <ClCompile Include="..\src\Editor\Windows\Project\AiChangesWindow.cpp" />
     <ClCompile Include="..\src\Editor\Windows\Project\BrowserWindow.cpp" />
     <ClCompile Include="..\src\Editor\Windows\Project\BuildSettingsWindow.cpp" />
@@ -382,6 +388,7 @@
     <ClInclude Include="..\src\Editor\Widgets\EditorComponentCatalog.h" />
     <ClInclude Include="..\src\Editor\Widgets\EditorToolbar.h" />
     <ClInclude Include="..\src\Editor\Widgets\EditorWidgets.h" />
+    <ClInclude Include="..\src\Editor\Widgets\PropertiesWidget.h" />
     <ClInclude Include="..\src\Editor\Widgets\StatusBar.h" />
     <ClInclude Include="..\src\Editor\Widgets\ToastCenter.h" />
     <ClInclude Include="..\src\Editor\Windows\AI\BehaviorTreeEditModel.h" />
@@ -404,6 +411,10 @@
     <ClInclude Include="..\src\Editor\Windows\Debug\ProfilerWidgets.h" />
     <ClInclude Include="..\src\Editor\Windows\Debug\ProfilerWindow.h" />
     <ClInclude Include="..\src\Editor\Windows\Debug\TimelineWindow.h" />
+    <ClInclude Include="..\src\Editor\Windows\Look\LookLibrary.h" />
+    <ClInclude Include="..\src\Editor\Windows\Look\LookSelfTest.h" />
+    <ClInclude Include="..\src\Editor\Windows\Look\LookSession.h" />
+    <ClInclude Include="..\src\Editor\Windows\Look\LookWindow.h" />
     <ClInclude Include="..\src\Editor\Windows\Project\AiChangesWindow.h" />
     <ClInclude Include="..\src\Editor\Windows\Project\BrowserWindow.h" />
     <ClInclude Include="..\src\Editor\Windows\Project\BuildSettingsWindow.h" />

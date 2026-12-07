@@ -18,6 +18,8 @@
 #include "Editor/Project/NavAreaNames.h"
 #include "Editor/Scene/Selection.h"
 #include "Editor/SourceControl/ScmHint.h" // 保存直後の通知 (Source Control のヒントと AI Change Tracking の editor_saved)
+#include "Editor/Windows/Look/LookLibrary.h" // FormatScopeLabel (fxstack 一覧の範囲表示)
+#include "Editor/Widgets/PropertiesWidget.h" // GetOrFetchPropertySchema / DrawPropertiesEditor (ルック窓と共有)
 #include "Editor/Windows/Scene/TileAssetInspector.h" // M94j: .tilepalette.json / .tilemap.json の簡易表示
 #include "Engine/Core/Util/Hash.h" // マテリアルプレビューの同一性キー (M53)
 #include "Engine/Core/Localization/Localization.h"
@@ -27,6 +29,7 @@
 #include "Engine/Engine/Scene/Prefab.h"
 #include "Engine/Platform/PathUtil.h"
 #include "Engine/Renderer/Device/GpuResources.h"
+#include "Engine/Renderer/ImGui/ImGuiTheme.h" // themeColor
 #include "Engine/Renderer/PostFx/FxStackAsset.h"  // M78c: fxstack アセット
 #include "Engine/Renderer/Shader/ProjectShaderProperties.h"  // M78c r2: スキーマ駆動 Inspector
 #include "Engine/Renderer/Shader/ShaderManager.h"             // M78c r2: ShaderDirs() 呼び出し
@@ -105,7 +108,7 @@ void InspectorWindow::DrawAssetInspector(EngineContext& ctx, Selection& selectio
             LoadSpriteShapeEdit(path, spriteShapeEdit_); // M94s
         }
         if (type == AssetType::FxStack) {
-            LoadFxStackEdit(path); // M78c
+            LoadFxStackEdit(ctx, path); // M78c
         }
         if ((type == AssetType::Actor || type == AssetType::Prefab) && ctx.prefabs) {
             // 選択が変わったときだけ登録を試す (エディタ起動後に外から置かれたファイルを拾う)。
@@ -1071,215 +1074,27 @@ void InspectorWindow::DrawNavFilterInspector(EngineContext& ctx, const std::wstr
 }
 
 // ---------------------------------------------------------------------------
-// M79 sub-04: Properties スキーマ取得・ウィジェット描画の共通化 (fxstack / マテリアル)
-// ---------------------------------------------------------------------------
-
-const PropertyParseResult& InspectorWindow::GetOrFetchPropertySchema(
-    EngineContext& ctx, const std::string& shaderName, PropertySchemaCache& cache)
-{
-    // shaders 未設定 / シェーダ未選択はキャッシュせず毎回空スキーマ (元々パースを伴わない)
-    static const PropertyParseResult kEmpty = ParseProperties(std::string_view{});
-    if (!ctx.shaders || shaderName.empty()) {
-        return kEmpty;
-    }
-    // M79d-fix (review-1 #5): shaderName だけでなく解決先ファイルの更新時刻もキャッシュ鍵にする。
-    // ホットリロードで HLSL の Properties ブロックが変わっても、エディタ再起動まで
-    // 古いスキーマを返し続けていた (PropertySchemaCache 側で無効化を担う)
-    return cache.GetOrFetch(shaderName, ctx.shaders->ResolveShaderPath(shaderName),
-                            [&]() { return ctx.shaders->FetchPropertySchema(shaderName); });
-}
-
-void InspectorWindow::DrawPropertiesEditor(
-    EngineContext& ctx, const PropertyParseResult& schema,
-    std::unordered_map<std::string, PropValue>& values, const char* idScope,
-    const std::function<std::string(uint64_t)>& texAssetEncode)
-{
-    namespace fs = std::filesystem;
-    ImGui::PushID(idScope);
-    const bool hasSchema = schema.ok && !schema.properties.empty();
-
-    if (hasSchema) {
-        // スキーマ順にウィジェット描画
-        for (const auto& prop : schema.properties) {
-            // [HideInInspector] はスキップ
-            if (prop.attr.hideInInspector) {
-                continue;
-            }
-            // [Header(name)] 行: name.empty() && cbOffset == -1
-            if (prop.name.empty() && prop.cbOffset == -1) {
-                if (!prop.attr.header.empty()) {
-                    ImGui::SeparatorText(prop.attr.header.c_str());
-                }
-                continue;
-            }
-
-            ImGui::PushID(prop.name.c_str());
-            const char* label =
-                prop.displayName.empty() ? prop.name.c_str() : prop.displayName.c_str();
-
-            switch (prop.type) {
-            case PropType::Float: {
-                float v = prop.defaultFloat;
-                auto it = values.find(prop.name);
-                if (it != values.end()) {
-                    if (const float* fp = std::get_if<float>(&it->second)) {
-                        v = *fp;
-                    }
-                }
-                ImGui::SetNextItemWidth(160.0f);
-                if (ImGui::DragFloat(label, &v, 0.01f)) {
-                    values[prop.name] = v;
-                }
-                break;
-            }
-            case PropType::Range: {
-                float v = prop.defaultFloat;
-                auto it = values.find(prop.name);
-                if (it != values.end()) {
-                    if (const float* fp = std::get_if<float>(&it->second)) {
-                        v = *fp;
-                    }
-                }
-                ImGui::SetNextItemWidth(160.0f);
-                if (ImGui::SliderFloat(label, &v, prop.attr.rangeMin, prop.attr.rangeMax)) {
-                    values[prop.name] = v;
-                }
-                break;
-            }
-            case PropType::Color: {
-                using Vec4 = std::array<float, 4>;
-                Vec4 v = prop.defaultVec4;
-                auto it = values.find(prop.name);
-                if (it != values.end()) {
-                    if (const Vec4* vp = std::get_if<Vec4>(&it->second)) {
-                        v = *vp;
-                    }
-                }
-                ImGuiColorEditFlags flags =
-                    ImGuiColorEditFlags_Float | ImGuiColorEditFlags_DisplayRGB;
-                if (prop.attr.isHDR) {
-                    flags |= ImGuiColorEditFlags_HDR;
-                }
-                if (ImGui::ColorEdit4(label, v.data(), flags)) {
-                    values[prop.name] = v;
-                }
-                break;
-            }
-            case PropType::Vector: {
-                using Vec4 = std::array<float, 4>;
-                Vec4 v = prop.defaultVec4;
-                auto it = values.find(prop.name);
-                if (it != values.end()) {
-                    if (const Vec4* vp = std::get_if<Vec4>(&it->second)) {
-                        v = *vp;
-                    }
-                }
-                ImGui::SetNextItemWidth(220.0f);
-                if (ImGui::DragFloat4(label, v.data(), 0.01f)) {
-                    values[prop.name] = v;
-                }
-                break;
-            }
-            case PropType::Tex2D: {
-                // 現在値 (string: ビルトイン名 / GUID の文字列表現)
-                std::string cur = prop.defaultTex.empty() ? "white" : prop.defaultTex;
-                auto it = values.find(prop.name);
-                if (it != values.end()) {
-                    if (const std::string* sp = std::get_if<std::string>(&it->second)) {
-                        cur = *sp;
-                    }
-                }
-
-                // ラベル + ピッカーボタン (mat の texPicker 流儀)
-                ImGui::TextUnformatted(label);
-                ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.35f);
-                const std::string popId = std::string("##tex_") + prop.name;
-                if (ImGui::Button(cur.c_str(), ImVec2(-1, 0))) {
-                    ImGui::OpenPopup(popId.c_str());
-                }
-                if (ImGui::BeginPopup(popId.c_str())) {
-                    // ビルトイン名
-                    for (const char* bn : { "white", "black", "gray", "bump" }) {
-                        if (ImGui::Selectable(bn)) {
-                            values[prop.name] = std::string(bn);
-                        }
-                    }
-                    ImGui::Separator();
-                    // プロジェクト assets からテクスチャを列挙
-                    if (!ctx.assetsRoot.empty()) {
-                        std::error_code ec2;
-                        for (const auto& e :
-                             fs::recursive_directory_iterator(ctx.assetsRoot, ec2)) {
-                            if (!e.is_regular_file(ec2)) {
-                                continue;
-                            }
-                            const std::wstring wp = e.path().wstring();
-                            if (AssetDatabase::IsMetaPath(wp)
-                                || AssetDatabase::ClassifyPath(wp) != AssetType::Texture) {
-                                continue;
-                            }
-                            ImGui::PushID(WideToUtf8(wp).c_str());
-                            const std::string rel =
-                                WideToUtf8(fs::relative(e.path(), ctx.assetsRoot, ec2).wstring());
-                            if (ImGui::Selectable(rel.c_str())) {
-                                const uint64_t guid = AssetDatabase::EnsureMeta(wp);
-                                values[prop.name] = texAssetEncode(guid);
-                            }
-                            ImGui::PopID();
-                        }
-                    }
-                    ImGui::EndPopup();
-                }
-                break;
-            }
-            } // switch
-
-            ImGui::PopID();
-        }
-    } else if (!values.empty()) {
-        // スキーマ未取得の場合はフォールバック: JSON キー列挙 (シェーダ不在・パース失敗)
-        std::vector<std::string> keys;
-        keys.reserve(values.size());
-        for (const auto& kv : values) {
-            keys.push_back(kv.first);
-        }
-        std::sort(keys.begin(), keys.end());
-        for (const std::string& key : keys) {
-            PropValue& val = values[key];
-            ImGui::PushID(key.c_str());
-            if (std::holds_alternative<float>(val)) {
-                float v = std::get<float>(val);
-                ImGui::SetNextItemWidth(160.0f);
-                if (ImGui::DragFloat(key.c_str(), &v, 0.01f)) {
-                    val = v;
-                }
-            } else if (std::holds_alternative<std::array<float, 4>>(val)) {
-                auto& arr = std::get<std::array<float, 4>>(val);
-                ImGui::SetNextItemWidth(200.0f);
-                ImGui::ColorEdit4(key.c_str(), arr.data(),
-                                 ImGuiColorEditFlags_Float | ImGuiColorEditFlags_DisplayRGB);
-            } else if (std::holds_alternative<std::string>(val)) {
-                std::string sv = std::get<std::string>(val);
-                ImGui::TextUnformatted(key.c_str());
-                ImGui::SameLine();
-                ImGui::TextDisabled("[tex] %s", sv.c_str());
-            }
-            ImGui::PopID();
-        }
-    } else {
-        ImGui::TextDisabled("(no properties)");
-    }
-    ImGui::PopID();
-}
-
-// ---------------------------------------------------------------------------
 // M78c: fxstack アセットインスペクタ
 // ---------------------------------------------------------------------------
 
-void InspectorWindow::LoadFxStackEdit(const std::wstring& path)
+void InspectorWindow::LoadFxStackEdit(EngineContext& ctx, const std::wstring& path)
 {
     fxstackEdit_       = FxStackAsset{};
     fxstackEditState_  = FxStackEditState{};
+    // M109: 描画と同じ台帳の文書を読む (ルック窓で適用しただけの未保存の値が見える)
+    if (ctx.resources != nullptr && ctx.assetDb != nullptr) {
+        const AssetID guid{ ctx.assetDb->GuidForPath(path, /*createIfMissing=*/false) };
+        if (ctx.resources->fxStacks.Has(guid)) {
+            const FxStackLibrary::Snapshot snap = ctx.resources->fxStacks.Get(guid);
+            if (snap.doc != nullptr) {
+                fxstackEdit_ = *snap.doc;
+                fxstackEditState_.valid = true;
+                fxstackEditState_.guid = guid.value;
+                fxstackEditState_.revision = snap.revision;
+                return;
+            }
+        }
+    }
     std::string err;
     fxstackEditState_.valid = LoadFxStack(path, fxstackEdit_, &err);
     if (!fxstackEditState_.valid) {
@@ -1288,17 +1103,53 @@ void InspectorWindow::LoadFxStackEdit(const std::wstring& path)
     }
 }
 
+// fxstack 1 行の右側に出す要約 (範囲 / 挿入点 + 優先度)
+static std::string FxStackRowSummary(const FxStackEntry& entry)
+{
+    char buf[96];
+    switch (entry.kind) {
+    case FxStackKind::Post:
+        if (entry.group > 0) {
+            std::snprintf(buf, sizeof(buf), "%s  p=%d  G%d", InsertionToString(entry.insertion), entry.priority, entry.group);
+        } else {
+            std::snprintf(buf, sizeof(buf), "%s  p=%d", InsertionToString(entry.insertion), entry.priority);
+        }
+        break;
+    case FxStackKind::Surface:
+        return FormatScopeLabel(entry);
+    case FxStackKind::Unknown:
+        return std::string(Tr(StrId::Insp_FxStackKeptRaw));
+    default:
+        std::snprintf(buf, sizeof(buf), "%s  p=%d", entry.dispatchPoint.c_str(), entry.priority);
+        break;
+    }
+    return buf;
+}
+
 void InspectorWindow::DrawFxStackInspector(EngineContext& ctx, const std::wstring& path)
 {
     namespace fs = std::filesystem;
+
+    // 台帳の文書が (ルック窓の適用・Undo・ディスクの更新で) 変わっていたら写しを作り直す。編集中のフレームは待つ
+    if (fxstackEditState_.guid != 0 && ctx.resources != nullptr && !ImGui::IsAnyItemActive()) {
+        const FxStackLibrary::Snapshot snap = ctx.resources->fxStacks.Get(AssetID{ fxstackEditState_.guid });
+        if (snap.doc != nullptr && snap.revision != fxstackEditState_.revision) {
+            const int keepSelected = fxstackEditState_.selectedPass;
+            LoadFxStackEdit(ctx, path);
+            fxstackEditState_.selectedPass = keepSelected;
+        }
+    }
 
     if (!fxstackEditState_.valid) {
         ImGui::TextDisabled("%s", Tr(StrId::Insp_FxStackFailed));
         ImGui::Separator();
         if (ImGui::Button(Tr(StrId::Insp_Revert), ImVec2(90, 0))) {
-            LoadFxStackEdit(path);
+            LoadFxStackEdit(ctx, path);
         }
         return;
+    }
+    if (fxstackEditState_.guid != 0 && ctx.resources->fxStacks.IsDirty(AssetID{ fxstackEditState_.guid })) {
+        ImGui::TextColored(themeColor::Warning, "%s", Tr(StrId::Insp_FxStackUnsavedApplied));
     }
 
     // ---- パス一覧 ----
@@ -1334,25 +1185,23 @@ void InspectorWindow::DrawFxStackInspector(EngineContext& ctx, const std::wstrin
             }
             ImGui::SameLine();
 
-            // 種別ラベル
-            const char* kindLabel = (entry.kind == FxStackKind::Compute)
-                ? Tr(StrId::Insp_FxStackKindCs)
-                : Tr(StrId::Insp_FxStackKindPost);
+            // 種別ラベル (post / compute / surface / 未知の kind)
+            const char* kindLabel = Tr(StrId::Insp_FxStackKindPost);
+            switch (entry.kind) {
+            case FxStackKind::Compute: kindLabel = Tr(StrId::Insp_FxStackKindCs); break;
+            case FxStackKind::Surface: kindLabel = Tr(StrId::Insp_FxStackKindSurface); break;
+            case FxStackKind::Unknown: kindLabel = Tr(StrId::Insp_FxStackKindUnknown); break;
+            default: break;
+            }
             ImGui::TextDisabled("[%s]", kindLabel);
             ImGui::SameLine();
 
-            // シェーダ名
+            // シェーダ名 (未知の kind は中身を知らないので無し)
             ImGui::TextUnformatted(entry.shader.c_str());
             ImGui::SameLine();
 
-            // 挿入点 / dispatchPoint
-            if (entry.kind == FxStackKind::Post) {
-                ImGui::TextDisabled("%s  p=%d",
-                    InsertionToString(entry.insertion), entry.priority);
-            } else {
-                ImGui::TextDisabled("%s  p=%d",
-                    entry.dispatchPoint.c_str(), entry.priority);
-            }
+            // 範囲 / 挿入点 / dispatchPoint
+            ImGui::TextDisabled("%s", FxStackRowSummary(entry).c_str());
 
             ImGui::PopID();
         }
@@ -1384,6 +1233,13 @@ void InspectorWindow::DrawFxStackInspector(EngineContext& ctx, const std::wstrin
     if (ImGui::Button(Tr(StrId::Insp_FxStackSave), ImVec2(90, 0))) {
         std::string errSave;
         if (SaveFxStack(path, fxstackEdit_, &errSave)) {
+            // M109: 台帳の文書も同じ内容にして未保存を消す (描画が今書いたファイルと同じ値を使い、シーン保存が重ねて書かない)
+            if (fxstackEditState_.guid != 0 && ctx.resources != nullptr) {
+                const AssetID guid{ fxstackEditState_.guid };
+                ctx.resources->fxStacks.SetDocument(guid, fxstackEdit_);
+                ctx.resources->fxStacks.MarkSaved(guid);
+                fxstackEditState_.revision = ctx.resources->fxStacks.Get(guid).revision;
+            }
             fxstackEditState_.saveStatus = Tr(StrId::Insp_FxStackSaveOk);
             MYE_LOG_INFO("fxstack saved: %s", WideToUtf8(path).c_str());
         } else {
@@ -1395,7 +1251,7 @@ void InspectorWindow::DrawFxStackInspector(EngineContext& ctx, const std::wstrin
     }
     ImGui::SameLine();
     if (ImGui::Button(Tr(StrId::Insp_Revert), ImVec2(90, 0))) {
-        LoadFxStackEdit(path);
+        LoadFxStackEdit(ctx, path);
         fxstackEditState_.saveStatus.clear();
     }
 }

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <vector>
 
 #include "Engine/Core/Ecs/EntityID.h"
 #include "Engine/Renderer/Device/GpuResources.h"
@@ -60,6 +61,9 @@ struct SurfaceOverrideStats
     int skinExcluded    = 0; // 範囲に合ったがスキンのため外した数
     int customExcluded  = 0; // 範囲に合ったが自作サーフェスのため外した数
     int derivedTotal    = 0; // 描画後に MaterialLibrary が持っている派生マテリアルの総数
+    // 行ごとの内訳 (fxstack の passes と同じ添字。surface 以外の行は 0)。ルック窓の「42 個 (うちスキン 3)」の元
+    std::vector<int> entryOverridden; // その行が勝って差し替えた物の数
+    std::vector<int> entrySkinned;    // うちスキンメッシュ
 };
 
 } // namespace mye

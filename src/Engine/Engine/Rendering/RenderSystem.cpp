@@ -1573,6 +1573,8 @@ void RenderSystem::CollectDrawables(World& world, RenderResources& resources, co
         if (f.fxDoc != nullptr) {
             const std::vector<FxStackEntry>& entries = f.fxDoc->passes;
             overrideActive.assign(entries.size(), 0);
+            overrideStats.entryOverridden.assign(entries.size(), 0);
+            overrideStats.entrySkinned.assign(entries.size(), 0);
             for (size_t i = 0; i < entries.size(); ++i) {
                 const FxStackEntry& entry = entries[i];
                 if (entry.kind != FxStackKind::Surface || !entry.enabled || !entry.valid) {
@@ -1680,6 +1682,8 @@ void RenderSystem::CollectDrawables(World& world, RenderResources& resources, co
                         cand.material = derived;
                         cand.boundsPadding = resources.materials.GetSurfaceBoundsPadding(derived);
                         ++overrideStats.overridden;
+                        ++overrideStats.entryOverridden[static_cast<size_t>(won.entry)];
+                        overrideStats.entrySkinned[static_cast<size_t>(won.entry)] += item.skinned ? 1 : 0;
                     }
                 }
             }
@@ -1719,12 +1723,14 @@ void RenderSystem::CollectDrawables(World& world, RenderResources& resources, co
         // この描画で使われなかった派生マテリアル (fxstack から消えた上書き / 居なくなった物) を捨てる
         resources.materials.SweepDerivedSurfaces(overrideOwner, overrideSerial);
         overrideStats.derivedTotal = static_cast<int>(resources.materials.DerivedSurfaceCount());
-        surfaceOverrideStats_ = overrideStats;
+        surfaceOverrideStatsByView_[overrideOwner < 4 ? overrideOwner : 0] = overrideStats;
+        surfaceOverrideStats_ = std::move(overrideStats);
     } else if (target.viewKey < 4 && surfaceOverrideActive_[target.viewKey]) {
         // 直前まで上書きを掛けていたビューが止まった (Scene ビューのルック表示を OFF にした等)。
         // 新しい通番で Sweep すると、このビューの派生マテリアルが全部捨てられる
         resources.materials.SweepDerivedSurfaces(target.viewKey, ++surfaceOverrideSerial_[target.viewKey]);
         surfaceOverrideActive_[target.viewKey] = false;
+        surfaceOverrideStatsByView_[target.viewKey] = SurfaceOverrideStats{};
     }
 
     // ---- ステージ 2 (並列): 視錐台テスト + viewZ + LOD の段 (要素独立・純関数、M25) ----

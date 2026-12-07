@@ -1,0 +1,77 @@
+//====================================================================================
+//                          LookWindow.h
+//  MyEngin/ 秋田蓮音                                                       12/07/2026
+//                                          ルック窓 (一覧・試し・適用・戻す。状態は LookSession が持つ)
+//====================================================================================
+#pragma once
+#include <functional>
+#include <string>
+
+#include "Editor/Windows/Look/LookLibrary.h"
+#include "Editor/Windows/Look/LookSession.h"
+#include "Engine/Renderer/Shader/ProjectShaderProperties.h"
+
+namespace mye {
+
+class AssetPreviewCache;
+class ToastCenter;
+
+// 窓が EditorApp から受け取る物 (毎フレーム)
+struct LookWindowEnv {
+    EngineContext* ctx = nullptr;
+    UndoStack* undo = nullptr;
+    Selection* selection = nullptr;
+    AssetPreviewCache* preview = nullptr; // 表面のサムネイル (球)
+    ToastCenter* toasts = nullptr;
+    std::wstring scenePath;
+    bool playing = false;
+    bool actorEdit = false;       // アクタ編集中は本シーンのカメラを触らせない
+    bool gameViewOpen = false;
+    std::function<void()> openGameView;
+    std::function<void()> saveScene;   // シーンと未保存の fxstack を保存する (EditorApp::SaveCurrentScene)
+    std::function<void(const std::wstring&)> openInEditor; // 自作シェーダーを外部エディタで開く
+};
+
+// 窓の操作は LookSession (試し) だけを変える。描画は EditorApp が RenderOverride を Game ビューへ渡す
+class LookWindow {
+public:
+    bool open = false; // 閉じている間は試しを描かない (RenderOverride を渡さない)
+
+    LookSession& Session() { return session_; }
+    const LookSession& Session() const { return session_; }
+    // 閉じている間は呼ばなくてよい。毎フレーム 1 回 (OnImGui の前)
+    void Update(const LookWindowEnv& env);
+    void OnImGui(const LookWindowEnv& env);
+
+    // 窓を閉じようとして未適用の試しがある (確認ダイアログを窓の中で出す)
+    void RequestCloseConfirm() { closeConfirmRequested_ = true; }
+
+private:
+    enum class Selected : int { None, Builtin, Row };
+
+    void DrawToolbar(const LookWindowEnv& env);
+    void DrawLeft(const LookWindowEnv& env);
+    void DrawRight(const LookWindowEnv& env);
+    void DrawBuiltinDetail(const LookWindowEnv& env);
+    void DrawRowDetail(const LookWindowEnv& env, int index);
+    void DrawGroupAssign(const LookWindowEnv& env, int group);
+    void DrawLibrary(const LookWindowEnv& env);
+    void DrawCloseConfirm(const LookWindowEnv& env);
+    void DrawRowList(const LookWindowEnv& env, FxStackKind kind);
+    int FindRowById(const std::string& id) const;
+    bool IsDeferredPath(const LookWindowEnv& env) const;
+
+    LookSession session_;
+    Selected selected_ = Selected::None;
+    int selectedBuiltin_ = 0;
+    std::string selectedRowId_;
+    LookItemKind libraryKind_ = LookItemKind::Surface;
+    bool openLibrary_ = false;
+    bool closeConfirmRequested_ = false;
+    LookLibrary library_;
+    bool libraryInit_ = false;
+    PropertySchemaCache schemaCache_;
+    std::string statusText_;
+};
+
+} // namespace mye

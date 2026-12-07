@@ -1,0 +1,363 @@
+//====================================================================================
+//                          LookSelfTest.cpp
+//  MyEngin/ 秋田蓮音                                                       12/07/2026
+//                                          ルックのセッション層の回帰テスト (M109f)
+//====================================================================================
+#include "Editor/Windows/Look/LookSelfTest.h"
+
+#include <filesystem>
+#include <fstream>
+#include <system_error>
+
+#include "Editor/Scene/Selection.h"
+#include "Editor/Undo/UndoStack.h"
+#include "Editor/Windows/Look/LookLibrary.h"
+#include "Editor/Windows/Look/LookSession.h"
+#include "Engine/Core/Diagnostics/Log.h"
+#include "Engine/Engine/Asset/AssetDatabase.h"
+#include "Engine/Engine/Loop/EngineLoop.h"
+#include "Engine/Engine/Scene/GameObject.h"
+#include "Engine/Engine/Scene/Scene.h"
+#include "Engine/Platform/PathUtil.h"
+#include "Engine/Renderer/Device/GpuResources.h"
+#include "Engine/Renderer/Shader/ShaderManager.h"
+
+namespace mye {
+namespace {
+
+namespace fs = std::filesystem;
+
+constexpr int kBloomEffect = 1;  // BuiltinEffects() の添字 (Bloom)
+constexpr int kChromEffect = 3;  // 色収差 (強さ 0 が OFF)
+
+EntityID MakeCamera(Scene& scene, bool withPostFx)
+{
+    GameObject cam = scene.CreateGameObjectTracked("Cam");
+    cam.AddComponent<CameraComponent>()->isPrimary = true;
+    if (withPostFx) {
+        cam.AddComponent<CameraPostFxComponent>()->bloomOn = false;
+    }
+    scene.GetWorld().ApplyStructuralChanges();
+    scene.EnsureFileId(cam.Id());
+    return cam.Id();
+}
+
+} // namespace
+
+bool RunLookSelfTest()
+{
+    MYE_LOG_INFO("==== Look self test ====");
+    int failCount = 0;
+    auto check = [&](bool cond, const char* what) {
+        if (cond) {
+            MYE_LOG_INFO("  PASS: %s", what);
+        } else {
+            MYE_LOG_ERROR("  FAIL: %s", what);
+            ++failCount;
+        }
+    };
+
+    std::error_code ec;
+    const fs::path root = fs::temp_directory_path() / "mye_look_selftest";
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "scenes", ec);
+    fs::create_directories(root / "shaders", ec);
+    {
+        std::ofstream(root / "shaders" / "MyTint.surface.hlsl") << "// test shader\n";
+    }
+
+    AssetDatabase db;
+    db.ScanAndSync(root.wstring());
+    db.InstallAsKeyResolver();
+    RenderResources resources;
+    ShaderManager shaders;
+    shaders.SetAssetsRoot(root.wstring());
+    shaders.RebuildProjectShaderIndex();
+
+    Scene scene;
+    UndoStack undo;
+    Selection sel;
+    EngineContext ctx;
+    ctx.scene = &scene;
+    ctx.resources = &resources;
+    ctx.assetDb = &db;
+    ctx.shaders = &shaders;
+    ctx.assetsRoot = root.wstring();
+    undo.SetFileOpContext(&ctx);
+    const std::wstring scenePath = (root / "scenes" / "Stage.scene.json").wstring();
+
+    LookEnv env;
+    env.ctx = &ctx;
+    env.undo = &undo;
+    env.selection = &sel;
+    env.scenePath = scenePath;
+
+    // ============ 1) 試し: 組み込みの効果の ON/OFF と値の覚え、行の操作 ============
+    {
+        const EntityID camId = MakeCamera(scene, /*withPostFx=*/true);
+        LookSession s;
+        s.Update(env);
+        check(s.HasCamera() && s.Camera() == camId, "target camera resolved like the Game view");
+        check(!s.HasChanges() && s.RenderOverride() == nullptr, "no changes -> no trial override (nothing rendered)");
+
+        const uint64_t rev0 = s.TrialRevision();
+        s.SetBuiltinOn(kBloomEffect, true);
+        check(s.BuiltinOn(kBloomEffect) && s.ChangeCount() == 1 && s.BuiltinModified(kBloomEffect), "bool toggle: 1 change");
+        check(s.TrialRevision() != rev0, "trial revision advances on every change");
+        const LookOverride* ov = s.RenderOverride();
+        check(ov != nullptr && ov->isTrial && ov->sourceCamera == camId && ov->postFx.bloomOn, "override carries the trial");
+        s.RevertBuiltin(kBloomEffect);
+        check(!s.HasChanges(), "revert builtin returns to the applied value");
+
+        s.SetBuiltinOn(kChromEffect, true);
+        check(s.Trial().postFx.chromAberration > 0.0f, "strength ON writes the default");
+        s.EditPostFx().chromAberration = 0.02f;
+        s.SetBuiltinOn(kChromEffect, false);
+        check(s.Trial().postFx.chromAberration == 0.0f && !s.BuiltinOn(kChromEffect), "strength OFF writes 0");
+        s.SetBuiltinOn(kChromEffect, true);
+        check(s.Trial().postFx.chromAberration == 0.02f, "strength ON restores the remembered value");
+        s.Revert();
+
+        const int surf = s.AddEntry(FxStackKind::Surface, "MyTint.surface", PostInsertionPoint::BeforeTonemap, false);
+        const int postA = s.AddEntry(FxStackKind::Post, "A.post", PostInsertionPoint::AfterTonemap, false);
+        const int postB = s.AddEntry(FxStackKind::Post, "B.post", PostInsertionPoint::AfterTonemap, false);
+        check(s.ChangeCount() == 3 && s.RowDiff(surf) == LookRowDiff::Added, "add rows: 3 changes, rows marked Added");
+        check(s.Trial().doc.passes[static_cast<size_t>(postB)].priority > s.Trial().doc.passes[static_cast<size_t>(postA)].priority,
+              "added post goes after the existing post");
+        s.MoveEntry(postB, -1);
+        check(s.Trial().doc.passes[static_cast<size_t>(postB)].priority < s.Trial().doc.passes[static_cast<size_t>(postA)].priority,
+              "move up swaps post priorities");
+        const int dup = s.DuplicateEntry(surf);
+        check(dup == surf + 1 && s.Trial().doc.passes[static_cast<size_t>(dup)].id != s.Trial().doc.passes[static_cast<size_t>(surf)].id,
+              "duplicate gets a unique id");
+        s.RemoveEntry(dup);
+        s.SetScope(surf, SurfaceScope::Group, 0, 2);
+        check(s.Trial().doc.passes[static_cast<size_t>(surf)].scope == SurfaceScope::Group
+                  && s.Trial().doc.passes[static_cast<size_t>(surf)].group == 2, "scope -> group 2");
+        s.Revert();
+        check(!s.HasChanges() && s.Trial().doc.passes.empty(), "Revert discards the whole trial");
+
+        // ============ 2) 適用 = カメラ + 文書の 1 Undo ============
+        s.SetBuiltinOn(kBloomEffect, true);
+        s.AddEntry(FxStackKind::Post, "A.post", PostInsertionPoint::AfterTonemap, false);
+        const uint64_t serialBefore = undo.StateSerial();
+        check(s.Apply() == LookApplyResult::Ok, "Apply ok");
+        check(undo.StateSerial() != serialBefore, "Apply advances the scene state serial (scene becomes dirty)");
+        auto* comp = scene.GetWorld().GetComponent<CameraPostFxComponent>(camId);
+        const AssetID guid = comp != nullptr ? comp->fxStack : AssetID{};
+        check(comp != nullptr && comp->bloomOn && !guid.IsNull(), "camera has bloom + a new fxstack reference");
+        check(resources.fxStacks.IsDirty(guid) && resources.fxStacks.Get(guid).doc != nullptr
+                  && resources.fxStacks.Get(guid).doc->passes.size() == 1, "document is in the library, unsaved");
+        const std::wstring path = resources.fxStacks.PathOf(guid);
+        check(fs::path(path).filename() == L"Stage.fxstack.json" && fs::path(path).parent_path() == root / "scenes",
+              "new fxstack is reserved next to the scene as <scene>.fxstack.json");
+        check(!s.HasChanges(), "after Apply the trial equals the applied look");
+
+        undo.Undo(scene, sel);
+        comp = scene.GetWorld().GetComponent<CameraPostFxComponent>(camId);
+        check(comp != nullptr && !comp->bloomOn && comp->fxStack.IsNull(), "Undo restores the camera component");
+        check(resources.fxStacks.Get(guid).doc != nullptr && resources.fxStacks.Get(guid).doc->passes.empty(),
+              "Undo restores the fxstack document in the same step");
+        check(resources.fxStacks.IsDirty(guid), "Undo leaves the document unsaved (memory-authoritative)");
+        undo.Redo(scene, sel);
+        comp = scene.GetWorld().GetComponent<CameraPostFxComponent>(camId);
+        check(comp != nullptr && comp->bloomOn && comp->fxStack == guid
+                  && resources.fxStacks.Get(guid).doc->passes.size() == 1, "Redo restores both again");
+        check(!undo.CanRedo(), "Apply was a single Undo entry");
+
+        // ============ 3) 保存 ============
+        check(!fs::exists(path + L".meta", ec), "Apply does not write the .meta (memory only until saved)");
+        const LookSession::SaveReport report = LookSession::SaveDirtyDocuments(ctx);
+        AssetMeta savedMeta;
+        check(AssetDatabase::ReadMeta(path + L".meta", savedMeta) && savedMeta.guid == guid.value,
+              "saving writes the .meta with the GUID the camera already references");
+        check(report.failed.empty() && report.saved.size() == 1 && fs::exists(path, ec), "SaveDirtyDocuments creates the new fxstack file");
+        check(!resources.fxStacks.IsDirty(guid), "saved document is no longer dirty");
+
+        // ============ 4) 外の変更の検出 ============
+        s.Update(env);
+        s.SetBuiltinOn(kChromEffect, true);
+        scene.GetWorld().GetComponent<CameraPostFxComponent>(camId)->exposure = 2.0f; // Inspector 等の外の編集
+        s.Update(env);
+        check(s.BaseChanged() && s.HasChanges(), "applied look changed outside -> BaseChanged, trial kept");
+        s.Revert();
+        s.Update(env);
+        check(!s.BaseChanged() && !s.HasChanges() && s.Trial().postFx.exposure == 2.0f, "Revert re-bases on the applied look");
+
+        // ============ 5) Play 中は適用を拒否 ============
+        s.SetBuiltinOn(kChromEffect, true);
+        LookEnv playEnv = env;
+        playEnv.playing = true;
+        s.Update(playEnv);
+        check(s.Apply() == LookApplyResult::PlayMode, "Apply is refused during Play");
+        s.Update(env);
+        s.Revert();
+    }
+
+    // ============ 6) カメラに CameraPostFx が無い: 適用で付き、Undo で外れる ============
+    {
+        Scene scene2;
+        UndoStack undo2;
+        Selection sel2;
+        EngineContext ctx2 = ctx;
+        ctx2.scene = &scene2;
+        undo2.SetFileOpContext(&ctx2);
+        const EntityID camId = MakeCamera(scene2, /*withPostFx=*/false);
+        LookEnv env2 = env;
+        env2.ctx = &ctx2;
+        env2.undo = &undo2;
+        env2.selection = &sel2;
+        env2.scenePath.clear(); // 未保存シーン
+        LookSession s;
+        s.Update(env2);
+        check(s.HasCamera() && !s.Applied().hasPostFx, "camera without CameraPostFx is a valid target");
+        s.SetBuiltinOn(kChromEffect, true); // 土台 (既定値) は Bloom ON なので、既定で OFF の色収差で変える
+        check(s.Apply() == LookApplyResult::Ok, "Apply on a camera without CameraPostFx");
+        check(scene2.GetWorld().GetComponent<CameraPostFxComponent>(camId) != nullptr, "component was added");
+        undo2.Undo(scene2, sel2);
+        check(scene2.GetWorld().GetComponent<CameraPostFxComponent>(camId) == nullptr, "Undo removes the added component");
+
+        // 未保存シーンの fxstack は assets 直下の Look.fxstack.json
+        s.Update(env2);
+        s.AddEntry(FxStackKind::Post, "A.post", PostInsertionPoint::AfterTonemap, false);
+        check(s.Apply() == LookApplyResult::Ok, "Apply with a new fxstack on an unsaved scene");
+        const AssetID g = scene2.GetWorld().GetComponent<CameraPostFxComponent>(camId)->fxStack;
+        check(fs::path(resources.fxStacks.PathOf(g)).parent_path() == root && fs::path(resources.fxStacks.PathOf(g)).filename() == L"Look.fxstack.json",
+              "unsaved scene: <assetsRoot>\\Look.fxstack.json");
+        // 保存せずにシーンを切り替える: 捨てる (次のシーンへ持ち込まない)
+        LookSession::DiscardDirtyDocuments(ctx2);
+        check(!LookSession::HasDirtyDocuments(ctx2), "DiscardDirtyDocuments drops unsaved documents");
+    }
+
+    // ============ 6b) 新規 fxstack の GUID が衝突しない / 名前を付けて保存の付け替え ============
+    {
+        auto applyNew = [&](Scene& sc, UndoStack& un, Selection& se, EngineContext& cx, LookSession& ls, const std::wstring& scenePathArg) {
+            MakeCamera(sc, /*withPostFx=*/true);
+            LookEnv e = env;
+            e.ctx = &cx;
+            e.undo = &un;
+            e.selection = &se;
+            e.scenePath = scenePathArg;
+            ls.Update(e);
+            ls.AddEntry(FxStackKind::Post, "A.post", PostInsertionPoint::AfterTonemap, false);
+            return ls.Apply() == LookApplyResult::Ok;
+        };
+        Scene sceneA;
+        UndoStack undoA;
+        Selection selA;
+        EngineContext ctxA = ctx;
+        ctxA.scene = &sceneA;
+        undoA.SetFileOpContext(&ctxA);
+        LookSession sA;
+        check(applyNew(sceneA, undoA, selA, ctxA, sA, std::wstring()), "unsaved scene A: Apply with a new fxstack");
+        const AssetID gA = sceneA.GetWorld().GetComponent<CameraPostFxComponent>(sA.Camera())->fxStack;
+        const std::wstring pathA0 = resources.fxStacks.PathOf(gA);
+        check(fs::path(pathA0).filename() == L"Look.fxstack.json", "scene A reserves Look.fxstack.json in assetsRoot");
+
+        // 名前を付けて保存 (ダイアログは通さず直接呼ぶ): 書き先は新しいシーン名の隣、GUID は変わらない
+        const std::wstring levelPath = (root / "scenes" / "level1.scene.json").wstring();
+        sA.RetargetNewDocuments(std::wstring(), levelPath);
+        const std::wstring pathA1 = resources.fxStacks.PathOf(gA);
+        check(fs::path(pathA1).filename() == L"level1.fxstack.json" && fs::path(pathA1).parent_path() == root / "scenes",
+              "RetargetNewDocuments moves the destination next to the new scene name");
+        check(sceneA.GetWorld().GetComponent<CameraPostFxComponent>(sA.Camera())->fxStack == gA && resources.fxStacks.IsDirty(gA),
+              "the camera keeps the same GUID and the document stays unsaved");
+        check(!fs::exists(pathA1 + L".meta", ec), "no .meta is written until the document is saved");
+        const LookSession::SaveReport rep = LookSession::SaveDirtyDocuments(ctxA);
+        AssetMeta metaA;
+        check(rep.failed.empty() && AssetDatabase::ReadMeta(pathA1 + L".meta", metaA) && metaA.guid == gA.value,
+              "saving writes the .meta at the new path with the same GUID");
+
+        // 新規シーンでまた適用: Look.fxstack.json の名前は空いているが、同じ GUID になるので使わない
+        Scene sceneB;
+        UndoStack undoB;
+        Selection selB;
+        EngineContext ctxB = ctx;
+        ctxB.scene = &sceneB;
+        undoB.SetFileOpContext(&ctxB);
+        LookSession sB;
+        check(applyNew(sceneB, undoB, selB, ctxB, sB, std::wstring()), "unsaved scene B: Apply with a new fxstack");
+        const AssetID gB = sceneB.GetWorld().GetComponent<CameraPostFxComponent>(sB.Camera())->fxStack;
+        check(gB != gA && fs::path(resources.fxStacks.PathOf(gB)).filename() != L"Look.fxstack.json",
+              "scene B gets a different GUID (the colliding name is skipped)");
+        const LookSession::SaveReport repB = LookSession::SaveDirtyDocuments(ctxB);
+        AssetMeta metaB;
+        check(repB.failed.empty() && AssetDatabase::ReadMeta(resources.fxStacks.PathOf(gB) + L".meta", metaB) && metaB.guid == gB.value
+                  && metaB.guid != metaA.guid, "the two .meta files carry different GUIDs");
+    }
+
+    // ============ 7) グループ割当 ============
+    {
+        Scene scene3;
+        UndoStack undo3;
+        Selection sel3;
+        EngineContext ctx3 = ctx;
+        ctx3.scene = &scene3;
+        undo3.SetFileOpContext(&ctx3);
+        MakeCamera(scene3, true);
+        uint64_t fids[3];
+        for (int i = 0; i < 3; ++i) {
+            GameObject g = scene3.CreateGameObjectTracked("Obj");
+            scene3.GetWorld().ApplyStructuralChanges();
+            fids[i] = scene3.EnsureFileId(g.Id());
+            sel3.ids.push_back(fids[i]);
+        }
+        LookEnv env3 = env;
+        env3.ctx = &ctx3;
+        env3.undo = &undo3;
+        env3.selection = &sel3;
+        LookSession s;
+        s.Update(env3);
+        check(s.SelectedCount() == 3 && s.SelectedInGroup(2) == 0, "3 selected, none in G2");
+        check(s.AssignGroup(2, true) == 3, "AssignGroup changes 3 objects");
+        check(LookSession::CountInGroup(ctx3, 2) == 3 && s.SelectedInGroup(2) == 3, "G2 holds the 3 objects");
+        undo3.Undo(scene3, sel3);
+        check(LookSession::CountInGroup(ctx3, 2) == 0, "one Undo reverts all 3 assignments");
+        undo3.Redo(scene3, sel3);
+        s.AssignGroup(2, false);
+        auto* rg = scene3.FindByFileId(fids[0]).GetComponent<RenderGroupComponent>();
+        check(rg == nullptr, "all-bits-0 through the window removes the component");
+        s.AssignGroup(2, true);
+        scene3.FindByFileId(fids[0]).GetComponent<RenderGroupComponent>()->mask |= 1u << 4; // Inspector 側で G5 も付けた
+        s.AssignGroup(2, false);
+        rg = scene3.FindByFileId(fids[0]).GetComponent<RenderGroupComponent>();
+        check(rg != nullptr && (rg->mask & 0xFFu) == (1u << 4), "other bits keep the component (low 8 bits)");
+    }
+
+    // ============ 8) 複製して自作にする ============
+    {
+        const LookDuplicateResult r = DuplicateShaderToProject(shaders, root.wstring(), "MyTint.surface");
+        check(r.ok && r.newShaderName == "MyTint_Copy.surface" && fs::exists(r.newPath, ec), "duplicate writes <Short>_Copy.surface.hlsl");
+        const LookDuplicateResult r2 = DuplicateShaderToProject(shaders, root.wstring(), "MyTint.surface");
+        check(r2.ok && r2.newShaderName == "MyTint_Copy2.surface", "second duplicate gets a unique name");
+        LookLibrary lib;
+        check(lib.Custom(shaders, LookItemKind::Surface).size() == 3, "custom list includes the copies (index rebuilt)");
+
+        Scene scene4;
+        UndoStack undo4;
+        Selection sel4;
+        EngineContext ctx4 = ctx;
+        ctx4.scene = &scene4;
+        MakeCamera(scene4, true);
+        LookEnv env4 = env;
+        env4.ctx = &ctx4;
+        env4.undo = &undo4;
+        env4.selection = &sel4;
+        LookSession s;
+        s.Update(env4);
+        const int row = s.AddEntry(FxStackKind::Surface, "MyTint.surface", PostInsertionPoint::BeforeTonemap, false);
+        s.EditEntry(row)->properties["_Amp"] = 0.5f;
+        s.ReplaceShader(row, r.newShaderName);
+        const FxStackEntry& e = s.Trial().doc.passes[static_cast<size_t>(row)];
+        check(e.shader == "MyTint_Copy.surface" && std::get<float>(e.properties.at("_Amp")) == 0.5f, "row shader swapped, values kept");
+    }
+
+    AssetDatabase::UninstallKeyResolver(); // db が消えるので、後続のスイートが dangling を踏まないよう外す
+    fs::remove_all(root, ec);
+    if (failCount == 0) {
+        MYE_LOG_INFO("Look self test: ALL PASSED");
+    }
+    return failCount == 0;
+}
+
+} // namespace mye

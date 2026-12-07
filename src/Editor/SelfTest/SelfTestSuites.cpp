@@ -45,6 +45,7 @@
 #include "Editor/Tools/NavEditorSelfTest.h"
 #include "Editor/Tools/PatrolRouteEditSelfTest.h"
 #include "Editor/Undo/UndoSelfTest.h"
+#include "Editor/Windows/Look/LookSelfTest.h"
 #include "Engine/Core/Diagnostics/ProfilerSelfTest.h"
 #include "Engine/Core/Ecs/EcsSelfTest.h"
 #include "Engine/Core/Jobs/JobSystemSelfTest.h"
@@ -163,6 +164,7 @@ const SelfTestSuite kSuites[] = {
     { "ecs", mye::RunEcsSelfTest, SelfTestTier::Fast, "" },
     { "sceneserializer", mye::RunSceneSerializerSelfTest, SelfTestTier::Fast, "" },
     { "undo", mye::RunUndoSelfTest, SelfTestTier::Fast, "" },
+    { "look", mye::RunLookSelfTest, SelfTestTier::Fast, "M109f: ルック窓のセッション (試し / 適用 1 Undo / 保存 / グループ割当 / 複製して自作)" },
     { "render", mye::RunRenderSelfTest, SelfTestTier::Fast, "" },
     { "physics", mye::RunPhysicsSelfTest, SelfTestTier::Full, "" },
     { "ui", mye::RunUISelfTest, SelfTestTier::Fast, "" },

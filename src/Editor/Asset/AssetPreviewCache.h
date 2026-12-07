@@ -49,6 +49,10 @@ public:
     // 生成は次の描画フェーズなので 1 フレーム遅れる (既存サムネイルと同じ)
     ID3D11ShaderResourceView* GetOrRequestMaterial(EngineContext& ctx, const Material& mat,
                                                    PreviewShape shape, uint64_t valueHash);
+    // サーフェスシェーダー (*.surface) を既定値で球に当てたサムネイル (ルック窓の一覧・ライブラリ、M109)。
+    // 元マテリアルは灰色の標準マテリアルで、_BaseColor / _MainTex を持つシェーダーはそれを引き継ぐ。
+    // シェーダーファイルの更新時刻で作り直す。シェーダーが無い / 失敗したときは null (失敗は入力が変わるまで再試行しない)
+    ID3D11ShaderResourceView* GetOrRequestSurfaceSphere(EngineContext& ctx, const std::string& shaderName);
     void OnRenderViews(EngineContext& ctx);
     // デバイス復旧 (M88): RT・専用 RenderSystem・生成済みサムネイルを手放す。サムネイルは要求され次第作り直す
     void ReleaseGpu();
@@ -66,6 +70,7 @@ private:
         bool live = false;   // ファイルを読まず liveMat / liveShape を描く
         Material liveMat;
         PreviewShape liveShape = PreviewShape::Sphere;
+        std::string surfaceShader; // 空でなければ、このサーフェスシェーダーを既定値で球に当てて描く (M109)
     };
 
     // スタンプ照合 + 生成キュー積み。ファイル版とライブ版の共通口

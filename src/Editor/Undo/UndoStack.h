@@ -45,8 +45,11 @@ bool ExecuteAssetFileOp(EngineContext* ctx, const UndoFileOp& op, bool redo);
 //                hash は記録時のアクティブな .mixer.json (情報のみ。適用先は常にランタイム)
 //   Feel       = FeelLibrary の登録済みプリセット (FeelLibrary::GetMutable(hash)、FeelLibrary::ToJson / FromJson)。
 //                Inspector は .feel.json をライブラリ上で直接編集する (M94e)。ディスクへは Save でだけ書く
+//   FxStack    = FxStackLibrary のメモリ上の fxstack 文書 (hash = GUID、before / after = FxStackToJsonText の文字列)。
+//                ルック窓の「適用」が、カメラのエンティティの記録に AttachDocument で添える (M109)。
+//                Undo / Redo は文書を戻して未保存のままにする (保存済みの内容へ戻ったかは判定しない)
 struct UndoDocOp {
-    enum class Kind : uint8_t { None, Controller, Mixer, Feel };
+    enum class Kind : uint8_t { None, Controller, Mixer, Feel, FxStack };
     Kind kind = Kind::None;
     uint64_t hash = 0;
     nlohmann::json before;
@@ -98,6 +101,10 @@ public:
     void BeginRecord(const char* label, const Selection& selBefore);
     void CaptureBefore(Scene& scene, uint64_t fileId); // op 前の状態 (サブツリー丸ごと)
     void CaptureAfter(Scene& scene, uint64_t fileId);  // op 後の状態 (サブツリー丸ごと)
+    // BeginRecord と EndRecord の間で、シーンの編集に文書の before / after を 1 つ添える (M109 ルック窓の適用)。
+    // Undo / Redo はシーンと文書を一緒に戻す。文書だけが変わりシーンが同じでもエントリは積まれる (シーンの状態 ID も進む)。
+    // 記録中でなければ何もしない。1 回の記録に添えられるのは 1 つ
+    void AttachDocument(UndoDocOp op);
     void EndRecord(const Selection& selAfter);          // 変化があればスタックへ積む
     void CancelRecord();
     bool IsRecording() const { return recording_; }
@@ -167,6 +174,7 @@ private:
         uint64_t serial = 0; // push 時に採番される状態 ID (StateSerial 用)
         UndoFileOp fileOp;   // kind != None ならファイル操作エントリ (before/after は空、M51i)
         UndoDocOp docOp;     // kind != None なら文書エントリ (before/after は空、M93f)
+        UndoDocOp attachedDoc; // kind != None ならシーンの編集に添えた文書 (M109。シーン側の before / after も持つ)
     };
 
     static void ApplyStructuralChanges(Scene& scene); // Record 用 (ヘッダに World を持ち込まないため)

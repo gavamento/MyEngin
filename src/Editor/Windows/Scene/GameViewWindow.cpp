@@ -15,6 +15,7 @@
 
 #include "Engine/Renderer/ImGui/ImGuiTheme.h" // themeColor (意味色)
 
+#include "Engine/Engine/Rendering/LookOverride.h"
 #include "imgui.h"
 
 namespace mye {
@@ -37,6 +38,7 @@ void GameViewWindow::OnRenderViews(EngineContext& ctx)
     target.depthSRV = rt_.DepthSRV();       // M42a
     target.dsvReadOnly = rt_.DSVReadOnly();
     target.viewKey = 3; // GameView
+    target.look = look_; // ルック窓の試し (M109f)。null なら従来と同じ
     hasCamera_ = ctx.renderSystem->Render(ctx.scene->GetWorld(), *ctx.device, *ctx.renderPath,
                                           *ctx.shaders, *ctx.resources, target, nullptr,
                                           ctx.particles, ctx.vfx);
@@ -145,13 +147,25 @@ void GameViewWindow::OnImGui(EngineContext& ctx, const Selection& selection)
         }
 
         ImDrawList* dl = ImGui::GetWindowDrawList();
+        float statsOffsetY = 0.0f;
+        if (look_ != nullptr && look_->isTrial) {
+            // 試し中の印 (左上)。押せないバッジで、適用か戻すまで消えない
+            const char* label = Tr(StrId::Look_TrialBadge);
+            const ImVec2 textSize = ImGui::CalcTextSize(label);
+            const ImVec2 pad(8.0f, 3.0f);
+            const ImVec2 p0(imgPos.x + 8.0f, imgPos.y + 6.0f);
+            const ImVec2 p1(p0.x + textSize.x + pad.x * 2.0f, p0.y + textSize.y + pad.y * 2.0f);
+            dl->AddRectFilled(p0, p1, ImGui::ColorConvertFloat4ToU32(themeColor::Warning), 4.0f);
+            dl->AddText(ImVec2(p0.x + pad.x, p0.y + pad.y), ImGui::ColorConvertFloat4ToU32(themeColor::BgApp), label);
+            statsOffsetY = p1.y - p0.y + 4.0f;
+        }
         if (showStats_) {
             const ImGuiIO& io = ImGui::GetIO();
             char buf[128];
             snprintf(buf, sizeof(buf), "%.0f fps  %.2f ms\n%u entities  tick %llu", io.Framerate,
                      1000.0f / io.Framerate, ctx.scene->GetWorld().AliveCount(),
                      static_cast<unsigned long long>(ctx.tickIndex));
-            dl->AddText(ImVec2(imgPos.x + 8, imgPos.y + 6),
+            dl->AddText(ImVec2(imgPos.x + 8, imgPos.y + 6 + statsOffsetY),
                         ImGui::ColorConvertFloat4ToU32(themeColor::Success), buf);
         }
         if (!hasCamera_) {

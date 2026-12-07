@@ -61,6 +61,9 @@
     <Filter Include="Windows\Debug">
       <UniqueIdentifier>{00695B93-7425-B0D3-BE81-00FE988E80CA}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Windows\Look">
+      <UniqueIdentifier>{62BDB4AB-6E9B-23A7-5E97-F5995020D628}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Windows\Project">
       <UniqueIdentifier>{2F35A4AB-FD8C-7F90-539E-3CB29A102AC2}</UniqueIdentifier>
     </Filter>
@@ -507,6 +510,9 @@
     <ClCompile Include="..\src\Editor\Widgets\EditorWidgets.cpp">
       <Filter>Widgets</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\Editor\Widgets\PropertiesWidget.cpp">
+      <Filter>Widgets</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\Editor\Widgets\StatusBar.cpp">
       <Filter>Widgets</Filter>
     </ClCompile>
@@ -572,6 +578,21 @@
     </ClCompile>
     <ClCompile Include="..\src\Editor\Windows\Debug\TimelineWindow.cpp">
       <Filter>Windows\Debug</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Editor\Windows\Look\LookLibrary.cpp">
+      <Filter>Windows\Look</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Editor\Windows\Look\LookLibraryStandard.cpp">
+      <Filter>Windows\Look</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Editor\Windows\Look\LookSelfTest.cpp">
+      <Filter>Windows\Look</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Editor\Windows\Look\LookSession.cpp">
+      <Filter>Windows\Look</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Editor\Windows\Look\LookWindow.cpp">
+      <Filter>Windows\Look</Filter>
     </ClCompile>
     <ClCompile Include="..\src\Editor\Windows\Project\AiChangesWindow.cpp">
       <Filter>Windows\Project</Filter>
@@ -1092,6 +1113,9 @@
     <ClInclude Include="..\src\Editor\Widgets\EditorWidgets.h">
       <Filter>Widgets</Filter>
     </ClInclude>
+    <ClInclude Include="..\src\Editor\Widgets\PropertiesWidget.h">
+      <Filter>Widgets</Filter>
+    </ClInclude>
     <ClInclude Include="..\src\Editor\Widgets\StatusBar.h">
       <Filter>Widgets</Filter>
     </ClInclude>
@@ -1157,6 +1181,18 @@
     </ClInclude>
     <ClInclude Include="..\src\Editor\Windows\Debug\TimelineWindow.h">
       <Filter>Windows\Debug</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Editor\Windows\Look\LookLibrary.h">
+      <Filter>Windows\Look</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Editor\Windows\Look\LookSelfTest.h">
+      <Filter>Windows\Look</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Editor\Windows\Look\LookSession.h">
+      <Filter>Windows\Look</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Editor\Windows\Look\LookWindow.h">
+      <Filter>Windows\Look</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Editor\Windows\Project\AiChangesWindow.h">
       <Filter>Windows\Project</Filter>

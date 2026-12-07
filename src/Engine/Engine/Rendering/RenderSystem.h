@@ -391,6 +391,12 @@ public:
     CameraPostFxComponent LookBaselinePostFx() const;
     // M109: 直近の Render で表面の上書きがしたこと (描画専用。窓の「対象数」と SelfTest が読む)
     const SurfaceOverrideStats& LastSurfaceOverrideStats() const { return surfaceOverrideStats_; }
+    // ビュー別 (viewKey 0..3) の直近の描画の表面の上書き。ルック窓は Game ビュー (3) の値を読む。
+    // Scene ビューのルック表示が後に描いても Game ビューの数字は変わらない
+    const SurfaceOverrideStats& SurfaceOverrideStatsOf(uint32_t viewKey) const
+    {
+        return surfaceOverrideStatsByView_[viewKey < 4 ? viewKey : 0];
+    }
     // M109 sub-03: グループマスクパスの実行回数 (累計) と、直近のマスクに描いたアイテム数 (うちスキン)。SelfTest 用
     uint64_t GroupMaskPassRuns() const { return groupMaskPass_.RunCount(); }
     int LastGroupMaskDrawCount() const { return groupMaskPass_.LastDrawCount(); }
@@ -599,6 +605,7 @@ private:
     std::vector<GroupMaskItem> groupMaskItems_; // フレーム毎に再利用
     uint32_t             lastViewFrameIndex_ = 0;
     SurfaceOverrideStats surfaceOverrideStats_;           // 直近の描画の表面の上書き
+    SurfaceOverrideStats surfaceOverrideStatsByView_[4];  // viewKey 別の直近の値 (ルック窓の対象数。上書きを掛けたビューだけ更新)
     uint32_t             viewLane_ = 0;               // M101: SetViewLane
 };
 

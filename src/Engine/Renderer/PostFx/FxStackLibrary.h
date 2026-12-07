@@ -51,6 +51,11 @@ public:
 
     bool IsDirty(AssetID guid) const;
 
+    // 未保存の文書を捨てる (次の Get がディスクから読み直す)。Reserve しただけでファイルが無いものは台帳から消える。
+    // シーンを「保存せずに切り替える」ときに、前のシーンの未保存の適用が次のシーンの絵に残らないようにするのに使う。
+    // Undo では呼ばない (戻した文書は未保存のままにする)
+    void Discard(AssetID guid);
+
     // 未保存の文書の GUID。値の昇順 (保存の順序を決定的にする)
     std::vector<AssetID> DirtyDocuments() const;
 

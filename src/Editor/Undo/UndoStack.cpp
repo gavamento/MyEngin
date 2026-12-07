@@ -14,6 +14,8 @@
 #include "Engine/Engine/Scene/Prefab.h"
 #include "Engine/Engine/Scene/Scene.h"
 #include "Engine/Engine/Scene/SceneSerializer.h"
+#include "Engine/Renderer/Device/GpuResources.h"        // M109: 文書エントリ (FxStack。RenderResources::fxStacks)
+#include "Engine/Renderer/PostFx/FxStackAsset.h"
 
 namespace mye {
 
@@ -85,6 +87,14 @@ void UndoStack::CaptureAfter(Scene& scene, uint64_t fileId)
     }
 }
 
+void UndoStack::AttachDocument(UndoDocOp op)
+{
+    if (!recording_ || op.kind == UndoDocOp::Kind::None || op.before == op.after) {
+        return;
+    }
+    pending_.attachedDoc = std::move(op);
+}
+
 void UndoStack::EndRecord(const Selection& selAfter)
 {
     if (!recording_) {
@@ -110,7 +120,7 @@ void UndoStack::EndRecord(const Selection& selAfter)
 
     // 実変化が無ければ積まない (フィールドを触っただけで値が変わっていない等)
     if (pending_.createdIds.empty() && pending_.destroyedIds.empty()
-        && pending_.before == pending_.after) {
+        && pending_.before == pending_.after && pending_.attachedDoc.kind == UndoDocOp::Kind::None) {
         return;
     }
 
@@ -243,6 +253,21 @@ bool ExecuteDocOp(EngineContext* ctx, const UndoDocOp& op, bool redo)
         preset->desc = d; // 同一性 (hash / name / path) は保ち、中身だけ戻す
         return true;
     }
+    case UndoDocOp::Kind::FxStack: {
+        if (ctx->resources == nullptr) {
+            MYE_LOG_WARN("[undo] fxstack edit skipped: no render resources");
+            return false;
+        }
+        FxStackAsset restored;
+        std::string err;
+        if (!target.is_string() || !FxStackFromJsonText(target.get<std::string>(), restored, &err)) {
+            MYE_LOG_WARN("[undo] fxstack %016llx: stored JSON could not be read - edit not restored (%s)",
+                         static_cast<unsigned long long>(op.hash), err.c_str());
+            return false;
+        }
+        ctx->resources->fxStacks.SetDocument(AssetID{ op.hash }, std::move(restored)); // 未保存のまま (Discard しない)
+        return true;
+    }
     case UndoDocOp::Kind::None:
         break;
     }
@@ -308,6 +333,9 @@ void UndoStack::Undo(Scene& scene, Selection& sel)
     } else {
         // op が生成したものを破棄してから before を適用 (= op 前の状態へ)
         ApplyStep(scene, sel, e.before, e.createdIds, e.selBefore, e.primaryBefore);
+        if (e.attachedDoc.kind != UndoDocOp::Kind::None) {
+            ExecuteDocOp(fileOpCtx_, e.attachedDoc, /*redo=*/false); // M109: 添えた文書もシーンと一緒に戻す
+        }
     }
     redo_.push_back(std::move(e));
 }
@@ -326,6 +354,9 @@ void UndoStack::Redo(Scene& scene, Selection& sel)
     } else {
         // op が破棄したものを破棄してから after を適用 (= op 後の状態へ)
         ApplyStep(scene, sel, e.after, e.destroyedIds, e.selAfter, e.primaryAfter);
+        if (e.attachedDoc.kind != UndoDocOp::Kind::None) {
+            ExecuteDocOp(fileOpCtx_, e.attachedDoc, /*redo=*/true);
+        }
     }
     undo_.push_back(std::move(e));
 }

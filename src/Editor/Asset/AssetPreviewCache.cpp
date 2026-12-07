@@ -5,6 +5,7 @@
 #include <filesystem>
 
 #include "Engine/Core/Ecs/Components.h"
+#include "Engine/Core/Util/Hash.h"
 #include "Engine/Core/Diagnostics/Log.h"
 #include "Engine/Core/Ecs/World.h"
 #include "Engine/Engine/Loop/EngineLoop.h"
@@ -16,6 +17,7 @@
 #include "Engine/Renderer/Pipeline/FrustumCull.h"
 #include "Engine/Renderer/Device/GpuResources.h"
 #include "Engine/Renderer/Device/GraphicsDevice.h"
+#include "Engine/Renderer/Shader/ShaderManager.h"
 
 namespace fs = std::filesystem;
 using namespace DirectX;
@@ -27,6 +29,7 @@ namespace {
 constexpr int kPreviewSize = AssetPreviewCache::kPreviewSize;
 constexpr int kMaxRendersPerFrame = 2;
 constexpr size_t kMaxCacheEntries = 256; // 128^2 RGBA * 256 = 約 16MB
+constexpr uint32_t kThumbnailDerivedOwner = 4; // サーフェスのサムネイルの派生マテリアルの owner (ビュー 0..3 の外)
 
 // ライブマテリアルプレビューのキャッシュキー (M53)。'<' '>' は Windows のパスに使えない
 // 文字なので、NormalizePathKey が返す実パスと衝突しない
@@ -121,6 +124,22 @@ ID3D11ShaderResourceView* AssetPreviewCache::GetOrRequestMaterial(EngineContext&
     return Touch(ctx, key, stamp, e);
 }
 
+ID3D11ShaderResourceView* AssetPreviewCache::GetOrRequestSurfaceSphere(EngineContext& ctx,
+                                                                       const std::string& shaderName)
+{
+    if (shaderName.empty() || ctx.shaders == nullptr) {
+        return nullptr;
+    }
+    const std::wstring key = L"<surface:" + Utf8ToWide(shaderName) + L">";
+    Entry& e = cache_[key];
+    e.live = true;
+    e.liveShape = PreviewShape::Sphere;
+    e.surfaceShader = shaderName;
+    // シェーダーファイルの更新 (ホットリロード) で作り直す。+1 は「まだ描いていない = 0」と区別するため
+    const uint64_t stamp = FileWriteTime(ctx.shaders->ResolveShaderPath(shaderName)) + 1;
+    return Touch(ctx, key, stamp, e);
+}
+
 void AssetPreviewCache::ReleaseGpu()
 {
     cache_.clear();
@@ -176,7 +195,18 @@ bool AssetPreviewCache::RenderOne(EngineContext& ctx, const std::wstring& path, 
 
     if (isMaterial) {
         AssetID matId;
-        if (entry.live) {
+        if (!entry.surfaceShader.empty()) {
+            // M109: 灰色の標準マテリアルを元に、サーフェスの上書きと同じ派生マテリアルの経路で描く
+            // (owner 4 = どのビューの Sweep にも掛からない専用枠。同じシェーダーは同じ key で使い回す)
+            const AssetID baseId = ctx.resources->materials.Default(*ctx.shaders, ctx.resources->textures);
+            SurfaceOverrideParams params;
+            params.shaderName = entry.surfaceShader;
+            params.inheritBase = true;
+            params.assetsRoot = ctx.assetsRoot;
+            const uint64_t key = HashStr("M109.surfaceThumb") ^ HashStr(entry.surfaceShader);
+            matId = ctx.resources->materials.AcquireDerivedSurface(kThumbnailDerivedOwner, ctx.frameIndex, key,
+                                                                   SurfaceOverrideFingerprint(params), baseId, params);
+        } else if (entry.live) {
             matId = ctx.resources->materials.RegisterAnonymous(kLiveMaterialAssetKey,
                                                                entry.liveMat);
         } else {

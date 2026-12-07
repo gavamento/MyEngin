@@ -30,8 +30,8 @@
 | sub-10 スキンメッシュのサーフェス | OK | 1 | 968e2c0a (M109b) | ホットリロード/復旧後の作り直し確認は sub-09 5b へ |
 | sub-02 描画グループと表面上書きのグループ範囲 | OK | 1 | 987a307b (M109c) | SimSnapshot は v82 据え置き。Inspector 実操作は sub-05 6b へ |
 | sub-04 LookOverride・FxStackLibrary・Scene ビュー注入 | OK | 1 | 2c1a0914 (M109d) | RT 併用確認は sub-09 5c、ポストのサムネ経路は sub-07 4 |
-| sub-03 ポストの物単位 (グループマスク + 合成) | 差し戻し (round 2 実装中) | 1 | | must 2: ジッタ無しビューのしみ出し / 膨張が手前の物に効く |
-| sub-05 ルック窓 | 未着手 | 0 | | 依存 sub-02/03/04 |
+| sub-03 ポストの物単位 (グループマスク + 合成) | OK | 2 | 65d08a32 (M109e) | round 1 REWORK (must 2) → round 2 OK |
+| sub-05 ルック窓 | 差し戻し (round 3 実装中) | 2 | | r1 must 3 (文字列・スライダー・画面確認) → 解消。r2 must 1: 新規 fxstack の GUID 衝突 |
 | sub-06 Game ビューの左右比較 + Scene ビューのルック表示 | 未着手 | 0 | | 依存 sub-05 |
 | sub-07 ポスト共通 CB + 標準ポスト 12 本 | 未着手 | 0 | | 依存 sub-05 |
 | sub-08 標準表面シェーダー 9 本 | 未着手 | 0 | | 依存 sub-05 |
@@ -60,3 +60,4 @@
 - (planner) 台帳の合意から変えた点: ポストの時計は tick ではなく描画通番 (viewFrameIndex/60、サーフェスと同じ)。「選んだ物」は描画グループ経由。番号: TypeId 102 / SimSnapshot v83 / ADR-043 / ABI 変更なし / check_rules 新規則なし
 - (司会 sub-01) selftest-full の modalsynth (transient burst 1 件) / terminalconpty (ConPTY 入出力 3 件) は FAIL。経路外。sub-09 で基点 62993424 と切り分け
 - (ユーザー依頼 2026-12-07) sub-05 完了後、各シェーダーを適用した見た目のスクショを Google Drive に入れる (司会が撮影・アップロード)。sub-05 時点では既存の自作シェーダー + 組み込みポストのみ。標準シェーダー (sub-07/08) は完了後に同じフォルダへ追加する
+- (別件、M109 範囲外) 既存の D3D 警告「Pixel Shader unit expects a Sampler to be set at Slot 8/9」: flow_game、Runtime.exe --warp --frames 8 で 128 件 (ルック有無で同数)。呼び出し元 ForwardPath.cpp:733 / DeferredPath.cpp:1035,1080 のインスタンス run がサンプラーを束ねていない

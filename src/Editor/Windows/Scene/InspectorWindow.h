@@ -246,21 +246,8 @@ private:
     // 「プレビューで見た絵」と「保存した結果」が構造的にずれない (M53)
     std::string MaterialEditToJson(const std::wstring& path) const;
 
-    // M79 sub-04: Properties スキーマ取得 (キャッシュ付き) と自動 UI 描画の共通化。
-    // fxstack (DrawFxStackInspector) とマテリアル (DrawMaterialInspector) の両方から呼ぶ —
-    // 取得は ShaderManager::FetchPropertySchema (M78f の assets 全域索引) 経由にしてあり、
-    // 旧 fxstack 実装が ShaderDirs() 直下しか見ていなかった不具合も合わせて直る (spec §2)。
-    // M79d-fix (review-1 #5): cache は PropertySchemaCache (ファイル更新時刻で無効化)
-    const PropertyParseResult& GetOrFetchPropertySchema(
-        EngineContext& ctx, const std::string& shaderName, PropertySchemaCache& cache);
-    // Properties スキーマに沿ったウィジェット一式を描画し、変更を values へ書き戻す。
-    // texAssetEncode: Tex2D でアセットを選んだときに values へ書く文字列を作る
-    // (fxstack は 16 進 GUID 文字列、マテリアルは Material.texture 等と同じ 10 進 GUID 文字列。
-    // 規約が違うので呼び出し側が注入する。spec §4.2)
-    void DrawPropertiesEditor(EngineContext& ctx, const PropertyParseResult& schema,
-                              std::unordered_map<std::string, PropValue>& values,
-                              const char* idScope,
-                              const std::function<std::string(uint64_t)>& texAssetEncode);
+    // Properties スキーマ取得とウィジェット描画は Editor/Widgets/PropertiesWidget.h の共有関数
+    // (GetOrFetchPropertySchema / DrawPropertiesEditor。ルック窓と共用)
 
     // マテリアルのライブプレビュー (M53)。エディタ UI 状態 — シリアライズもハッシュもしない。
     // matEdit_ から組んだ Material は JSON 本文のハッシュが変わったときだけ作り直す
@@ -303,6 +290,8 @@ private:
     // アセット編集は UndoStack 対象外 (マテリアル / サウンドと同じ規約)
     struct FxStackEditState {
         bool        valid        = false;
+        uint64_t    guid         = 0;     // FxStackLibrary の GUID (0 = 台帳に無い。ファイルから直接読んだ)
+        uint64_t    revision     = 0;     // 編集の写しを作った時点の台帳の版 (違えば読み直す。M109)
         int         selectedPass = 0;     // 選択中パス (Inspector で展開表示する)
         std::string saveStatus;           // 最後の保存結果メッセージ (表示後クリア)
         // M78c round 2: シェーダ名 → ParseProperties 結果のキャッシュ
@@ -312,7 +301,8 @@ private:
     };
     mye::FxStackAsset fxstackEdit_;
     FxStackEditState  fxstackEditState_;
-    void LoadFxStackEdit(const std::wstring& path);
+    // 編集の写しを FxStackLibrary の文書 (ルック窓の未保存の適用を含む) から作る。台帳が扱えないパスはファイルから読む
+    void LoadFxStackEdit(EngineContext& ctx, const std::wstring& path);
     void DrawFxStackInspector(EngineContext& ctx, const std::wstring& path);
 
     // 回転編集中のオイラー角キャッシュ (quat→euler→quat の往復ドリフト防止)

@@ -106,6 +106,8 @@ std::wstring PickBrowserExe(void* ownerHwnd)
 
 } // namespace
 
+
+
 void EditorApp::OnStart(EngineContext& ctx)
 {
     ctx.shaders->Load("forward_lit");
@@ -126,6 +128,7 @@ void EditorApp::OnStart(EngineContext& ctx)
                     { "Scene", &sceneView_.open },
                     { "Scene 2D", &sceneView_.mode2d },
                     { "Game", &gameView_.open },
+                    { "Look", &lookWindow_.open },
                     { "Assets", &assetBrowser_.open },
                     { "Animation", &animation_.open },
                     { "Animator", &animatorController_.open },
@@ -1057,6 +1060,27 @@ void EditorApp::OnImGui(EngineContext& ctx)
     sceneView_.SetTilePalette(&tilePalette_);
     sceneView_.OnImGui(ctx, selection_, undo_, settings_);
     gameView_.OnImGui(ctx, selection_);
+    {
+        // M109f: ルック窓。試しは Game ビューにだけ渡す (窓を閉じている間・アクタ編集中は渡さない = 描かない)
+        LookWindowEnv lookEnv;
+        lookEnv.ctx = &ctx;
+        lookEnv.undo = &undo_;
+        lookEnv.selection = &selection_;
+        lookEnv.preview = &preview_;
+        lookEnv.toasts = &toasts_;
+        lookEnv.scenePath = scenePath_;
+        lookEnv.playing = playMode_.InPlayMode();
+        lookEnv.actorEdit = actorEdit_ != nullptr;
+        lookEnv.gameViewOpen = gameView_.open;
+        lookEnv.openGameView = [this]() { gameView_.open = true; };
+        lookEnv.saveScene = [this, &ctx]() { SaveCurrentScene(ctx); };
+        lookEnv.openInEditor = [this, &ctx](const std::wstring& path) {
+            OpenScriptInIde(ctx, settings_.externalEditorCmd, vsLauncher_, path, 1);
+        };
+        lookWindow_.Update(lookEnv);
+        lookWindow_.OnImGui(lookEnv);
+        gameView_.SetLook((lookWindow_.open && !lookEnv.actorEdit) ? lookWindow_.Session().RenderOverride() : nullptr);
+    }
     particleSettings_.OnImGui(ctx, settings_);
     profiler_.OnImGui(ctx, settings_, toasts_, selection_);
     // M94i: カメラの揺れを切る個人設定は窓の開閉に関係なく毎フレーム写す (描画だけに効く)
@@ -1478,6 +1502,7 @@ void EditorApp::OnImGui(EngineContext& ctx)
         RequestGuardedAction(ctx, PendingAction::UpdateAndRestart); // 未保存なら先に保存の確認
     }
     DrawSaveConfirmModal(ctx);
+    DrawLookConfirmModal(ctx);
     DrawExternalSceneChangeModal(ctx);
     PollReloadToasts(ctx);
     UpdateWindowTitle(ctx);
@@ -2033,6 +2058,7 @@ void EditorApp::DrawMainMenuBar(EngineContext& ctx)
         ImGui::MenuItem(Tr(StrId::Win_Diff), nullptr, &sourceControl_.diffOpen);
         ImGui::MenuItem(Tr(StrId::Win_AiChanges), nullptr, &aiChanges_.open);
         ImGui::MenuItem(Tr(StrId::Win_Browser), nullptr, &browser_.open);
+        ImGui::MenuItem(Tr(StrId::Win_Look), nullptr, &lookWindow_.open);
         ImGui::MenuItem(Tr(StrId::Win_Terminal), nullptr, &terminal_.open);
         ImGui::MenuItem(Tr(StrId::Win_ParticleSettings), nullptr, &particleSettings_.open);
         ImGui::MenuItem(Tr(StrId::Win_SoundGenerator), nullptr, &soundGen_.open);
@@ -2131,6 +2157,21 @@ void EditorApp::SaveCurrentScene(EngineContext& ctx)
     if (actorEdit_) {
         SaveActorEdit(ctx);
         return;
+    }
+    // ルックの fxstack 文書 (未保存の適用・新規) はシーンと一緒に書く。1 つでも失敗したらシーンも書かない
+    // (シーンだけ新しい参照を持ってファイルが無い状態を作らない)
+    {
+        const LookSession::SaveReport report = LookSession::SaveDirtyDocuments(ctx);
+        for (const std::wstring& path : report.saved) {
+            NoteFileSaved(path);
+            scmhint::Changed(path);
+            scmhint::Changed(path + L".meta");
+        }
+        if (!report.failed.empty()) {
+            toasts_.Notify(LogLevel::Error, std::string(Tr(StrId::Look_SaveFailed)) + " "
+                                                + WideToUtf8(std::filesystem::path(report.failed.front()).filename().wstring()));
+            return;
+        }
     }
     std::filesystem::create_directories(std::filesystem::path(scenePath_).parent_path());
     if (SceneSerializer::SaveToFile(*ctx.scene, scenePath_)) {
@@ -2479,8 +2520,10 @@ void EditorApp::SaveSceneAs(EngineContext& ctx)
     ofn.lpstrInitialDir = initialDir.c_str();
     ofn.Flags = OFN_OVERWRITEPROMPT;
     if (GetSaveFileNameW(&ofn)) {
+        const std::wstring oldScenePath = scenePath_;
         scenePath_ = path;
         ctx.reloadHub->SetActiveScenePath(scenePath_);
+        lookWindow_.Session().RetargetNewDocuments(oldScenePath, scenePath_); // まだ無い新規 fxstack は新しい名前の隣へ
         SaveCurrentScene(ctx);
     }
 }
@@ -2520,6 +2563,8 @@ bool EditorApp::LoadSceneFromPath(EngineContext& ctx, const std::wstring& path)
     }
     selection_.Clear();
     undo_.ClearAll();
+    LookSession::DiscardDirtyDocuments(ctx); // 保存しなかった fxstack の適用は新しいシーンへ持ち込まない
+    lookWindow_.Session().Reset();
     if (playMode_.InPlayMode()) {
         // Play 中の切替: 旧シーンのスクリプトが握っていた音とコンピュートバッファを回収する
         ReleasePlaySessionEngineState(ctx.audio, ctx.computeAbi, ctx.computeService);
@@ -2542,6 +2587,12 @@ void EditorApp::RequestGuardedAction(EngineContext& ctx, PendingAction action)
         toasts_.Notify(LogLevel::Warn, Tr(StrId::SceneSwitch_BlockedPlaying));
         return;
     }
+    // 未適用のルックの試しがあれば先に聞く (適用 → シーンが dirty になり、次の保存確認へ進む)
+    if (!playMode_.InPlayMode() && actorEdit_ == nullptr && lookWindow_.Session().HasChanges()) {
+        lookPendingAction_ = action;
+        openLookConfirm_ = true;
+        return;
+    }
     if (!IsSceneDirty()) {
         ExecuteAction(ctx, action);
         return;
@@ -2550,12 +2601,53 @@ void EditorApp::RequestGuardedAction(EngineContext& ctx, PendingAction action)
     openSaveConfirm_ = true;
 }
 
+void EditorApp::DrawLookConfirmModal(EngineContext& ctx)
+{
+    if (openLookConfirm_) {
+        openLookConfirm_ = false;
+        ImGui::OpenPopup(Tr(StrId::Look_ConfirmTitle));
+    }
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f),
+                            ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal(Tr(StrId::Look_ConfirmTitle), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        return;
+    }
+    ImGui::TextUnformatted(Tr(StrId::Look_ConfirmBody));
+    ImGui::Spacing();
+    const PendingAction action = lookPendingAction_;
+    if (ImGui::Button(Tr(StrId::Look_Apply), ImVec2(110, 0))) {
+        lookPendingAction_ = PendingAction::None;
+        ImGui::CloseCurrentPopup();
+        if (lookWindow_.Session().Apply() == LookApplyResult::Ok) {
+            RequestGuardedAction(ctx, action); // 適用でシーンが dirty になったので、次は保存の確認
+        } else {
+            toasts_.Notify(LogLevel::Warn, Tr(StrId::Look_ApplyFailed));
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(Tr(StrId::Look_Discard), ImVec2(110, 0))) {
+        lookPendingAction_ = PendingAction::None;
+        ImGui::CloseCurrentPopup();
+        lookWindow_.Session().Revert();
+        RequestGuardedAction(ctx, action);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(Tr(StrId::Common_Cancel), ImVec2(110, 0))) {
+        lookPendingAction_ = PendingAction::None;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
 void EditorApp::ExecuteAction(EngineContext& ctx, PendingAction action)
 {
     switch (action) {
     case PendingAction::NewScene:
         selection_.Clear();
         undo_.ClearAll();
+        LookSession::DiscardDirtyDocuments(ctx);
+        lookWindow_.Session().Reset();
         ctx.scene->Clear();
         if (playMode_.InPlayMode()) {
             ReleasePlaySessionEngineState(ctx.audio, ctx.computeAbi, ctx.computeService); // LoadSceneFromPath と同じ

@@ -98,6 +98,14 @@ bool LoadFxStack(const std::wstring& path, FxStackAsset& out, std::string* error
 // *.fxstack.json へ書き出す。ok=false のとき errorMsg に理由を書く (null 可)
 bool SaveFxStack(const std::wstring& path, const FxStackAsset& asset, std::string* errorMsg = nullptr);
 
+// 文書と JSON 文字列の相互変換 (ファイルに書く / 読むのと同じ形式)。エディタの Undo が文書を丸ごと持つのに使う。
+// FxStackFromJsonText は LoadFxStack と同じ検証・id の振り直しをする
+std::string FxStackToJsonText(const FxStackAsset& asset);
+bool FxStackFromJsonText(const std::string& text, FxStackAsset& out, std::string* errorMsg = nullptr);
+
+// 2 つの行が保存形式の値として同じか (valid は読み込みの結果なので見ない)
+bool FxStackEntryEquals(const FxStackEntry& a, const FxStackEntry& b);
+
 // FxStackEntry.insertion と JSON 文字列の相互変換
 const char*        InsertionToString(PostInsertionPoint ip);
 const char*        SurfaceScopeToString(SurfaceScope scope); // Unknown は "all"
