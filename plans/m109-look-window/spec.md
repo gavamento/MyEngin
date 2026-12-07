@@ -184,6 +184,7 @@
 - ルック対象カメラが無いときは ON でも何も足さない
 - ピッキング・ギズモは元の形と位置 (歪み系のポストを出しているとクリック位置と見た目がずれうる — ツールチップで注意)
 - Scene ビューのルック表示はスクリプトの上書き (`CameraFxState`) を読むだけで消さない (§2)
+- ルック表示中の Scene ビューでは、TAA (ジッタ込み)・フロクセル・SSAO・SSR の有効判定もルック対象カメラの CameraPostFx に従う (ルックを表示 OFF のときは従来どおりグローバル設定。Scene ビューはもともとグローバル設定の TAA で描いているので、ジッタが Scene ビューに出ること自体は新しくない)。履歴は Scene ビュー自身の viewKey 2 の枠
 
 ### 4.2 データ・保存形式・互換性
 
@@ -315,7 +316,7 @@ C++ 側の構造体を正本にし、SelfTest がリフレクションのオフ�
 6. 表面の上書きのグループ範囲が効く — SelfTest
 7. ポストの物単位: グループの画素だけに効き、他の物に隠れた部分には効かず、`maskDilatePx` で縁が広がり、スキンメッシュも対象になり、TAA 有効で 2 フレーム続けてもマスクの縁が揺れない — SelfTest (WARP)
 8. グループ付きパスが無いビューではグループマスクパスが走らない — SelfTest (パス実行数) + 4.
-9. `LookOverride`: null で従来と同一、非 null で試しの CameraPostFx / fxstack が使われる。cameraOverride のビュー (Scene ビュー) は look が非 null のときだけルックを注入し、null なら従来どおり注入しない (`ProjectFxStackPolicy` の新しい規則)。viewKey 0 には効かない。試し・Scene ビューのルック表示はスクリプトの上書き (`CameraFxState`) を消さない — SelfTest
+9. `LookOverride`: null で従来と同一、非 null で試しの CameraPostFx / fxstack が使われる。cameraOverride のビュー (Scene ビュー) は look が非 null のときだけルックを注入し、null なら従来どおり注入しない (`ProjectFxStackPolicy` の新しい規則)。cameraOverride の viewKey 0 では look を無視する。cameraOverride でない viewKey 0 は look の CameraPostFx とポストを受けるが、表面の上書きは掛けない (sub-01 の確定どおり)。試し・Scene ビューのルック表示はスクリプトの上書き (`CameraFxState`) を消さない — SelfTest
 10. `FxStackLibrary`: 未保存の文書が描画に使われ、未保存でなければディスクの更新を取り込み、未保存ならディスクの更新で上書きしない — SelfTest
 11. ルック窓に 3 区分が並び、付け外し・パラメータ・範囲・挿入点・追加 (ライブラリ)・削除・並べ替え・グループ割当ができる — 窓のモデルの SelfTest + 一時プローブの `--screenshot` (窓を開いた状態)
 12. 試し → 適用 → Undo 1 回で CameraPostFx と fxstack 文書の両方が戻る → Redo。戻す。保存でシーンと fxstack (新規なら作成) が書かれる。未保存表示が立つ / 消える。未適用で閉じると確認が出る。Play 中は適用・保存が無効 — SelfTest (ルックのセッション層をヘッドレスで) + 手動確認手順 (docs/test_checklists.md)
@@ -404,4 +405,5 @@ C++ 側の構造体を正本にし、SelfTest がリフレクションのオフ�
 - 2026-12-07 (ユーザー回答 #0): 状態を「確定」に
 - 2026-12-07 (coder SELF_EVAL sub-01 round 1): (1) sub-01 の「viewKey 0 は文書なし」を訂正。viewKey 0 はポスト用には従来どおり文書を読み、表面の上書きだけ掛けない (字義どおりだと既存のポスト挙動が変わる = 仕様の誤り)。(2) §4.2 に未知 version の扱い (WARN で継続) と負の boundsPadding (無効行) を追記。(3) fxstack は `enablePostFx = false` (HDR 無し) のビューでも読まれるようになった (表面の上書きは HDR 配管と無関係に効くべきなので妥当)
 - 2026-12-07 (coder SELF_EVAL sub-02 round 1): RenderGroup の `mask` を uint32_t に (UInt8 の欄型が無いため)。SimSnapshot を上げない (実測と読み込み側の型 ID 検査が根拠)。mask 0 の扱い (窓は外す / Inspector は残す) を §4.2 に明記。番号の行・受け入れ条件 5・sub-02 の件名を直した
+- 2026-12-07 (coder SELF_EVAL sub-04 round 1): (1) 受け入れ条件 9 の「viewKey 0 には効かない」を「cameraOverride の viewKey 0 では無視。cameraOverride でない viewKey 0 は CameraPostFx とポストを受け、表面の上書きは掛けない」に精密化 (sub-01 で viewKey 0 がポスト用に文書を読む挙動を残した結果と整合させた)。(2) §4.1 Scene ビュー節に、ルック表示中は TAA・フロクセル・SSAO・SSR もカメラの CameraPostFx に従うことを明記。(3) `LookOverride` に `fxRevision` を追加 (試しの文書の中身が変わったら呼び出し側が進める契約)、`FxStackLibrary` の置き場所は Renderer 層 (`RenderResources::fxStacks` が所有。D3D 型なし)。(4) sub-05 に対象数の出所 (viewKey 別) と Undo 後の未保存の扱い、sub-07 にポストのサムネイルの描画経路の注意、sub-09 に RT 併用の確認を追記
 - 2026-12-07 (coder SELF_EVAL sub-10 round 1): §4.1 スキン節に、スキン版のキャッシュを別ファイルにすること、予約 semantic の違反をどこで検出するかを追記 (どちらも実装の詳細を仕様へ写しただけで、挙動は変わらない)

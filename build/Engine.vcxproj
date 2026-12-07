@@ -405,6 +405,7 @@
     <ClCompile Include="..\src\Engine\Renderer\Pipeline\RenderQueue.cpp" />
     <ClCompile Include="..\src\Engine\Renderer\Pipeline\RenderSelfTest.cpp" />
     <ClCompile Include="..\src\Engine\Renderer\PostFx\FxStackAsset.cpp" />
+    <ClCompile Include="..\src\Engine\Renderer\PostFx\FxStackLibrary.cpp" />
     <ClCompile Include="..\src\Engine\Renderer\PostFx\FxStackSelfTest.cpp" />
     <ClCompile Include="..\src\Engine\Renderer\PostFx\PostProcess.cpp" />
     <ClCompile Include="..\src\Engine\Renderer\PostFx\ProjectEffectRunner.cpp" />
@@ -680,6 +681,7 @@
     <ClInclude Include="..\src\Engine\Engine\Rendering\DistanceCull.h" />
     <ClInclude Include="..\src\Engine\Engine\Rendering\DistanceCullSelfTest.h" />
     <ClInclude Include="..\src\Engine\Engine\Rendering\LightSelection.h" />
+    <ClInclude Include="..\src\Engine\Engine\Rendering\LookOverride.h" />
     <ClInclude Include="..\src\Engine\Engine\Rendering\ProbeBaker.h" />
     <ClInclude Include="..\src\Engine\Engine\Rendering\RenderPathSetting.h" />
     <ClInclude Include="..\src\Engine\Engine\Rendering\RenderStatsDump.h" />
@@ -837,6 +839,7 @@
     <ClInclude Include="..\src\Engine\Renderer\Pipeline\RenderTypes.h" />
     <ClInclude Include="..\src\Engine\Renderer\PostFx\CameraFxState.h" />
     <ClInclude Include="..\src\Engine\Renderer\PostFx\FxStackAsset.h" />
+    <ClInclude Include="..\src\Engine\Renderer\PostFx\FxStackLibrary.h" />
     <ClInclude Include="..\src\Engine\Renderer\PostFx\FxStackSelfTest.h" />
     <ClInclude Include="..\src\Engine\Renderer\PostFx\PostFxMath.h" />
     <ClInclude Include="..\src\Engine\Renderer\PostFx\PostProcess.h" />

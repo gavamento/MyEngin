@@ -21,6 +21,7 @@
 // RtTypes.h は <cstdint> と <DirectXMath.h> しか引かない (どちらも上で取り込み済み)
 #include "Engine/Renderer/RayTracing/RtTypes.h"
 #include "Engine/Renderer/Mesh/Skeleton.h"
+#include "Engine/Renderer/PostFx/FxStackLibrary.h" // M109: fxstack 文書の台帳 (RenderResources::fxStacks)
 #include "Engine/Renderer/Shader/ProjectShaderProperties.h" // PropValue (M109: 表面の上書きの Properties)
 
 namespace mye {
@@ -532,6 +533,7 @@ struct RenderResources {
     TextureLibrary textures;
     MaterialLibrary materials;
     SkinnedModelLibrary skinnedModels; // スケルトン + クリップ (M18)
+    FxStackLibrary fxStacks;           // M109: fxstack 文書 (未保存の適用中の文書もここ。GPU を持たない)
 
     void Init(GraphicsDevice& device)
     {

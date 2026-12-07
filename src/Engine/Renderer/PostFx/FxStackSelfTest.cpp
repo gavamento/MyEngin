@@ -5,6 +5,7 @@
 #include "Engine/Renderer/PostFx/FxStackSelfTest.h"
 
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -13,7 +14,10 @@
 #include <variant>
 
 #include "Engine/Core/Diagnostics/Log.h"
+#include "Engine/Core/Ecs/Components.h"
 #include "Engine/Renderer/PostFx/FxStackAsset.h"
+#include "Engine/Renderer/PostFx/FxStackLibrary.h"
+#include "Engine/Renderer/PostFx/PostProcess.h"
 #include "Engine/Renderer/PostFx/ProjectFxStackPolicy.h"
 
 namespace mye {
@@ -376,8 +380,11 @@ void TestProjectFxStackInjectionPolicy()
 {
     MYE_LOG_INFO("[selftest] FxStack: CameraOverride Post+Compute injection policy");
 
-    FX_CHECK(ShouldInjectProjectFxStack(false));
-    FX_CHECK(!ShouldInjectProjectFxStack(true));
+    // 真理値表 (cameraOverrideActive, lookRequested)。M109: ルックを要求したビューだけ CameraOverride でも注入する
+    FX_CHECK(ShouldInjectProjectFxStack(false, false));
+    FX_CHECK(ShouldInjectProjectFxStack(false, true));
+    FX_CHECK(!ShouldInjectProjectFxStack(true, false)); // 既定の Scene ビュー (エディタ視界は不変)
+    FX_CHECK(ShouldInjectProjectFxStack(true, true));   // 「ルックを表示」を ON にした Scene ビュー
 }
 
 // ---------------------------------------------------------------------------
@@ -388,16 +395,22 @@ void TestEffectiveFxStack()
     MYE_LOG_INFO("[selftest] FxStack: EffectiveFxStack");
 
     const AssetID fx{ 0x1234 };
+    // 引数: (cameraOverrideActive, lookRequested, hasCameraPostFx, fxStack, pathResolvable)
     // 通常: Game View のカメラが解決できる fxStack を持つ
-    FX_CHECK(EffectiveFxStack(false, true, fx, true) == fx);
-    // Scene View (CameraOverride) は常に null
-    FX_CHECK(EffectiveFxStack(true, true, fx, true).IsNull());
-    // CameraPostFx の無いカメラ (カメラ無しも同じ扱い)
-    FX_CHECK(EffectiveFxStack(false, false, fx, true).IsNull());
+    FX_CHECK(EffectiveFxStack(false, false, true, fx, true) == fx);
+    FX_CHECK(EffectiveFxStack(false, true, true, fx, true) == fx);
+    // Scene View (CameraOverride) は look を要求しない限り null
+    FX_CHECK(EffectiveFxStack(true, false, true, fx, true).IsNull());
+    // look を要求した Scene View はカメラの適用中の fxStack を使う
+    FX_CHECK(EffectiveFxStack(true, true, true, fx, true) == fx);
+    // CameraPostFx の無いカメラ (カメラ無しも同じ扱い)。look を要求しても同じ
+    FX_CHECK(EffectiveFxStack(false, false, false, fx, true).IsNull());
+    FX_CHECK(EffectiveFxStack(true, true, false, fx, true).IsNull());
     // fxStack 未設定
-    FX_CHECK(EffectiveFxStack(false, true, AssetID{}, false).IsNull());
+    FX_CHECK(EffectiveFxStack(false, false, true, AssetID{}, false).IsNull());
     // GUID がパスに解決できない (アセット削除後など)
-    FX_CHECK(EffectiveFxStack(false, true, fx, false).IsNull());
+    FX_CHECK(EffectiveFxStack(false, false, true, fx, false).IsNull());
+    FX_CHECK(EffectiveFxStack(true, true, true, fx, false).IsNull());
 }
 
 // ---------------------------------------------------------------------------
@@ -666,6 +679,174 @@ void TestUniqueIds()
     }
 }
 
+// ---------------------------------------------------------------------------
+// テスト 17: FxStackLibrary (M109 sub-04)。未保存の文書 / ディスクの書き換えの拾い方 / 保存 / 予約
+// ---------------------------------------------------------------------------
+FxStackAsset MakeDoc(int passCount)
+{
+    FxStackAsset doc;
+    for (int i = 0; i < passCount; ++i) {
+        FxStackEntry e;
+        e.kind = FxStackKind::Post;
+        e.shader = "A.post";
+        e.id = "p" + std::to_string(i);
+        doc.passes.push_back(e);
+    }
+    return doc;
+}
+
+// ファイルの更新時刻を now + seconds にする (書き換えを確実に更新時刻の変化として見せる)
+void TouchFile(const std::wstring& path, int seconds)
+{
+    std::error_code ec;
+    std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now() + std::chrono::seconds(seconds), ec);
+}
+
+void TestFxStackLibrary()
+{
+    MYE_LOG_INFO("[selftest] FxStack: FxStackLibrary");
+
+    namespace fs = std::filesystem;
+    const std::wstring tmp = fs::temp_directory_path().wstring() + L"\\mye_fxstack_test_library.fxstack.json";
+    const std::wstring tmpNew = fs::temp_directory_path().wstring() + L"\\mye_fxstack_test_library_new.fxstack.json";
+    { std::error_code ec_; fs::remove(tmp, ec_); fs::remove(tmpNew, ec_); }
+
+    FxStackLibrary lib;
+    const AssetID g{ 0xB001 };
+    const AssetID n{ 0xB002 };
+
+    // 台帳が知らない GUID / null
+    FX_CHECK(!lib.Has(AssetID{}));
+    FX_CHECK(lib.Get(AssetID{}).doc == nullptr);
+    FX_CHECK(!lib.IsDirty(AssetID{ 0xDEAD }));
+    FX_CHECK(!lib.Reserve(AssetID{}, tmp));
+    FX_CHECK(!lib.Reserve(g, std::wstring()));
+
+    // 予約 = 空の未保存文書。ファイルはまだ無い
+    FX_CHECK(lib.Reserve(g, tmp));
+    FX_CHECK(lib.Has(g) && lib.IsDirty(g));
+    FX_CHECK(lib.PathOf(g) == tmp);
+    {
+        const FxStackLibrary::Snapshot s = lib.Get(g);
+        FX_CHECK(s.doc != nullptr && s.doc->passes.empty());
+    }
+    FX_CHECK(!fs::exists(tmp));
+    FX_CHECK(lib.Save(g)); // 書き先 = 予約したパス
+    FX_CHECK(fs::exists(tmp) && !lib.IsDirty(g));
+    const uint64_t revAfterSave = lib.Get(g).revision;
+    FX_CHECK(lib.Get(g).revision == revAfterSave); // 自分の書き込みを読み直さない
+
+    // 未保存でなければ、ディスクの書き換えを次の Get が拾う
+    FX_CHECK(SaveFxStack(tmp, MakeDoc(2)));
+    TouchFile(tmp, 10);
+    {
+        const FxStackLibrary::Snapshot s = lib.Get(g);
+        FX_CHECK(s.doc != nullptr && s.doc->passes.size() == 2);
+        FX_CHECK(s.revision > revAfterSave);
+        FX_CHECK(lib.Get(g).revision == s.revision); // 更新時刻が同じなら読み直さない
+    }
+
+    // 未保存の文書は、ディスクの書き換えで上書きしない
+    lib.SetDocument(g, MakeDoc(3));
+    FX_CHECK(lib.IsDirty(g));
+    FX_CHECK(SaveFxStack(tmp, MakeDoc(1)));
+    TouchFile(tmp, 20);
+    const uint64_t dirtyRev = lib.Get(g).revision;
+    {
+        const FxStackLibrary::Snapshot s = lib.Get(g);
+        FX_CHECK(s.doc != nullptr && s.doc->passes.size() == 3);
+        FX_CHECK(s.revision == dirtyRev);
+    }
+    {
+        const std::vector<AssetID> dirty = lib.DirtyDocuments();
+        FX_CHECK(dirty.size() == 1 && dirty[0] == g);
+    }
+
+    // Save: ディスクが文書の中身になり、未保存が消え、読み直しも起きない
+    FX_CHECK(lib.Save(g));
+    FX_CHECK(!lib.IsDirty(g));
+    {
+        FxStackAsset onDisk;
+        FX_CHECK(LoadFxStack(tmp, onDisk) && onDisk.passes.size() == 3);
+        const FxStackLibrary::Snapshot s = lib.Get(g);
+        FX_CHECK(s.doc != nullptr && s.doc->passes.size() == 3 && s.revision == dirtyRev);
+    }
+
+    // MarkSaved: 別の経路 (Inspector) がファイルを書いた後に未保存だけを消す。文書は変えない
+    lib.SetDocument(g, MakeDoc(4));
+    const uint64_t markRev = lib.Get(g).revision;
+    FX_CHECK(SaveFxStack(tmp, MakeDoc(4)));
+    lib.MarkSaved(g);
+    FX_CHECK(!lib.IsDirty(g));
+    {
+        const FxStackLibrary::Snapshot s = lib.Get(g);
+        FX_CHECK(s.doc != nullptr && s.doc->passes.size() == 4 && s.revision == markRev);
+    }
+
+    // 別の GUID の新規予約。DirtyDocuments は GUID の昇順
+    FX_CHECK(lib.Reserve(n, tmpNew));
+    lib.SetDocument(g, MakeDoc(1));
+    {
+        const std::vector<AssetID> dirty = lib.DirtyDocuments();
+        FX_CHECK(dirty.size() == 2 && dirty[0] == g && dirty[1] == n);
+    }
+    FX_CHECK(!fs::exists(tmpNew));
+    FX_CHECK(lib.Save(n) && fs::exists(tmpNew));
+    FX_CHECK(lib.DirtyDocuments().size() == 1);
+
+    // 保存できないときは未保存のまま
+    FX_CHECK(!lib.Save(AssetID{ 0xDEAD }));
+    FX_CHECK(lib.IsDirty(g));
+
+    { std::error_code ec_; fs::remove(tmp, ec_); fs::remove(tmpNew, ec_); }
+}
+
+// ---------------------------------------------------------------------------
+// テスト 18: CameraPostFxFromSettings は MergeCameraPostFx の逆向き (M109 sub-04)
+// ---------------------------------------------------------------------------
+void TestCameraPostFxFromSettings()
+{
+    MYE_LOG_INFO("[selftest] FxStack: CameraPostFxFromSettings");
+
+    PostProcess::Settings s;
+    s.exposure = 1.7f;
+    s.tonemap = 2;
+    s.bloom = false;
+    s.bloomThreshold = 0.8f;
+    s.bloomIntensity = 0.3f;
+    s.fxaa = false;
+    s.chromAberration = 0.02f;
+    s.vignetteIntensity = 0.4f;
+    s.vignetteRadius = 0.6f;
+    s.saturation = 0.3f;
+    s.contrast = 1.2f;
+    s.colorFilter = { 0.9f, 0.8f, 0.7f, 1.0f };
+    s.godrayIntensity = 0.5f;
+    s.lutIntensity = 0.25f;
+    s.autoExposure = 1;
+    s.aeSpeed = 2.0f;
+    s.dofMaxRadius = 5.0f;
+    s.motionBlurIntensity = 0.5f;
+    s.taaOn = 1;
+    s.taaFeedback = 0.8f;
+
+    const CameraPostFxComponent c = CameraPostFxFromSettings(s);
+    const PostProcess::Settings m = MergeCameraPostFx(s, c);
+    FX_CHECK(m.exposure == s.exposure && m.tonemap == s.tonemap && m.bloom == s.bloom);
+    FX_CHECK(m.bloomThreshold == s.bloomThreshold && m.bloomIntensity == s.bloomIntensity && m.fxaa == s.fxaa);
+    FX_CHECK(m.chromAberration == s.chromAberration && m.vignetteIntensity == s.vignetteIntensity
+             && m.vignetteRadius == s.vignetteRadius);
+    FX_CHECK(m.saturation == s.saturation && m.contrast == s.contrast);
+    FX_CHECK(m.colorFilter.x == s.colorFilter.x && m.colorFilter.y == s.colorFilter.y && m.colorFilter.z == s.colorFilter.z);
+    FX_CHECK(m.godrayIntensity == s.godrayIntensity && m.lutIntensity == s.lutIntensity);
+    FX_CHECK(m.autoExposure == s.autoExposure && m.aeSpeed == s.aeSpeed);
+    FX_CHECK(m.dofMaxRadius == s.dofMaxRadius && m.motionBlurIntensity == s.motionBlurIntensity);
+    FX_CHECK(m.taaOn == s.taaOn && m.taaFeedback == s.taaFeedback);
+    // 既定のグローバル設定からは、既定の CameraPostFx と同じ組み込みポストの値になる
+    const CameraPostFxComponent d = CameraPostFxFromSettings(PostProcess::Settings{});
+    FX_CHECK(d.exposure == 1.0f && d.bloomOn && d.fxaaOn && d.saturation == 1.0f && !d.taaOn && d.fxStack.IsNull());
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -692,6 +873,8 @@ bool RunFxStackSelfTest()
     TestOutOfRangeIsInvalid();
     TestUnknownKindPreserved();
     TestUniqueIds();
+    TestFxStackLibrary();          // M109 sub-04
+    TestCameraPostFxFromSettings();
 
     if (g_failCount == 0) {
         MYE_LOG_INFO("=== FxStack SelfTest: ALL PASS ===");

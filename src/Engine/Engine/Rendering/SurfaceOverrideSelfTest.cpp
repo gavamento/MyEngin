@@ -1,7 +1,7 @@
 //====================================================================================
 //                          SurfaceOverrideSelfTest.cpp
 //  MyEngin/ 秋田蓮音                                                       12/07/2026
-//                                          表面の上書き (M109 sub-01) の回帰テストの実装
+//                                          表面の上書きとルックの重ね (M109 sub-01 / sub-04) の回帰テストの実装
 //====================================================================================
 #include "Engine/Engine/Rendering/SurfaceOverrideSelfTest.h"
 
@@ -23,6 +23,7 @@
 #include "Engine/Core/Ecs/Components.h"
 #include "Engine/Core/Ecs/World.h"
 #include "Engine/Core/Util/Hash.h"
+#include "Engine/Engine/Rendering/LookOverride.h"
 #include "Engine/Engine/Rendering/RenderSystem.h"
 #include "Engine/Engine/Rendering/SurfaceOverride.h"
 #include "Engine/Engine/Replay/WorldHasher.h"
@@ -392,6 +393,15 @@ public:
     std::vector<uint8_t> Render(RenderSystem& rs, World& world, IRenderPath& path, ShaderManager& shaders,
                                 RenderResources& resources, const CameraOverride* cameraOverride)
     {
+        return RenderView(rs, world, path, shaders, resources, cameraOverride, cameraOverride ? 2u : 3u, nullptr);
+    }
+
+    // viewKey / look / 時計を指定して描く (ルックの試験用)
+    std::vector<uint8_t> RenderView(RenderSystem& rs, World& world, IRenderPath& path, ShaderManager& shaders,
+                                    RenderResources& resources, const CameraOverride* cameraOverride,
+                                    uint32_t viewKey, const LookOverride* look,
+                                    uint32_t clockViewKey = FrameTarget::kNoClockView)
+    {
         FrameTarget target;
         target.rtv = target_.RTV();
         target.dsv = target_.DSV();
@@ -399,7 +409,9 @@ public:
         target.height = kImage;
         target.clearColor[0] = target.clearColor[1] = target.clearColor[2] = 0.0f;
         target.clearColor[3] = 1.0f;
-        target.viewKey = cameraOverride ? 2u : 3u;
+        target.viewKey = viewKey;
+        target.look = look;
+        target.clockViewKey = clockViewKey;
         rs.Render(world, *device_, path, shaders, resources, target, cameraOverride, nullptr, nullptr);
         std::vector<uint8_t> image;
         target_.ReadbackRgba8(*device_, image);
@@ -937,6 +949,268 @@ void TestInheritance(GraphicsDevice& device, ShaderManager& shaders, RenderResou
           "inheritBase=false: _MainTex は元の texture を使わない (スキーマの既定)");
 }
 
+// ---------------------------------------------------------------------------
+// M109 sub-04: ルックの重ね (FrameTarget::look) と時計 (clockViewKey)。HDR 経路 (ユーザーポスト) を通す
+// ---------------------------------------------------------------------------
+void RunLookScenarios(const char* label, GraphicsDevice& device, ShaderManager& shaders, RenderResources& resources,
+                      IRenderPath& path, RenderRig& rig, const std::filesystem::path& dir, GuidTable& guids,
+                      AssetID redMat, AssetID grayMat, uint64_t& guidCounter)
+{
+    MYE_LOG_INFO("-- RenderSystem (%s): ルックの重ね --", label);
+    (void)device;
+    Scene scene;
+    World& w = scene.GetWorld();
+    auto makeEntity = [&](const char* name) {
+        GameObject go = scene.CreateGameObjectTracked(name);
+        w.ApplyStructuralChanges();
+        if (!w.GetComponent<WorldMatrixComponent>(go.Id())) {
+            w.AddComponent<WorldMatrixComponent>(go.Id());
+        }
+        w.ApplyStructuralChanges();
+        return go.Id();
+    };
+    auto setWorld = [&](EntityID e, const XMMATRIX& m) {
+        XMStoreFloat4x4(&w.GetComponent<WorldMatrixComponent>(e)->value, m);
+    };
+    const EntityID camera = makeEntity("Camera");
+    const EntityID sun = makeEntity("Sun");
+    const EntityID plane = makeEntity("Plane");
+    const EntityID redCube = makeEntity("RedCube");
+    w.AddComponent<CameraComponent>(camera);
+    w.AddComponent<LightComponent>(sun);
+    w.AddComponent<MeshRendererComponent>(plane);
+    w.AddComponent<MeshRendererComponent>(redCube);
+    w.ApplyStructuralChanges();
+    const XMMATRIX view =
+        XMMatrixLookAtLH(XMVectorSet(0, 8, 0, 1), XMVectorSet(0, 0, 0, 1), XMVectorSet(0, 0, 1, 0));
+    setWorld(camera, XMMatrixInverse(nullptr, view));
+    w.GetComponent<CameraComponent>(camera)->farZ = 100.0f;
+    setWorld(sun, XMMatrixRotationX(XMConvertToRadians(60.0f)));
+    w.GetComponent<LightComponent>(sun)->ambient = { 0.1f, 0.1f, 0.1f };
+    setWorld(plane, XMMatrixScaling(10.0f, 1.0f, 10.0f));
+    w.GetComponent<MeshRendererComponent>(plane)->mesh = resources.meshes.Plane();
+    w.GetComponent<MeshRendererComponent>(plane)->material = grayMat;
+    setWorld(redCube, XMMatrixTranslation(0.0f, 0.5f, 0.0f));
+    w.GetComponent<MeshRendererComponent>(redCube)->mesh = resources.meshes.Cube();
+    w.GetComponent<MeshRendererComponent>(redCube)->material = redMat;
+    w.ApplyStructuralChanges();
+
+    RenderSystem rs;
+    rs.enablePostFx = true; // ユーザーポストと CameraPostFx のマージは HDR 経路でだけ走る
+    rs.enableShadows = false;
+    rs.enableLocalShadows = false;
+    rs.enableSsao = false;
+    rs.enableOcclusionCulling = false;
+
+    CameraOverride sceneCam;
+    XMStoreFloat4x4(&sceneCam.view, view);
+    sceneCam.position = { 0.0f, 8.0f, 0.0f };
+    sceneCam.fovYDeg = 60.0f;
+    sceneCam.nearZ = 0.1f;
+    sceneCam.farZ = 100.0f;
+
+    auto renderGame = [&](uint32_t viewKey, const LookOverride* look,
+                          uint32_t clockViewKey = FrameTarget::kNoClockView) {
+        return rig.RenderView(rs, w, path, shaders, resources, nullptr, viewKey, look, clockViewKey);
+    };
+    auto renderScene = [&](uint32_t viewKey, const LookOverride* look, int32_t debugViewMode = 0) {
+        sceneCam.debugViewMode = debugViewMode;
+        return rig.RenderView(rs, w, path, shaders, resources, &sceneCam, viewKey, look);
+    };
+    auto tint = [](const char* id, std::array<float, 4> color, int priority) {
+        FxStackEntry e;
+        e.kind = FxStackKind::Post;
+        e.id = id;
+        e.shader = "MyTint.post";
+        e.insertion = PostInsertionPoint::BeforeTonemap; // 彩度 (トーンマップ側) より前
+        e.priority = priority;
+        e.properties["_Tint"] = color;
+        return e;
+    };
+    auto plainAt = [&](const std::vector<uint8_t>& img) { return At(img, kLitPlaneX, kLitPlaneY); };
+    auto cubeAt = [&](const std::vector<uint8_t>& img) { return At(img, kCubeTopX, kCubeTopY); };
+
+    // 前提: CameraPostFx も fxstack も無い絵
+    const std::vector<uint8_t> scene0 = renderScene(2, nullptr);
+    const std::vector<uint8_t> game0 = renderGame(3, nullptr);
+    Check(plainAt(scene0).g > 8 && plainAt(game0).g > 8, "L0: 床が灰色に描けている (前提。g が 0 でない)");
+
+    // 適用中: マゼンタ (g を 0 にする) の tint と、後で消す "gone"。カメラへ付ける
+    FxStackAsset applied;
+    applied.passes = { tint("tint", { 1.0f, 0.0f, 1.0f, 1.0f }, 100), tint("gone", { 1.0f, 1.0f, 1.0f, 1.0f }, 200) };
+    const AssetID appliedGuid{ ++guidCounter };
+    {
+        const std::filesystem::path file =
+            dir / (std::wstring(L"look_applied_") + std::to_wstring(appliedGuid.value) + L".fxstack.json");
+        Check(SaveFxStack(file.wstring(), applied), "L0: 適用中の fxstack を書き出せる");
+        guids.entries.push_back({ appliedGuid.value, file.wstring() });
+        w.AddComponent<CameraPostFxComponent>(camera);
+        w.ApplyStructuralChanges();
+        w.GetComponent<CameraPostFxComponent>(camera)->fxStack = appliedGuid;
+    }
+    const std::vector<uint8_t> applied3 = renderGame(3, nullptr);
+    Check(plainAt(applied3).g < 4 && cubeAt(applied3).g < 4, "L0: 適用中の fxstack が Game ビューに効く (前提。マゼンタ = g が 0)");
+
+    // 受け入れ 3: cameraOverride + look なし = 従来どおり (CameraPostFx も fxstack も出ない = ビット一致)
+    Check(renderScene(2, nullptr) == scene0, "L3: look なしの Scene ビューは CameraPostFx / fxstack があっても絵が変わらない (ビット一致)");
+
+    // 受け入れ 2: 試しの CameraPostFx (彩度 0) のビュー (viewKey 1) と、同じフレームの適用中のビュー (viewKey 3)
+    LookOverride trialPost;
+    trialPost.sourceCamera = camera;
+    trialPost.hasPostFx = true;
+    trialPost.postFx = *w.GetComponent<CameraPostFxComponent>(camera);
+    trialPost.postFx.saturation = 0.0f;
+    trialPost.isTrial = true;
+    {
+        const std::vector<uint8_t> trial = renderGame(1, &trialPost);
+        const std::vector<uint8_t> after = renderGame(3, nullptr);
+        const Pixel c = cubeAt(trial);
+        LogPixel("L1a trial cube", c);
+        Check(c.r > 8 && std::abs(c.r - c.g) <= 3 && std::abs(c.g - c.b) <= 3,
+              "L1a: 試しの CameraPostFx (彩度 0) のビューは灰色に描かれる");
+        Check(cubeAt(after).r - cubeAt(after).g > 20, "L1a: 同じフレームの look なしのビューは適用中 (赤い箱) のまま");
+        Check(after == applied3, "L1a: look なしのビューの絵は試しのビューを描いても変わらない (ビット一致)");
+    }
+
+    // 試しの fxstack (全体のトゥーン + r を消す tint)
+    FxStackAsset trialDoc;
+    {
+        FxStackEntry toon;
+        toon.kind = FxStackKind::Surface;
+        toon.id = "toon";
+        toon.shader = "ToonFlat.surface";
+        toon.scope = SurfaceScope::All;
+        trialDoc.passes = { toon, tint("tint", { 0.0f, 1.0f, 1.0f, 1.0f }, 100) };
+    }
+    LookOverride trialFx;
+    trialFx.sourceCamera = camera;
+    trialFx.fxStack = &trialDoc;
+    trialFx.fxRevision = 1;
+    trialFx.isTrial = true;
+    const size_t derivedBefore = resources.materials.DerivedSurfaceCount();
+    std::vector<uint8_t> trialFxImage;
+    {
+        trialFxImage = renderGame(1, &trialFx);
+        LogPixel("L1b trial plane", plainAt(trialFxImage));
+        Check(plainAt(trialFxImage).r < 4 && plainAt(trialFxImage).g > 8, "L1b: 試しの fxstack のポスト (r を消す) が効く");
+        const SurfaceOverrideStats stats = rs.LastSurfaceOverrideStats();
+        Check(stats.activeEntries == 1 && stats.overridden == 2 && resources.materials.DerivedSurfaceCount() == derivedBefore + 2,
+              "L1b: 試しの fxstack の表面の上書きが効く (床と箱の 2 つが派生マテリアルになる)");
+        const std::vector<uint8_t> after = renderGame(3, nullptr);
+        Check(after == applied3, "L1b: 同じフレームの look なしのビューは適用中のまま (ビット一致)");
+        Check(rs.LastSurfaceOverrideStats().activeEntries == 0, "L1b: 適用中の文書に surface は無い (試しの文書が混ざらない)");
+        Check(renderGame(1, &trialFx) == trialFxImage, "L1b: 試しと適用中を交互に描いても試しの絵は変わらない");
+    }
+    {
+        // 同じ viewKey で試しと適用中を切り替える (ランナーの文書が追従し、派生マテリアルは混ざらない)
+        const std::vector<uint8_t> trialOn3 = renderGame(3, &trialFx);
+        Check(plainAt(trialOn3).r < 4 && plainAt(trialOn3).g > 8, "L1c: viewKey 3 でも試しの文書で描ける");
+        const std::vector<uint8_t> back = renderGame(3, nullptr);
+        Check(back == applied3, "L1c: 同じ viewKey で試しから適用中へ戻すと、適用中の絵にビット一致で戻る");
+    }
+    {
+        // 文書の中身を変えて fxRevision を進めると、描画が取り込み直す
+        trialDoc.passes[1].properties["_Tint"] = std::array<float, 4>{ 1.0f, 1.0f, 0.0f, 1.0f };
+        trialFx.fxRevision = 2;
+        const std::vector<uint8_t> img = renderGame(1, &trialFx);
+        Check(plainAt(img).b < 4 && plainAt(img).r > 8, "L1d: fxRevision を進めると文書の変更が次の描画に出る");
+    }
+
+    // 受け入れ 3: cameraOverride + look
+    {
+        LookOverride sceneApplied;
+        sceneApplied.sourceCamera = camera;
+        const std::vector<uint8_t> img = renderScene(2, &sceneApplied);
+        LogPixel("L3 scene look plane", plainAt(img));
+        Check(plainAt(img).g < 4 && plainAt(scene0).g > 8, "L3: look を渡した Scene ビューには sourceCamera の適用中のポストが出る");
+        const size_t derivedNow = resources.materials.DerivedSurfaceCount();
+        const std::vector<uint8_t> trialImg = renderScene(2, &trialFx);
+        Check(plainAt(trialImg).b < 4 && plainAt(trialImg).r > 8 &&
+                  resources.materials.DerivedSurfaceCount() == derivedNow + 2,
+              "L3: Scene ビューも試しの文書 (ポスト + 表面の上書き) で描ける");
+        Check(renderScene(2, nullptr) == scene0 && resources.materials.DerivedSurfaceCount() == derivedNow,
+              "L3: look を外した Scene ビューは従来の絵 (ビット一致) に戻り、派生マテリアルも捨てられる");
+
+        const std::vector<uint8_t> unlitNull = renderScene(2, nullptr, 1);
+        Check(renderScene(2, &sceneApplied, 1) == unlitNull, "L3: Unlit 表示では look を無視する (ビット一致)");
+        Check(renderScene(2, &sceneApplied, 2) == renderScene(2, nullptr, 2), "L3: Wireframe 表示でも look を無視する");
+        const std::vector<uint8_t> vk0Null = rig.RenderView(rs, w, path, shaders, resources, &sceneCam, 0, nullptr);
+        const std::vector<uint8_t> vk0Look = rig.RenderView(rs, w, path, shaders, resources, &sceneCam, 0, &sceneApplied);
+        Check(vk0Look == vk0Null, "L3: viewKey 0 の Scene ビューは look を無視する (ビット一致)");
+
+        LookOverride noCamera;
+        Check(renderScene(2, &noCamera) == scene0, "L3: sourceCamera が無い look は何も足さない (ビット一致)");
+        LookOverride deadCamera;
+        deadCamera.sourceCamera = plane; // カメラではないエンティティ
+        Check(renderScene(2, &deadCamera) == scene0, "L3: sourceCamera がカメラでなければ何も足さない (ビット一致)");
+    }
+
+    // 受け入れ 4 (描画側): 未保存の文書が描画に使われる。ファイルには tint が残ったまま
+    {
+        resources.fxStacks.SetDocument(appliedGuid, FxStackAsset{});
+        const std::vector<uint8_t> img = renderGame(3, nullptr);
+        Check(plainAt(img).g > 8 && resources.fxStacks.IsDirty(appliedGuid),
+              "L4: FxStackLibrary の未保存の文書 (空) が描画に使われる (ファイルのマゼンタは出ない)");
+    }
+
+    // 受け入れ 3b: スクリプトの上書き (CameraFxState)。読むだけのビューは消さず、適用中のビューだけが消す
+    {
+        resources.fxStacks.SetDocument(appliedGuid, applied);
+        auto state = [&]() -> CameraFxState& { return w.CameraFx(camera, appliedGuid); };
+        state().passes["gone"].overrides["_Tint"] = std::array<float, 4>{ 1.0f, 1.0f, 0.0f, 1.0f };
+        state().passes["tint"].overrides["_Tint"] = std::array<float, 4>{ 0.0f, 1.0f, 0.0f, 1.0f };
+
+        FxStackAsset trialNoGone;
+        trialNoGone.passes = { tint("tint", { 1.0f, 0.0f, 1.0f, 1.0f }, 100) };
+        LookOverride trialView;
+        trialView.sourceCamera = camera;
+        trialView.fxStack = &trialNoGone;
+        trialView.fxRevision = 10;
+        trialView.isTrial = true;
+        LookOverride sceneView;
+        sceneView.sourceCamera = camera;
+        auto greenOnly = [&](const std::vector<uint8_t>& img) {
+            const Pixel p = plainAt(img);
+            return p.r < 4 && p.b < 4 && p.g > 8;
+        };
+
+        const std::vector<uint8_t> t = renderGame(1, &trialView);
+        Check(state().Find("gone") != nullptr, "L5: 試しのビュー (パスを 1 本消した文書) は適用中のパスの上書きを消さない");
+        const std::vector<uint8_t> sc = renderScene(2, &sceneView);
+        Check(state().Find("gone") != nullptr, "L5: Scene ビューのルック表示も上書きを消さない");
+        const std::vector<uint8_t> a = renderGame(3, nullptr);
+        Check(state().Find("gone") != nullptr && state().Find("tint") != nullptr,
+              "L5: 適用中のビューは文書にあるパスの上書きを消さない");
+        Check(greenOnly(t) && greenOnly(sc) && greenOnly(a), "L5: スクリプトの上書きは試し / Scene ルック / 適用中のどのビューにも効く");
+
+        // 適用中の文書から "gone" を消す。読むだけのビューが描いても上書きは残り、適用中のビューが描くと消える
+        FxStackAsset applied2;
+        applied2.passes = { tint("tint", { 1.0f, 0.0f, 1.0f, 1.0f }, 100) };
+        resources.fxStacks.SetDocument(appliedGuid, applied2);
+        renderGame(1, &trialView);
+        renderScene(2, &sceneView);
+        Check(state().Find("gone") != nullptr, "L5: 文書から消えたパスの上書きは、試し / Scene ルックのビューが描いても残る");
+        renderGame(3, nullptr);
+        Check(state().Find("gone") == nullptr && state().Find("tint") != nullptr,
+              "L5: 適用中のビューが描くと、文書から消えたパスの上書きだけが消える");
+    }
+
+    // 受け入れ 5: clockViewKey。比較の左 (viewKey 1) を右 (viewKey 3) の時計に揃える
+    {
+        renderGame(1, nullptr, 3);
+        const uint32_t left = rs.LastViewFrameIndex();
+        renderGame(3, nullptr);
+        const uint32_t right = rs.LastViewFrameIndex();
+        Check(left == right, "L6: clockViewKey = 3 の viewKey 1 は、同じフレームの viewKey 3 と同じ viewFrameIndex になる");
+        renderGame(1, nullptr);
+        const uint32_t own = rs.LastViewFrameIndex();
+        renderGame(1, nullptr);
+        Check(rs.LastViewFrameIndex() == own + 1, "L6: 既定は自分の viewKey の通番 (描くたびに 1 進む)");
+        renderGame(1, nullptr, 4);
+        Check(rs.LastViewFrameIndex() == own + 2, "L6: 範囲外の clockViewKey は無視して自分の通番を使う");
+    }
+}
+
 } // namespace
 
 bool RunSurfaceOverrideSelfTest()
@@ -1052,6 +1326,10 @@ float4 PSMain(VSOut i) : SV_Target
                  guidCounter);
     RunScenarios("Deferred", device, shaders, resources, deferredPath, rig, dir, guids, redMat, grayMat, customMat,
                  guidCounter);
+    RunLookScenarios("Forward", device, shaders, resources, forwardPath, rig, dir, guids, redMat, grayMat,
+                     guidCounter);
+    RunLookScenarios("Deferred", device, shaders, resources, deferredPath, rig, dir, guids, redMat, grayMat,
+                     guidCounter);
     RunSkinScenario("Forward", device, shaders, resources, forwardPath, rig, dir, guids, redMat, grayMat,
                     guidCounter);
     RunSkinScenario("Deferred", device, shaders, resources, deferredPath, rig, dir, guids, redMat, grayMat,

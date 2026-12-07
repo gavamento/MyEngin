@@ -26,6 +26,10 @@ spec §4.1「一覧」「詳細」「グループ割当」「試し・適用・�
    - 見た目: 既存テーマの意味色・揃え・余白を整え、Inspector と並べて違和感のない完成品 (ユーザーの好み: モックの再現では差し戻された)
    - 窓が閉じている間は試しを描画に出さない
 8. Game ビューへ試しを渡す: 窓が開いていて試しに変更があるとき、Game ビューの `FrameTarget::look` に試しを入れる (sub-04)。試しに変更があれば Game ビュー左上に「試し中」の札
+8b. (sub-04 round 1 の申し送り)
+   - 試しの文書を `LookOverride::fxStack` で渡す。試しの文書を変えたら、そのたびに `LookOverride::fxRevision` を進める (進めないと描画側が古い写しを使い続ける)。適用 = `resources.fxStacks.SetDocument`、新規 = `Reserve(guid, path)`、Inspector の保存後 = `MarkSaved`。カメラに CameraPostFx が無いときの試しの初期値は `RenderSystem::LookBaselinePostFx()`
+   - **対象数・除外数の出所**: 今の `surfaceOverrideStats_` は「最後に描いたビュー」の値なので、Scene ビューのルック表示が後に描くと窓の数字がそちらに変わる。統計を viewKey 別 (4 枠) に持たせ、窓は Game ビュー (viewKey 3 = 比較中も試し側) の値を読む
+   - **Undo 後の未保存**: Undo / Redo で文書を戻しても、`FxStackLibrary` の文書は未保存のままにする (保存済みの内容へ戻ったかは判定しない)。次の保存で同じ内容を書き直すだけで害がなく、シーンの未保存印と挙動を揃える。`Discard` 相当は足さない
 9. 新規 UI 文字列は全部 `LocalizationTable.inl` + `Tr()` (日英)
 9b. (sub-01 round 1 の残り) Inspector の fxstack 一覧で、`surface` 行と未知 kind の行の種別ラベルと右側の表示 (挿入点ではなく範囲) を正しく出す。今は Post のラベルと `BeforeTonemap p=100` で出る
 10. SelfTest

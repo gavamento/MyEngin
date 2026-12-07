@@ -28,8 +28,8 @@
 |---|---|---|---|---|
 | sub-01 fxstack v2 と表面の上書き描画 (全体・タグ) | OK | 1 | 8be62544 (M109a) | should 2 件は sub-05 9b / sub-09 5 へ移管 |
 | sub-10 スキンメッシュのサーフェス | OK | 1 | 968e2c0a (M109b) | ホットリロード/復旧後の作り直し確認は sub-09 5b へ |
-| sub-02 描画グループと表面上書きのグループ範囲 | 実装中 | 0 | | 依存 sub-01 |
-| sub-04 LookOverride・FxStackLibrary・Scene ビュー注入 | 未着手 | 0 | | 依存 sub-01 |
+| sub-02 描画グループと表面上書きのグループ範囲 | OK | 1 | 987a307b (M109c) | SimSnapshot は v82 据え置き。Inspector 実操作は sub-05 6b へ |
+| sub-04 LookOverride・FxStackLibrary・Scene ビュー注入 | 実装中 | 0 | | 依存 sub-01 |
 | sub-03 ポストの物単位 (グループマスク + 合成) | 未着手 | 0 | | 依存 sub-02 |
 | sub-05 ルック窓 | 未着手 | 0 | | 依存 sub-02/03/04 |
 | sub-06 Game ビューの左右比較 + Scene ビューのルック表示 | 未着手 | 0 | | 依存 sub-05 |

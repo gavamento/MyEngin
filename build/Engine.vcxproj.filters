@@ -1398,6 +1398,9 @@
     <ClCompile Include="..\src\Engine\Renderer\PostFx\FxStackAsset.cpp">
       <Filter>Renderer\PostFx</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\Engine\Renderer\PostFx\FxStackLibrary.cpp">
+      <Filter>Renderer\PostFx</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\Engine\Renderer\PostFx\FxStackSelfTest.cpp">
       <Filter>Renderer\PostFx</Filter>
     </ClCompile>
@@ -2223,6 +2226,9 @@
     <ClInclude Include="..\src\Engine\Engine\Rendering\LightSelection.h">
       <Filter>Engine\Rendering</Filter>
     </ClInclude>
+    <ClInclude Include="..\src\Engine\Engine\Rendering\LookOverride.h">
+      <Filter>Engine\Rendering</Filter>
+    </ClInclude>
     <ClInclude Include="..\src\Engine\Engine\Rendering\ProbeBaker.h">
       <Filter>Engine\Rendering</Filter>
     </ClInclude>
@@ -2692,6 +2698,9 @@
       <Filter>Renderer\PostFx</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Renderer\PostFx\FxStackAsset.h">
+      <Filter>Renderer\PostFx</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Engine\Renderer\PostFx\FxStackLibrary.h">
       <Filter>Renderer\PostFx</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Renderer\PostFx\FxStackSelfTest.h">

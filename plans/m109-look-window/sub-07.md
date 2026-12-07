@@ -17,6 +17,7 @@ spec §4.2「MyEnginePostFrame」と §4.3「標準シェーダー集 (ポスト
    - 色空間: トーンマップ後に置くものは LDR (表示空間) 前提で書く。トーンマップ前のものは HDR リニア前提
 3. `LookLibrary` に 12 本を登録 (表示名・説明は StrId で日英、既定の挿入点、カテゴリ)
 4. **ポストのサムネイル**: 見本の小さなシーン (球と床など、既存のプレビュー用の描画) を、その 1 パスだけの `LookOverride` で描いた画像をカードと行に出す。生成は既存のサムネイルと同じく描画フェーズで遅延・キャッシュ
+   - (sub-04 round 1 で判明) 今の `AssetPreviewCache` は専用の RenderSystem で `cameraOverride` 付き・viewKey 0・`enablePostFx = false` で描いている。このままでは `LookOverride` は効かない (cameraOverride の viewKey 0 は look を無視する規則、ポストは HDR 配管が要る)。ポストのサムネイルは次のどちらかで描き、選んだ方を実装メモへ書く: (A) プレビュー専用の RenderSystem で `enablePostFx = true`、見本シーンに一時のカメラエンティティを置き、cameraOverride なし・viewKey 0 で `look` を渡す (sub-04 で通した経路。TAA・自動露出の履歴は使わない) (B) 同じ専用 RenderSystem で cameraOverride + viewKey 1..3 + `look.sourceCamera` = 一時カメラ (履歴の枠はその RenderSystem 専用なので他ビューと混ざらない)。推奨 A (履歴が要らない静止画で、sub-04 の経路をそのまま使える)。FilmGrain のように gTime で変わる効果はサムネイルでは固定の時刻で撮る
 5. SelfTest
 
 ## やらないこと (このサブでは)

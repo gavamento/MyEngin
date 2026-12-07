@@ -1,5 +1,6 @@
 #include "Engine/Engine/Rendering/RenderSystem.h"
 #include "Engine/Engine/Rendering/CameraSelect.h" // M101
+#include "Engine/Engine/Rendering/LookOverride.h"  // M109
 
 #include <algorithm>
 #include <cfloat>
@@ -650,6 +651,16 @@ struct RenderSystem::FrameContext {
     AssetID fxId = {};
     uint64_t fxDocIdentity = 0;
     bool surfaceOverrideView = false;
+    // M109: このビューが実際に使うルック (target.look のうち、このビューで有効なもの。null = 従来どおり)。
+    // fxSourceCamera = 適用中の CameraPostFx / スクリプトの上書き (CameraFx) の持ち主のカメラ。
+    // postFxComp = TAA / フロクセル / SSAO / SSR / マージの元にする CameraPostFx (null = グローバル設定のまま)。
+    // fxActive = ユーザーポスト / コンピュートのランナーへ文書を流すビューか (文書が読めなくても true になりうる)。
+    // fxMayErase = このビューが「見なかったパスのスクリプト上書き」を消してよいか
+    const LookOverride* look = nullptr;
+    EntityID fxSourceCamera = kNullEntity;
+    const CameraPostFxComponent* postFxComp = nullptr;
+    bool fxActive = false;
+    bool fxMayErase = false;
 };
 
 namespace {
@@ -763,8 +774,8 @@ bool RenderSystem::Render(World& world, GraphicsDevice& device, IRenderPath& pat
     sprite2dRenderer_.SetFrustumCulling(enableFrustumCulling);
     BeginView(device, shaders, target, f);
     ResolveCamera(world, cameraOverride, f);
-    ResolveFxStack(world, target, cameraOverride, f); // アイテム収集より前に 1 回だけ (読み込みはここだけ)
-    DecideTaaAndFroxel(world, path, target, cameraOverride, f);
+    ResolveFxStack(world, resources, target, cameraOverride, f); // アイテム収集より前に 1 回だけ (読み込みはここだけ)
+    DecideTaaAndFroxel(path, target, f);
     CollectLights(world, f);
     // 草 (サーフェスシェーダの VS) が影エントリでも同じ場を読むので、カスケード影より前に束縛する
     UpdateDisturbanceField(world, device, resources, f);
@@ -772,7 +783,7 @@ bool RenderSystem::Render(World& world, GraphicsDevice& device, IRenderPath& pat
     CollectDrawables(world, resources, target, f);
     RenderCascadeShadows(world, device, shaders, resources, f);
     AllocateShadowAtlas(world, device, shaders, resources, f);
-    PrepareEnvironment(world, device, shaders, resources, target, cameraOverride, f);
+    PrepareEnvironment(world, device, shaders, resources, target, f);
     UpdateRtScene(device, shaders, resources, target, f);
     UpdateFroxel(device, shaders, target, f);
     UpdateAcousticVolume(device, target, f);
@@ -934,65 +945,101 @@ void RenderSystem::ResolveCamera(World& world, const CameraOverride* cameraOverr
     }
 }
 
-// このビューのカメラが参照する fxstack を解決する。ファイルは fxStack の ID が変わったか更新時刻が変わったときだけ
-// 読み (エディタで保存した値は更新時刻で拾う。同期読み込みを毎フレーム走らせない)、読めた文書を viewKey 毎に持つ。
-// エディタ視界 (CameraOverride) / fxStack 無し / 解決不能は「文書なし」。ユーザーポストへの反映は ResolvePost が
-// fxRunnerStale_ を見て行う (HDR を使わない描画ではランナーに触れない)
-void RenderSystem::ResolveFxStack(World& world, const FrameTarget& target, const CameraOverride* cameraOverride,
-                                  FrameContext& f)
+// ルックの試しの文書 (LookOverride::fxStack) の識別値。適用中の文書 (= GUID) とも、別のカメラの試しとも
+// 重ならない非 0 の値にする。派生マテリアルの鍵の一部になる (混ざると別の上書きの結果を引いてしまう)
+static uint64_t LookDocIdentity(const LookOverride& look, AssetID appliedGuid)
+{
+    constexpr uint64_t kTrialSalt = 0x7472'6961'6C5F'4C6Bull;    // "trial_Lk"
+    constexpr uint64_t kExplicitSalt = 0x6578'706C'5F4C'6B31ull; // "expl_Lk1"
+    const uint64_t id = (appliedGuid.value ^ (look.isTrial ? kTrialSalt : kExplicitSalt)) * 0x9E37'79B9'7F4A'7C15ull;
+    return id | 1ull; // 0 は「出所なし」の意味なので避ける
+}
+
+// このビューのルックと、使う CameraPostFx / fxstack 文書を解決する。
+// 文書の出所は 3 通り: (1) look が文書を持つ = それ (試し)、(2) FxStackLibrary のカメラの適用中の文書、(3) なし。
+// 台帳の文書は ID が変わったか版が進んだときだけ viewKey 毎の写し (fxDoc_) へ取り込む
+// (エディタで保存した値は更新時刻で台帳が拾う。同期読み込みを毎フレーム走らせない)。
+// エディタ視界 (CameraOverride) は look を受けたとき以外は「文書なし」。
+// ユーザーポストへの反映は ResolvePost が fxRunnerStale_ を見て行う (HDR を使わない描画ではランナーに触れない)
+void RenderSystem::ResolveFxStack(World& world, RenderResources& resources, const FrameTarget& target,
+                                  const CameraOverride* cameraOverride, FrameContext& f)
 {
     const uint32_t fxKey = (target.viewKey < 4) ? target.viewKey : 0u;
-    f.surfaceOverrideView = cameraOverride == nullptr && target.viewKey >= 1 && target.viewKey < 4;
+    const bool sceneViewKey = target.viewKey >= 1 && target.viewKey < 4;
+
+    // このビューでルックを使うか。エディタ視界は Lit 表示の viewKey 1..3 で、対象カメラが生きているときだけ
+    const LookOverride* look = target.look;
+    EntityID sourceCamera = f.camEntity; // 適用中の CameraPostFx / fxstack の持ち主
+    if (look != nullptr && cameraOverride != nullptr) {
+        sourceCamera = look->sourceCamera;
+        if (!sceneViewKey || cameraOverride->debugViewMode != 0 || sourceCamera.IsNull() ||
+            !world.IsAlive(sourceCamera) || world.GetComponent<CameraComponent>(sourceCamera) == nullptr) {
+            look = nullptr;
+        }
+    } else if (cameraOverride != nullptr) {
+        sourceCamera = kNullEntity;
+    }
+    f.look = look;
+    f.fxSourceCamera = sourceCamera;
+    f.surfaceOverrideView = sceneViewKey && (cameraOverride == nullptr || look != nullptr);
+    // 見なかったパスの上書きを消せるのは、適用中の文書をルックの重ね無しでシーンカメラの視界へ描くビューだけ。
+    // 試しのビューや Scene ビューのルック表示が消すと、同じカメラを描く他のビューの上書きが毎フレーム消える
+    f.fxMayErase = look == nullptr && cameraOverride == nullptr;
 
     const CameraPostFxComponent* camPostFx =
-        f.camEntity.IsNull() ? nullptr : world.GetComponent<CameraPostFxComponent>(f.camEntity);
-    const AssetID requestedFx = camPostFx ? camPostFx->fxStack : AssetID{};
-    const std::wstring fxPath = requestedFx.IsNull() ? std::wstring() : assetguid::ResolvePath(requestedFx.value);
-    const AssetID fxId = EffectiveFxStack(cameraOverride != nullptr, camPostFx != nullptr, requestedFx,
-                                          !fxPath.empty());
-    f.fxId = fxId;
-    if (fxId.IsNull()) {
-        if (!loadedFxStackId_[fxKey].IsNull()) {
-            fxDoc_[fxKey] = FxStackAsset{};
-            fxDocValid_[fxKey] = false;
-            fxRunnerStale_[fxKey] = true; // ランナーのパスを消す
-            loadedFxStackId_[fxKey] = {};
-            loadedFxStackStamp_[fxKey] = 0;
-        }
-        return;
+        sourceCamera.IsNull() ? nullptr : world.GetComponent<CameraPostFxComponent>(sourceCamera);
+    if (look != nullptr) {
+        f.postFxComp = look->hasPostFx ? &look->postFx : camPostFx;
+    } else {
+        f.postFxComp = (cameraOverride == nullptr) ? camPostFx : nullptr;
     }
 
-    std::error_code stampEc;
-    const auto writeTime = std::filesystem::last_write_time(fxPath, stampEc);
-    const int64_t stamp = stampEc ? 0 : static_cast<int64_t>(writeTime.time_since_epoch().count());
-    if (NeedsFxStackReload(loadedFxStackId_[fxKey], loadedFxStackStamp_[fxKey], fxId, stamp)) {
-        FxStackAsset fx;
-        std::string errMsg;
-        if (LoadFxStack(fxPath, fx, &errMsg)) {
-            fxDoc_[fxKey] = std::move(fx);
+    // 文書の出所
+    const AssetID requestedFx = camPostFx ? camPostFx->fxStack : AssetID{};
+    uint64_t identity = 0;
+    uint64_t revision = 0;
+    const FxStackAsset* doc = nullptr;
+    if (look != nullptr && look->fxStack != nullptr) {
+        identity = LookDocIdentity(*look, requestedFx);
+        revision = look->fxRevision;
+        doc = look->fxStack;
+        f.fxId = requestedFx;
+    } else {
+        const AssetID fxId = EffectiveFxStack(cameraOverride != nullptr, look != nullptr, camPostFx != nullptr,
+                                              requestedFx, resources.fxStacks.Has(requestedFx));
+        f.fxId = fxId;
+        if (!fxId.IsNull()) {
+            const FxStackLibrary::Snapshot snap = resources.fxStacks.Get(fxId);
+            identity = fxId.value;
+            revision = snap.revision;
+            doc = snap.doc;
+        }
+    }
+    f.fxActive = identity != 0;
+
+    if (identity != fxMirrorIdentity_[fxKey] || revision != fxMirrorRevision_[fxKey]) {
+        if (doc != nullptr) {
+            fxDoc_[fxKey] = *doc;
             fxDocValid_[fxKey] = true;
         } else {
-            MYE_LOG_WARN("RenderSystem: fxstack ロード失敗 (%s): %s", WideToUtf8(fxPath).c_str(), errMsg.c_str());
             fxDoc_[fxKey] = FxStackAsset{};
-            fxDocValid_[fxKey] = false;
+            fxDocValid_[fxKey] = false; // 出所なし / 読めない (WARN は FxStackLibrary が出した)
         }
         fxRunnerStale_[fxKey] = true;
-        loadedFxStackId_[fxKey] = fxId;
-        loadedFxStackStamp_[fxKey] = stamp;
+        fxMirrorIdentity_[fxKey] = identity;
+        fxMirrorRevision_[fxKey] = revision;
     }
-    if (fxDocValid_[fxKey]) {
+    if (f.fxActive && fxDocValid_[fxKey]) {
         f.fxDoc = &fxDoc_[fxKey];
-        f.fxDocIdentity = fxId.value;
+        f.fxDocIdentity = identity;
     }
 }
 
 // ジッタ前の射影の保存 (M55b)、TAA の有効判定 (M55d)、フロクセルの有効判定 (M57c)、ジッタの適用
-void RenderSystem::DecideTaaAndFroxel(World& world, IRenderPath& path, const FrameTarget& target,
-                                      const CameraOverride* cameraOverride, FrameContext& f)
+void RenderSystem::DecideTaaAndFroxel(IRenderPath& path, const FrameTarget& target, FrameContext& f)
 {
     RenderView& view = f.view;
     const bool cameraFound = f.cameraFound;
-    const EntityID camEntity = f.camEntity;
     const PostProcess::Target* hdr = f.hdr;
     bool& froxelOn = f.froxelOn;
     FroxelSettings& effectiveFroxel = f.effectiveFroxel;
@@ -1008,17 +1055,18 @@ void RenderSystem::DecideTaaAndFroxel(World& world, IRenderPath& path, const Fra
                         XMLoadFloat4x4(&view.view) * XMLoadFloat4x4(&view.projNoJitter));
     }
     view.viewKey = target.viewKey; // M55d: TAA の履歴スロット
-    view.viewFrameIndex = (target.viewKey < 4) ? viewSerial_[target.viewKey] : 0u;
+    // 時計の viewKey: 既定は自分。比較の左 (viewKey 1) は右 (viewKey 3) の通番に揃える (FrameTarget::clockViewKey)
+    const uint32_t clockKey = (target.clockViewKey < 4) ? target.clockViewKey : target.viewKey;
+    view.viewFrameIndex = (clockKey < 4) ? viewSerial_[clockKey] : 0u;
+    lastViewFrameIndex_ = view.viewFrameIndex;
     // ---- M55d: TAA の有効判定 ----
     // ★ジッタと TAA は必ず同じ条件で on/off する (Forward / HDR 配管なし / AssetPreview はジッタごと落とす)。
     // 設定の出所はポスプロと同じ規則 (グローバル設定 → シーンカメラの CameraPostFx で上書き)。
     // 判定はマージ (Resolve 直前) より前に要るので、ここで先に引く
     {
         bool taaOn = postFxSettings.taaOn != 0;
-        if (!cameraOverride && !camEntity.IsNull()) {
-            if (const auto* pfx = world.GetComponent<CameraPostFxComponent>(camEntity)) {
-                taaOn = pfx->taaOn;
-            }
+        if (f.postFxComp != nullptr) {
+            taaOn = f.postFxComp->taaOn; // シーンカメラ (または look) の CameraPostFx。エディタ視界は null
         }
         // M94v: PixelPerfectCamera2D がある間はジッタも TAA も止める (ドットが滲む)
         view.taaEnabled = (taaOn && cameraFound && hdr != nullptr && path.WritesVelocity()
@@ -1030,12 +1078,10 @@ void RenderSystem::DecideTaaAndFroxel(World& world, IRenderPath& path, const Fra
     // SceneView のエディタカメラ (CameraOverride) には CameraPostFx が効かない = グローバル設定だけで動く
     froxelOn = enableFroxel;
     effectiveFroxel = froxelSettings;
-    if (!cameraOverride && !camEntity.IsNull()) {
-        if (const auto* pfx = world.GetComponent<CameraPostFxComponent>(camEntity)) {
-            froxelOn = pfx->froxelOn;
-            effectiveFroxel.density = pfx->froxelDensity;
-            effectiveFroxel.anisotropy = pfx->froxelAnisotropy;
-        }
+    if (const CameraPostFxComponent* pfx = f.postFxComp) {
+        froxelOn = pfx->froxelOn;
+        effectiveFroxel.density = pfx->froxelDensity;
+        effectiveFroxel.anisotropy = pfx->froxelAnisotropy;
     }
     froxelOn = froxelOn && cameraFound;
     if (view.taaEnabled != 0 && jitterAmplitude > 0.0f) {
@@ -1523,6 +1569,7 @@ void RenderSystem::CollectDrawables(World& world, RenderResources& resources, co
     SurfaceOverrideStats overrideStats;
     if (f.surfaceOverrideView) {
         overrideSerial = ++surfaceOverrideSerial_[overrideOwner];
+        surfaceOverrideActive_[overrideOwner] = true;
         if (f.fxDoc != nullptr) {
             const std::vector<FxStackEntry>& entries = f.fxDoc->passes;
             overrideActive.assign(entries.size(), 0);
@@ -1673,6 +1720,11 @@ void RenderSystem::CollectDrawables(World& world, RenderResources& resources, co
         resources.materials.SweepDerivedSurfaces(overrideOwner, overrideSerial);
         overrideStats.derivedTotal = static_cast<int>(resources.materials.DerivedSurfaceCount());
         surfaceOverrideStats_ = overrideStats;
+    } else if (target.viewKey < 4 && surfaceOverrideActive_[target.viewKey]) {
+        // 直前まで上書きを掛けていたビューが止まった (Scene ビューのルック表示を OFF にした等)。
+        // 新しい通番で Sweep すると、このビューの派生マテリアルが全部捨てられる
+        resources.materials.SweepDerivedSurfaces(target.viewKey, ++surfaceOverrideSerial_[target.viewKey]);
+        surfaceOverrideActive_[target.viewKey] = false;
     }
 
     // ---- ステージ 2 (並列): 視錐台テスト + viewZ + LOD の段 (要素独立・純関数、M25) ----
@@ -2077,6 +2129,16 @@ void RenderSystem::RunPaletteJobs(World& world, std::vector<PaletteJob>& jobs)
     }
 }
 
+CameraPostFxComponent RenderSystem::LookBaselinePostFx() const
+{
+    CameraPostFxComponent c = CameraPostFxFromSettings(postFxSettings);
+    c.ssrOn = enableSsr;
+    c.froxelOn = enableFroxel;
+    c.froxelDensity = froxelSettings.density;
+    c.froxelAnisotropy = froxelSettings.anisotropy;
+    return c;
+}
+
 void RenderSystem::ApplyCullingSettings(const CullingSettings& settings)
 {
     enableFrustumCulling = settings.frustum;
@@ -2370,11 +2432,9 @@ void RenderSystem::AllocateShadowAtlas(World& world, GraphicsDevice& device, Sha
 
 // 描画フラグと環境: SSAO / SSR / プローブ、Skybox / Fog の収集と色のリニア化、太陽、IBL、前フレームの viewProj
 void RenderSystem::PrepareEnvironment(World& world, GraphicsDevice& device, ShaderManager& shaders,
-                                      RenderResources& resources, const FrameTarget& target,
-                                      const CameraOverride* cameraOverride, FrameContext& f)
+                                      RenderResources& resources, const FrameTarget& target, FrameContext& f)
 {
     RenderView& view = f.view;
-    const EntityID camEntity = f.camEntity;
     SceneLightData& lights = f.lights;
     view.ssaoEnabled = enableSsao ? 1 : 0; // M38e (Deferred のみ消費)
     view.instancingEnabled = enableInstancing ? 1 : 0; // M38f
@@ -2389,15 +2449,13 @@ void RenderSystem::PrepareEnvironment(World& world, GraphicsDevice& device, Shad
     // M56f: 焼いたプローブ束をそのまま指す (Deferred のみ消費)。トグルは無い (焼いていない = 無い)
     view.probes = reflectionProbes;
     // M40d: シーンカメラの CameraPostFx から SSAO パラメータ (override = エディタ視界は既定)
-    if (!cameraOverride && !camEntity.IsNull()) {
-        if (const auto* pfx = world.GetComponent<CameraPostFxComponent>(camEntity)) {
-            view.ssaoRadius = pfx->ssaoRadius;
-            view.ssaoIntensity = pfx->ssaoIntensity;
-            // M56d: SSR はグローバル設定をシーンカメラが上書きする (SceneView はグローバル設定のまま)
-            view.ssrEnabled = pfx->ssrOn ? 1 : 0;
-            view.ssrMaxRoughness = pfx->ssrMaxRoughness;
-            view.ssrIntensity = pfx->ssrIntensity;
-        }
+    if (const CameraPostFxComponent* pfx = f.postFxComp) {
+        view.ssaoRadius = pfx->ssaoRadius;
+        view.ssaoIntensity = pfx->ssaoIntensity;
+        // M56d: SSR はグローバル設定をシーンカメラが上書きする (SceneView はグローバル設定のまま)
+        view.ssrEnabled = pfx->ssrOn ? 1 : 0;
+        view.ssrMaxRoughness = pfx->ssrMaxRoughness;
+        view.ssrIntensity = pfx->ssrIntensity;
     }
     CollectEnvironment(world, view); // M29d: Skybox/Fog を view に反映
     // M38a: 環境の authored 色をリニアへ (CollectEnvironment 自体は純パススルーのまま)
@@ -2902,17 +2960,14 @@ void RenderSystem::ResolvePost(World& world, GraphicsDevice& device, ShaderManag
 {
     RenderView& view = f.view;
     PostProcess::Target* hdr = f.hdr;
-    const EntityID camEntity = f.camEntity;
     const bool distortionActive = f.distortionActive;
     // HDR → LDR 解決 (トーンマップ)。HDR 中間を使った時のみ。
     // シーンカメラに CameraPostFx があれば上書きマージ (M29e。CameraOverride 経路は
     // エディタ視界なのでグローバル設定のまま)
     if (hdr != nullptr) {
         PostProcess::Settings effective = postFxSettings;
-        if (!cameraOverride && !camEntity.IsNull()) {
-            if (const auto* pfx = world.GetComponent<CameraPostFxComponent>(camEntity)) {
-                effective = MergeCameraPostFx(postFxSettings, *pfx);
-            }
+        if (f.postFxComp != nullptr) {
+            effective = MergeCameraPostFx(postFxSettings, *f.postFxComp);
         }
         // M94v: PixelPerfectCamera2D がある間は FXAA を掛けない (ドットの輪郭が滲む)
         if (f.pixelPerfect) {
@@ -2955,8 +3010,7 @@ void RenderSystem::ResolvePost(World& world, GraphicsDevice& device, ShaderManag
         const uint32_t fxKey = (target.viewKey < 4) ? target.viewKey : 0u;
         ProjectEffectRunner&  effectRunner  = projectEffectRunner_[fxKey];
         ProjectComputeRunner& computeRunner = projectComputeRunner_[fxKey];
-        const AssetID fxId = f.fxId;
-        if (fxId.IsNull()) {
+        if (!f.fxActive) {
             if (fxRunnerStale_[fxKey]) {
                 effectRunner.ClearPasses();
                 computeRunner.ClearPasses();
@@ -3063,19 +3117,23 @@ void RenderSystem::ResolvePost(World& world, GraphicsDevice& device, ShaderManag
             }
         }
 
+        // スクリプトの上書き (カメラ × fxstack ID 単位)。ルックのビューは適用中の fxStack ID の状態を読むだけで、
+        // 状態の ID は変えない (CameraFx は ID が違うと状態を作り直す)。消すのは f.fxMayErase のビューだけ
         CameraFxState* cameraFxState = nullptr;
-        if (!fxId.IsNull() && !cameraOverride && !camEntity.IsNull()) {
-            cameraFxState = &world.CameraFx(camEntity, fxId);
-            for (auto& kv : cameraFxState->passes) {
-                kv.second.seen = false;
-                kv.second.drawn = false;
+        if (f.fxActive && !f.fxId.IsNull() && !f.fxSourceCamera.IsNull()) {
+            cameraFxState = &world.CameraFx(f.fxSourceCamera, f.fxId);
+            if (f.fxMayErase) {
+                for (auto& kv : cameraFxState->passes) {
+                    kv.second.seen = false;
+                    kv.second.drawn = false;
+                }
             }
         }
         effectRunner.SetCameraState(cameraFxState);
         computeRunner.SetCameraState(cameraFxState);
         ProjectEffectRunner*  injectPostFx = nullptr;
         ProjectComputeRunner* injectComputeFx = nullptr;
-        if (ShouldInjectProjectFxStack(cameraOverride != nullptr)) {
+        if (ShouldInjectProjectFxStack(cameraOverride != nullptr, f.look != nullptr)) {
             injectPostFx     = &effectRunner;
             injectComputeFx  = &computeRunner;
         }
@@ -3097,7 +3155,7 @@ void RenderSystem::ResolvePost(World& world, GraphicsDevice& device, ShaderManag
         effectRunner.SetCameraState(nullptr);
         computeRunner.SetCameraState(nullptr);
         // このフレームで走らなかったパス (fxstack から消えた id) の上書きを捨てる
-        if (cameraFxState) {
+        if (cameraFxState && f.fxMayErase) {
             for (auto it = cameraFxState->passes.begin(); it != cameraFxState->passes.end();) {
                 if (!it->second.seen) it = cameraFxState->passes.erase(it);
                 else ++it;
@@ -3152,8 +3210,8 @@ void RenderSystem::ReleaseGpu()
         r = ProjectComputeRunner();
     }
     for (int i = 0; i < 4; ++i) {
-        loadedFxStackId_[i] = {};
-        loadedFxStackStamp_[i] = 0;
+        fxMirrorIdentity_[i] = 0;
+        fxMirrorRevision_[i] = 0;
         fxDoc_[i] = FxStackAsset{}; // 次の描画で読み直す (ランナーは作り直したので流し直しは ResolveFxStack が立てる)
         fxDocValid_[i] = false;
         fxRunnerStale_[i] = false;

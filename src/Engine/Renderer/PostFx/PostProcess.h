@@ -205,4 +205,9 @@ struct CameraPostFxComponent;
 PostProcess::Settings MergeCameraPostFx(const PostProcess::Settings& base,
                                         const CameraPostFxComponent& comp);
 
+// MergeCameraPostFx の逆向き: グローバル設定 s と同じ見た目になる CameraPostFxComponent を作る
+// (MergeCameraPostFx(s, 戻り値) は s と同じ値になる)。ルック窓が、CameraPostFx の無いカメラの試しの初期値に使う。
+// Settings に無い項目 (SSAO / SSR / フロクセル / fxStack) は既定値のまま (呼び出し側が必要なら足す)
+CameraPostFxComponent CameraPostFxFromSettings(const PostProcess::Settings& s);
+
 } // namespace mye

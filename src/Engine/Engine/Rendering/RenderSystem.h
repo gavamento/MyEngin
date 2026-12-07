@@ -57,6 +57,7 @@ class NavDebugView;
 struct RenderResources;
 struct Texture;
 class TextureLibrary;
+struct LookOverride; // LookOverride.h (M109)
 
 // 描画中の同期遅延ロード (スカイ / LUT)。ロード済みならそれを返す。未ロードなら path を読むが、
 // 同じ GUID・同じファイル更新時刻で前回失敗していれば読まずに null を返す (failed に失敗を記録する)。
@@ -77,6 +78,16 @@ struct FrameTarget {
     ID3D11ShaderResourceView* depthSRV = nullptr;
     ID3D11DepthStencilView* dsvReadOnly = nullptr;
     uint32_t viewKey = 0;
+    // ---- M109 (末尾 append) ----
+    // 非 null = このビューだけ、カメラの CameraPostFx と fxstack 文書の代わりに look を使う (LookOverride.h)。
+    // null なら従来と完全に同一。viewKey 0 + cameraOverride と Lit 以外の Scene ビューでは無視される
+    const LookOverride* look = nullptr;
+    // このビューの時計 (view.viewFrameIndex = gTime とジッタ列) を、別の viewKey の描画通番へ揃える。
+    // kNoClockView = 自分の viewKey の通番。左右比較 (Game ビュー) で、左 (viewKey 1) を右 (viewKey 3) に揃えるのに使う。
+    // viewKey 1 を比較に使えるのは renderSceneToBackbuffer == false のエディタだけ (Runtime は viewKey 1 を
+    // バックバッファに使う)。揃え先の通番はその viewKey の描画後に進むので、揃え先より先に描くこと
+    static constexpr uint32_t kNoClockView = 0xFFFFFFFFu;
+    uint32_t clockViewKey = kNoClockView;
 };
 
 // 背景: docs/history/engine-core.md「RenderSystem.h — 設定項目の背景」
@@ -372,6 +383,11 @@ public:
     // M54b: 直近フレームのライト選別結果 (カリング + 決定論ソート + 上限)。
     // shadowSlot は M54c のシャドウアトラス (Render のアトラス割当) が読む
     LightSelection lightSelection;
+    // M109: 直近の Render の view.viewFrameIndex (clockViewKey の効果を SelfTest が確かめる。描画専用)
+    uint32_t LastViewFrameIndex() const { return lastViewFrameIndex_; }
+    // M109: グローバル設定 (postFxSettings / SSR / フロクセル) と同じ見た目の CameraPostFx。
+    // CameraPostFx の無いカメラの試しの初期値に使う (付けた瞬間に絵が跳ばない)
+    CameraPostFxComponent LookBaselinePostFx() const;
     // M109: 直近の Render で表面の上書きがしたこと (描画専用。窓の「対象数」と SelfTest が読む)
     const SurfaceOverrideStats& LastSurfaceOverrideStats() const { return surfaceOverrideStats_; }
     // M58c: 地形の統計 (ProfilerWindow / 手動確認用)。検査したチャンク総数と可視数
@@ -387,10 +403,9 @@ private:
     void ResolveCamera(World& world, const CameraOverride* cameraOverride, FrameContext& f);
     // M109: このビューのカメラが参照する fxstack を、アイテム収集より前に 1 回だけ解決する (読み込みはここだけ)。
     // 結果は f.fxDoc (表面の上書きの収集と、ユーザーポストへの反映が読む)
-    void ResolveFxStack(World& world, const FrameTarget& target, const CameraOverride* cameraOverride,
-                        FrameContext& f);
-    void DecideTaaAndFroxel(World& world, IRenderPath& path, const FrameTarget& target,
-                            const CameraOverride* cameraOverride, FrameContext& f);
+    void ResolveFxStack(World& world, RenderResources& resources, const FrameTarget& target,
+                        const CameraOverride* cameraOverride, FrameContext& f);
+    void DecideTaaAndFroxel(IRenderPath& path, const FrameTarget& target, FrameContext& f);
     void CollectLights(World& world, FrameContext& f);
     void CollectDrawables(World& world, RenderResources& resources, const FrameTarget& target, FrameContext& f);
     void RenderCascadeShadows(World& world, GraphicsDevice& device, ShaderManager& shaders,
@@ -407,7 +422,7 @@ private:
     void AllocateShadowAtlas(World& world, GraphicsDevice& device, ShaderManager& shaders, RenderResources& resources,
                              FrameContext& f);
     void PrepareEnvironment(World& world, GraphicsDevice& device, ShaderManager& shaders, RenderResources& resources,
-                            const FrameTarget& target, const CameraOverride* cameraOverride, FrameContext& f);
+                            const FrameTarget& target, FrameContext& f);
     void UpdateRtScene(GraphicsDevice& device, ShaderManager& shaders, RenderResources& resources,
                        const FrameTarget& target, FrameContext& f);
     void UpdateFroxel(GraphicsDevice& device, ShaderManager& shaders, const FrameTarget& target, FrameContext& f);
@@ -563,15 +578,18 @@ private:
     FailedTextureLoad    lutLoadFailed_;
     // 霧のノイズのマップ (M96)。2D 層 4 枚 + Volume 4 個の並び (どの場がどの番号かは描画ごとの並び)
     FailedTextureLoad    noiseMapLoadFailed_[8];
-    AssetID              loadedFxStackId_[4];       // 直前に読んだ fxStack ID
-    int64_t              loadedFxStackStamp_[4] = {}; // 直前に読んだ fxstack.json の更新時刻 (再読込の判定用)
-    // M109: viewKey 毎に読んだ fxstack 文書。ResolveFxStack が読み、f.fxDoc がこれを指す (const 参照)。
-    // fxDocValid_ が false = 文書なし (fxStack 無し / 読めない / このビューは注入しない)
+    // M109: viewKey 毎の fxstack 文書の写し。ResolveFxStack が FxStackLibrary (または LookOverride) から取り込み、
+    // f.fxDoc がこれを指す (const 参照)。fxDocValid_ が false = 文書なし (fxStack 無し / 読めない / このビューは注入しない)。
+    // fxMirrorIdentity_ = 写しの出所の識別値 (0 = 出所なし)、fxMirrorRevision_ = その版。どちらかが変わったときだけ取り込み直す
     FxStackAsset         fxDoc_[4];
     bool                 fxDocValid_[4] = {};
+    uint64_t             fxMirrorIdentity_[4] = {};
+    uint64_t             fxMirrorRevision_[4] = {};
     // 文書が変わったのに、まだユーザーポスト / コンピュートのランナーへ流していない (ResolvePost が流す)
     bool                 fxRunnerStale_[4] = {};
     uint64_t             surfaceOverrideSerial_[4] = {}; // viewKey 毎の描画通番 (派生マテリアルの Sweep の印)
+    bool                 surfaceOverrideActive_[4] = {}; // 直前の描画で表面の上書きを掛けたか (止めたとき派生を捨てる)
+    uint32_t             lastViewFrameIndex_ = 0;
     SurfaceOverrideStats surfaceOverrideStats_;           // 直近の描画の表面の上書き
     uint32_t             viewLane_ = 0;               // M101: SetViewLane
 };

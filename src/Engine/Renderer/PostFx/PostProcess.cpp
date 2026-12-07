@@ -48,6 +48,40 @@ PostProcess::Settings MergeCameraPostFx(const PostProcess::Settings& base,
     s.taaFeedback = comp.taaFeedback;
     return s;
 }
+
+CameraPostFxComponent CameraPostFxFromSettings(const PostProcess::Settings& s)
+{
+    CameraPostFxComponent c;
+    c.exposure = s.exposure;
+    c.tonemapMode = s.tonemap;
+    c.bloomOn = s.bloom;
+    c.bloomThreshold = s.bloomThreshold;
+    c.bloomIntensity = s.bloomIntensity;
+    c.fxaaOn = s.fxaa;
+    c.chromAberration = s.chromAberration;
+    c.vignetteIntensity = s.vignetteIntensity;
+    c.vignetteRadius = s.vignetteRadius;
+    c.saturation = s.saturation;
+    c.contrast = s.contrast;
+    c.colorFilter = s.colorFilter;
+    c.godrayIntensity = s.godrayIntensity;
+    c.godrayDecay = s.godrayDecay;
+    c.lutTexture = s.lutTexture;
+    c.lutIntensity = s.lutIntensity;
+    c.autoExposure = s.autoExposure != 0;
+    c.aeSpeed = s.aeSpeed;
+    c.aeMin = s.aeMin;
+    c.aeMax = s.aeMax;
+    c.dofFocusDistance = s.dofFocusDistance;
+    c.dofFocusRange = s.dofFocusRange;
+    c.dofMaxRadius = s.dofMaxRadius;
+    c.motionBlurIntensity = s.motionBlurIntensity;
+    c.mbMaxPixels = s.mbMaxPixels;
+    c.taaOn = s.taaOn != 0;
+    c.taaFeedback = s.taaFeedback;
+    return c;
+}
+
 namespace {
 
 // postfx_tonemap.hlsl の PostFx cbuffer と一致 (80 バイト)
