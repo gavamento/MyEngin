@@ -6,7 +6,7 @@
 
 ## やること
 1. **ADR-043** (`docs/adr/ADR-043-look-window.md`): 決定と却下案 — fxstack v2 を「カメラのルック」とする / 派生マテリアル方式 / 描画グループ (NoHash、Unity Rendering Layers 相当) / Custom Depth 方式のマスク / viewKey 1 を比較に借りる / ポストの時計を描画通番にする / 試し・適用・保存の流れ (1 Undo エントリ) / **Scene ビュー注入の方針変更** (M78 §4.1 #5「エディタ視界は不変」を「既定は不変、ルックを表示 ON のときだけ注入」へ。既定 OFF の根拠と、`CameraFxState` を消してよいビューの規則) / **スキンのサーフェス** (生成エントリのスキン版 = `gWorld` に skin × World を入れて作者の VSMain を呼ぶ。個別マテリアルでも使える。速度は既存スキンと同じ v1 制限)。spec §2 の根拠と公式情報の URL を引く
-2. **engine_spec.md**: ルック窓・fxstack v2・RenderGroup (TypeId 102)・SimSnapshot v83・`MyEnginePostFrame` の拡張・標準シェーダー集・制限 (Deferred の画面空間効果・半透明マスク・スキン速度の v1 制限・アトラス影の変位なし) と、Scene ビューの「ルックを表示」、M79 の「スキン + サーフェス未対応」の記述の削除・更新を該当章へ。§6.3 の規則 15 許可リストに足したものがあれば同時に更新
+2. **engine_spec.md**: ルック窓・fxstack v2・RenderGroup (TypeId 102、SimSnapshot は v82 のまま = 理由も)・`MyEnginePostFrame` の拡張・標準シェーダー集・制限 (Deferred の画面空間効果・半透明マスク・スキン速度の v1 制限・アトラス影の変位なし) と、Scene ビューの「ルックを表示」、M79 の「スキン + サーフェス未対応」の記述の削除・更新を該当章へ。§6.3 の規則 15 許可リストに足したものがあれば同時に更新
 3. **作者向け docs**: 標準シェーダーの一覧と、自作シェーダーを上書きで使うときの規約 (`_BaseColor` / `_MainTex` / `_NormalMap` の名前で引き継がれる、ポストの新しい定数)、スキンで使うときの規約 (`gWorld` を使う・`BLENDINDICES` / `BLENDWEIGHT` は予約)
 4. **docs/test_checklists.md**: ルック窓の手動確認 (試し / 適用 / Undo / 保存 / 未保存で閉じる / Play 中 / 比較の分割線と Play 中のクリック / Runtime での見え方)
 5. **Runtime 確認** (撮影は `--frames N` (N > `--shot-frame`) を必ず付ける。`--screenshot` だけではプロセスが終わらない既知の挙動。sub-01 round 1 で「撮影後に Runtime.exe が終了しない」と報告があったので、`--frames` 付きで正常終了することもここで確かめ、付けても終わらなければ不具合として planner へ返す): 表面の全体上書き (StdToon、スキンのキャラクターを含む) + グループ付きポスト (StdOutline を G1) を適用・保存したシーンを Runtime.exe で撮り、エディタの Game ビューの絵と同じ見た目であることを確かめる (画像パスを実装メモへ。シーンは一時物でよい)
@@ -24,7 +24,7 @@
 - 作者向け docs (既存の project-shaders 系 docs の隣)
 
 ## 受け入れ条件 (このサブ)
-1. ADR-043 と engine_spec が実装 (sub-01〜08 のコミット) と一致する。番号 (TypeId 102 / SimSnapshot v83 / ADR-043) が実コードと一致 — 文書の差分レビュー + grep
+1. ADR-043 と engine_spec が実装 (sub-01〜08 のコミット) と一致する。番号 (TypeId 102 / SimSnapshot v82 据え置き / ADR-043) が実コードと一致 — 文書の差分レビュー + grep
 2. Runtime.exe で保存したルックが出る (表面の全体上書きとグループ付きポスト) — Runtime.exe の `--screenshot`
 3. `bin\x64\Debug\Editor.exe --selftest-full` PASS、`bin\x64\Release\Editor.exe --selftest` PASS
 4. `tools\check_rules.ps1` 0 error

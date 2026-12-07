@@ -2724,6 +2724,16 @@ struct CameraOwnerComponent {
     static inline ComponentTypeId sTypeId = kInvalidComponentType;
 };
 
+// ---- 描画グループ (M109、TypeId=102) ----
+// 見た目専用の印。表面の上書きとポストの物単位の「範囲」に使う (ルック窓)。bit i = グループ i+1 (1〜8)。
+// 描画専用なので **kComponentNoHash** (付け外しで WorldHash・リプレイは変わらない)。
+// 実効値は自分 + 祖先の OR (Engine/Scene/RenderGroups.h)。
+// mask は 4 バイトで持つが意味があるのは下位 8 ビットだけ (Inspector / 判定側が上位を無視する)
+struct RenderGroupComponent {
+    uint32_t mask = 0;
+    static inline ComponentTypeId sTypeId = kInvalidComponentType;
+};
+
 class World;
 
 // エンティティが有効か。ActiveComponent が無ければ有効 / enabled==false なら無効。

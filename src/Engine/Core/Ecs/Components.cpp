@@ -2166,6 +2166,12 @@ void RegisterBuiltinComponents()
     RegisterComponent<CameraOwnerComponent>("CameraOwner", {
         MYE_JP("レーン", MYE_FIELD_TIP(CameraOwnerComponent, lane, Int32, "this camera is a candidate only on the machine whose local player is this lane (online: each player sees their own camera). Cameras without CameraOwner are candidates everywhere. Negative = never")),
     }, kComponentNoHash);
+
+    // M109: 描画グループ (TypeId=102、末尾 append)。描画専用の **kComponentNoHash**
+    static_assert(sizeof(RenderGroupComponent) == 4, "RenderGroupComponent: no implicit padding");
+    RegisterComponent<RenderGroupComponent>("RenderGroup", {
+        MYE_JP("グループ", ::mye::FieldDesc{ .name = "mask", .type = ::mye::FieldType::UInt32, .offset = static_cast<uint32_t>(offsetof(RenderGroupComponent, mask)), .minVal = 0.0f, .maxVal = 255.0f, .tooltip = "render groups 1 to 8 (bit 0 = group 1). Used only to choose where a Look override applies; it never changes the simulation" }),
+    }, kComponentNoHash);
 }
 
 } // namespace mye

@@ -52,6 +52,8 @@ void BuildScene(Scene& scene)
     c.AddComponent<ColliderComponent>();
     // v82 (M99f): 描画専用 (NoHash) のコンポーネントもカラム生バイトで往復する
     a.AddComponent<RenderCullingComponent>()->maxDrawDistance = 321.5f;
+    // M109: RenderGroup (TypeId 102、NoHash) も v82 の World 節のままカラム生バイトで往復する (版は上げない)
+    c.AddComponent<RenderGroupComponent>()->mask = 0xA5;
     w.ApplyStructuralChanges();
 
     if (auto* t = w.GetComponent<LocalTransform>(a.Id())) {
@@ -177,6 +179,23 @@ bool RunSimSnapshotSelfTest()
         return found;
     };
     check(renderCullingDistance(0.0f) == 321.5f, "RenderCulling is on the captured entity before it is broken");
+    // RenderGroup の値を持つ唯一のエンティティ (壊す前後の確認用)
+    auto renderGroupMask = [&w](int64_t set) {
+        int64_t found = -1;
+        const ComponentTypeId req[] = { RenderGroupComponent::sTypeId };
+        w.ForEachArchetype(req, [&](Archetype& arch) {
+            const int gi = arch.FindTypeIndex(RenderGroupComponent::sTypeId);
+            for (uint32_t row = 0; row < arch.Count(); ++row) {
+                auto* g = static_cast<RenderGroupComponent*>(arch.GetPtr(gi, row));
+                found = g->mask;
+                if (set >= 0) {
+                    g->mask = static_cast<uint32_t>(set);
+                }
+            }
+        });
+        return found;
+    };
+    check(renderGroupMask(0) == 0xA5, "RenderGroup is on the captured entity before it is broken");
     w.Rng().NextU32();
     scene.Time().paused = false;
     scene.Time().scalePercent = 100;
@@ -203,7 +222,7 @@ bool RunSimSnapshotSelfTest()
           "world hash is bit-identical after restore");
     check(ArchetypeShape(w) == shape0, "archetype creation order and row counts are preserved");
     check(renderCullingDistance(-1.0f) == 321.5f, "RenderCulling (NoHash, v82) values are restored as raw column bytes");
-    check(w.Rng().State() == rngState0, "world RNG state is restored");
+    check(renderGroupMask(-1) == 0xA5, "RenderGroup (NoHash, TypeId 102) is restored as raw column bytes without a version bump");    check(w.Rng().State() == rngState0, "world RNG state is restored");
     check(scene.PeekNextFileId() == nextFileId0, "scene nextFileId is restored");
     check(scene.SourcePath() == L"C:\\proj\\assets\\scenes\\probe.scene.json",
           "scene source path is restored");

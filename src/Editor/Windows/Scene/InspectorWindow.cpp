@@ -50,6 +50,7 @@
 #include "Engine/Engine/Tilemap/TilemapAssets.h" // M94j: Tilemap.tilemap のピッカー
 #include "Editor/Windows/Scene/TileAssetInspector.h" // M94j: .tilepalette.json / .tilemap.json の簡易表示
 #include "Engine/Engine/Scene/Tags.h" // 汎用タグの読み書き (Tags::OwnMask / SetOwnMask)
+#include "Engine/Engine/Scene/RenderGroups.h" // M109: 描画グループのトグル数 (kGroupCount)
 #include "Engine/Engine/RayTracing/RtScope.h" // RT の実効値と根拠 (描画と同じ判定)
 #include "Engine/Engine/Rendering/RenderSystem.h" // RT のタグ規則 / レーンの on/off
 #include "Editor/Scene/Selection.h"
@@ -1267,6 +1268,7 @@ void InspectorWindow::DrawComponentFields(EngineContext& ctx, Selection& selecti
             || f.type == FieldType::EntityRef
             || (std::strcmp(desc.name, "Collider") == 0
                 && std::strcmp(f.name, "mask") == 0)
+            || (std::strcmp(desc.name, "RenderGroup") == 0 && std::strcmp(f.name, "mask") == 0) // M109
             // M59a2: 材料上書きチェックボックスもクリック即確定 = 自前 Undo
             || (std::strcmp(desc.name, "Collider") == 0
                 && std::strcmp(f.name, "materialOverrideBits") == 0);
@@ -2616,6 +2618,33 @@ bool InspectorWindow::DrawField(EngineContext& ctx, const char* componentName, v
                 }
                 ImGui::EndPopup();
             }
+        } else if (componentName && std::strcmp(componentName, "RenderGroup") == 0
+                   && std::strcmp(field.name, "mask") == 0) {
+            // M109: 描画グループ 1〜8 のトグル。クリック即確定なので Undo は自前 (mask と同じ方式、マルチ選択は全対象へ)
+            uint32_t& m = *static_cast<uint32_t*>(p);
+            ImGui::PushID(field.name);
+            ImGui::TextUnformatted(labelText);
+            for (int i = 0; i < RenderGroups::kGroupCount; ++i) {
+                char name[48];
+                std::snprintf(name, sizeof(name), "%s %d", Tr(StrId::Insp_RenderGroupName), i + 1);
+                bool on = ((m >> i) & 1u) != 0u;
+                ImGui::PushID(i);
+                if (ImGui::Checkbox(name, &on)) {
+                    const uint32_t next = m ^ (1u << i);
+                    undo.Record("Modify Render Group", *ctx.scene, selection, fids,
+                                UndoStack::StructuralChanges::None, [&] {
+                        for (void* c : comps) {
+                            *reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(c) + field.offset) = next;
+                        }
+                    });
+                    changed = true;
+                }
+                ImGui::PopID();
+                if ((i % 2) == 0) {
+                    ImGui::SameLine(180.0f); // 2 列表示
+                }
+            }
+            ImGui::PopID();
         } else if (componentName && std::strcmp(componentName, "Collider") == 0
                    && std::strcmp(field.name, "materialOverrideBits") == 0) {
             // M59a2: 材料の上書きはプロパティ別チェックボックス (mask と同じ自前 Undo 方式 —

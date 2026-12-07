@@ -22,7 +22,7 @@ inline constexpr bool kSkinSurfaceOverrideEnabled = true;
 struct SurfaceOverrideItem
 {
     uint64_t tagMask    = 0;     // TagComponent の実効マスク (自分 + 祖先の OR)
-    uint8_t  groupMask  = 0;     // RenderGroup の実効マスク (bit i = グループ i+1)。グループ未実装の間は 0
+    uint8_t  groupMask  = 0;     // RenderGroup の実効マスク (bit i = グループ i+1、RenderGroups::EffectiveMask)
     bool     skinned    = false; // SkinnedMeshComponent を持つ
     bool     customSurface = false; // 元のマテリアルが自作サーフェス (*.surface)
 };

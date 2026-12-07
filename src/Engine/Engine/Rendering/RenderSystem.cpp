@@ -26,6 +26,7 @@
 #include "Engine/Engine/Particles/ParticleSystem.h"
 #include "Engine/Engine/Rendering/DistanceCull.h"
 #include "Engine/Engine/Scene/Tags.h" // M109: 表面の上書きのタグ範囲 (EffectiveMask)
+#include "Engine/Engine/Scene/RenderGroups.h" // M109: 表面の上書きのグループ範囲
 #include "Engine/Engine/Physics/Ragdoll/Ragdoll.h" // M60g1: 剛体が骨を駆動しているときのパレット
 #include "Engine/Engine/Animation/SkinningSystem.h" // M18 追補: クロスフェード込みのポーズ評価
 #include "Engine/Engine/RayTracing/RtScope.h" // RT の適用範囲 (個別設定 / タグ規則)
@@ -1516,6 +1517,7 @@ void RenderSystem::CollectDrawables(World& world, RenderResources& resources, co
     std::vector<ActiveSurfaceOverride> activeOverrides; // f.fxDoc->passes と同じ添字 (surface 以外は空のまま)
     std::vector<uint8_t> overrideActive;                 // 同添字で有効 (surface && enabled && valid) か
     bool overrideNeedsTags = false;
+    bool overrideNeedsGroups = false;
     const uint32_t overrideOwner = target.viewKey;
     uint64_t overrideSerial = 0;
     SurfaceOverrideStats overrideStats;
@@ -1538,9 +1540,12 @@ void RenderSystem::CollectDrawables(World& world, RenderResources& resources, co
                 active.idHash = HashStr(entry.id);
                 overrideActive[i] = 1;
                 overrideNeedsTags = overrideNeedsTags || entry.scope == SurfaceScope::Tag;
+                overrideNeedsGroups = overrideNeedsGroups || entry.scope == SurfaceScope::Group;
                 ++overrideStats.activeEntries;
             }
         }
+        // グループ範囲の行があっても、RenderGroup が 1 つも無ければ祖先を辿らない (実効マスクは全部 0)
+        overrideNeedsGroups = overrideNeedsGroups && RenderGroups::AnyInWorld(world);
     }
     const ComponentTypeId req[] = { MeshRendererComponent::sTypeId, WorldMatrixComponent::sTypeId };
     world.ForEachArchetype(req, [&](Archetype& arch) {
@@ -1613,6 +1618,7 @@ void RenderSystem::CollectDrawables(World& world, RenderResources& resources, co
                 item.skinned = skinComp != nullptr;
                 item.customSurface = resources.materials.SurfaceShaderName(mr->material) != nullptr;
                 item.tagMask = overrideNeedsTags ? Tags::EffectiveMask(world, e) : 0;
+                item.groupMask = overrideNeedsGroups ? RenderGroups::EffectiveMask(world, e) : uint8_t{ 0 };
                 const SurfaceOverrideResolution won =
                     ResolveSurfaceOverride(f.fxDoc->passes, item, kSkinSurfaceOverrideEnabled);
                 overrideStats.skinExcluded += won.skinExcluded ? 1 : 0;

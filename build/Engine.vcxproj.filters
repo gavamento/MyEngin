@@ -1077,6 +1077,9 @@
     <ClCompile Include="..\src\Engine\Engine\Scene\Prefab.cpp">
       <Filter>Engine\Scene</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\Engine\Engine\Scene\RenderGroups.cpp">
+      <Filter>Engine\Scene</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\Engine\Engine\Scene\SaveGame.cpp">
       <Filter>Engine\Scene</Filter>
     </ClCompile>
@@ -2320,6 +2323,9 @@
       <Filter>Engine\Scene</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Engine\Scene\Prefab.h">
+      <Filter>Engine\Scene</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Engine\Engine\Scene\RenderGroups.h">
       <Filter>Engine\Scene</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Engine\Scene\SaveGame.h">

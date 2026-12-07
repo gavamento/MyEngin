@@ -56,7 +56,7 @@
 | 試し中に適用中の設定が外から変わったら | Inspector の CameraPostFx 編集・Undo・シーン切替・カメラ切替で、試しの土台が変わりうる | — | 試しは「試し開始時の適用中のスナップショット + 全文コピー」で持ち、土台が変わったら窓に帯「適用中の設定が変わりました」+「試しを捨てて読み直す」を出す (自動の合成はしない)。試しに変更が無い間は試し = 適用中に毎フレーム追従する |
 | Inspector の fxstack 編集と二重編集にならないか | Inspector は自前のコピー (`fxstackEdit_`) を読み書きし即ファイル保存 | — | Inspector の fxstack 編集は `FxStackLibrary` の文書を読む (未保存の適用があればそれが見える)。Inspector の保存はファイルを書き、その文書の未保存を消す (従来の即保存の挙動は変えない) |
 | ルック窓を閉じたら試しはどうなるか | — | — | 未適用の変更があれば「適用 / 破棄 / キャンセル」を聞く。窓が閉じている間は試しを描画に出さない |
-| 番号の現在地 | TypeId 最大 101 (`CameraOwnerComponent`、`Components.h:2718`)。`kSimSnapshotVersion` = 82 (`SimSnapshot.h:161`、v82 = RenderCulling NoHash でも上げた前例)。ADR 最新 042。check_rules 最終 規則 22。ABI `MYE_API_VERSION` 37 | — | **TypeId 102 = RenderGroup、SimSnapshot v83、ADR-043**。ABI 変更なし (スクリプトからのグループ操作は後回し)。check_rules の新規則は作らない (既存の規則 9 / 15 / ローカライズ検査と SelfTest のリフレクション照合で足りる。規則 9 の照合表にサーフェス用の `MYE_MAX_BONES` を 1 行足す = sub-10)。スキン対応 (sub-10) でも TypeId・SimSnapshot・ABI は増えない (シェーダー側だけの変更)。※ M101 の CameraOwner (TypeId 101、NoHash) は SimSnapshot を上げていない — 本件の範囲外だが、sub-02 で版上げが本当に要るか (World 節のカラム生バイトが変わるか) を実測して記録する |
+| 番号の現在地 | TypeId 最大 101 (`CameraOwnerComponent`、`Components.h:2718`)。`kSimSnapshotVersion` = 82 (`SimSnapshot.h:161`、v82 = RenderCulling NoHash でも上げた前例)。ADR 最新 042。check_rules 最終 規則 22。ABI `MYE_API_VERSION` 37 | — | **TypeId 102 = RenderGroup、SimSnapshot は v82 のまま (sub-02 の実測で確定。下の §4.2)、ADR-043**。ABI 変更なし (スクリプトからのグループ操作は後回し)。check_rules の新規則は作らない (既存の規則 9 / 15 / ローカライズ検査と SelfTest のリフレクション照合で足りる。規則 9 の照合表にサーフェス用の `MYE_MAX_BONES` を 1 行足す = sub-10)。スキン対応 (sub-10) でも TypeId・SimSnapshot・ABI は増えない (シェーダー側だけの変更)。※ M101 の CameraOwner (TypeId 101、NoHash) は SimSnapshot を上げていない — 本件の範囲外だが、sub-02 で版上げが本当に要るか (World 節のカラム生バイトが変わるか) を実測して記録する |
 
 参考にした公式情報:
 - Unity URP Render Objects (Override Mode: None / Material / Shader — Shader は元マテリアルのプロパティを保つ): https://docs.unity3d.com/Packages/com.unity.render-pipelines.universal@16.0/manual/renderer-features/renderer-feature-render-objects.html
@@ -214,13 +214,14 @@
 #### `RenderGroupComponent` (TypeId 102)
 ```cpp
 struct RenderGroupComponent {
-    uint8_t mask = 0; // bit i = グループ i+1
-    uint8_t reserved[3] = {};
+    uint32_t mask = 0; // bit i = グループ i+1。意味があるのは下位 8 ビット (判定・Inspector は上位を無視)
 };
 ```
+(sub-02 round 1 で `uint8_t mask + reserved[3]` から変更: リフレクションに UInt8 の欄型が無く、足すとスクリプトのホスト・コード生成・JSON・C# 側の分岐へ波及するため。サイズ 4・オフセット 0 は同じ)
 - **kComponentNoHash** (描画専用。WorldHash・リプレイに入らない)。シーン保存は通常のコンポーネントとして
 - 実効値 = 自分と祖先全部の OR (`Tags::EffectiveMask` と同じ走り方)
-- `kSimSnapshotVersion` 82 → 83 (v82 の RenderCulling と同じ扱い。sub-02 で World 節が変わることを実測)
+- `kSimSnapshotVersion` は **82 のまま** (sub-02 round 1 で確定)。World 節はアーキタイプごとに (型 ID 列・要素サイズ・カラム生バイト) を書く形式で、新しい型を持つ物が居なければ 1 バイトも変わらない。持つ blob を旧版が読むと、`World::SnapshotRead` の「型 ID の範囲・要素サイズ」の検査で明示的に拒否される (誤読しない)。M101 の CameraOwner (TypeId 101) と同じ扱い。M99f が v82 に上げたのはこの検査がある中での慎重側の判断で、上げなくても壊れない
+- 全ビット 0 の扱い: ルック窓のグループ割当 (sub-05) は 0 になったらコンポーネントを外す (自動で付けたものを自動で片付ける)。Inspector のトグルで 0 にしたときは外さない (使い手が自分で付けた物を手の下で消さない)。どちらも描画上は「グループなし」と同じ
 
 #### `MyEnginePostFrame` (ProjectPostCommon.hlsli の b0)
 | オフセット | 名前 | 値 |
@@ -310,7 +311,7 @@ C++ 側の構造体を正本にし、SelfTest がリフレクションのオフ�
 2. 表面の上書き (全体) が Forward と Deferred の両方で効き、`_BaseColor` / `_MainTex` が元マテリアルから引き継がれ、CSM 影も上書きの形で落ちる — SelfTest (WARP のオフスクリーン描画で画素を照合) + Runtime.exe のスクショ
 3. 上書きの解決規則: タグ範囲 (祖先込み)・後勝ち・除外 (自作サーフェスは既定で除外。スキンは sub-10 までは除外、sub-10 以降は対象)・対象数の数え方 — SelfTest (ヘッドレスの解決関数)
 4. ルックを使わないシーンは絵と決定論が変わらない — `Editor.exe --selftest-full` (既存 golden 含む) + `tools\replay_verify.bat`
-5. `RenderGroupComponent` が TypeId 102 で登録され、付けても WorldHash が変わらず、保存往復し、実効値が祖先の OR になる。SimSnapshot が v83 — SelfTest
+5. `RenderGroupComponent` が TypeId 102 で登録され、付けても WorldHash が変わらず、保存往復し、実効値が祖先の OR になる。RenderGroup を持つ物が居ても SimSnapshot (v82) が往復する — SelfTest
 6. 表面の上書きのグループ範囲が効く — SelfTest
 7. ポストの物単位: グループの画素だけに効き、他の物に隠れた部分には効かず、`maskDilatePx` で縁が広がり、スキンメッシュも対象になり、TAA 有効で 2 フレーム続けてもマスクの縁が揺れない — SelfTest (WARP)
 8. グループ付きパスが無いビューではグループマスクパスが走らない — SelfTest (パス実行数) + 4.
@@ -338,7 +339,7 @@ C++ 側の構造体を正本にし、SelfTest がリフレクションのオフ�
 | サブ | 題名 | 依存 | 受け入れ条件 (5. の番号) | コミット件名候補 |
 |---|---|---|---|---|
 | sub-01 | fxstack v2 と表面の上書き描画 (全体・タグ) | なし | 1, 2, 3, 4 | "M109a: fxstack v2 と表面の上書き (全体・タグ、派生マテリアル)" |
-| sub-02 | 描画グループと表面上書きのグループ範囲 | sub-01 | 5, 6, 4 | "M109b: 描画グループ (RenderGroup、TypeId 102、SimSnapshot v83) と表面上書きのグループ範囲" |
+| sub-02 | 描画グループと表面上書きのグループ範囲 | sub-01 | 5, 6, 4 | "M109c: 描画グループ (RenderGroup、TypeId 102) と表面上書きのグループ範囲" |
 | sub-03 | ポストの物単位 (グループマスク + 合成) | sub-02 | 7, 8, 4 | "M109c: ポストの物単位 (グループマスクと合成)" |
 | sub-04 | ルックの重ね (LookOverride)・FxStackLibrary・Scene ビュー注入の方針変更 | sub-01 | 9, 10, 4 | "M109d: 試しの描画入力 (LookOverride) とメモリ上の fxstack 文書" |
 | sub-05 | ルック窓 (一覧・試し・適用・戻す・保存) | sub-02, sub-03, sub-04 | 11, 12, 17, 18, 19 | "M109e: ルック窓 (一覧・試し・適用・保存)" |
@@ -402,4 +403,5 @@ C++ 側の構造体を正本にし、SelfTest がリフレクションのオフ�
 - 2026-12-07 (ユーザー回答 #5、司会経由): Scene ビューに「ルックを表示」切替 (既定 OFF) を追加。`ProjectFxStackPolicy.h` の注入規則を「cameraOverride でも look があれば注入」に変更 (M78 §4.1 #5 の方針を条件付きで変える。ADR-043 に記録)。sub-04 に方針変更と `CameraFxState` を消すビューの規則、sub-06 に切替 UI と受け入れ条件 #26。#9 を書き換え
 - 2026-12-07 (ユーザー回答 #0): 状態を「確定」に
 - 2026-12-07 (coder SELF_EVAL sub-01 round 1): (1) sub-01 の「viewKey 0 は文書なし」を訂正。viewKey 0 はポスト用には従来どおり文書を読み、表面の上書きだけ掛けない (字義どおりだと既存のポスト挙動が変わる = 仕様の誤り)。(2) §4.2 に未知 version の扱い (WARN で継続) と負の boundsPadding (無効行) を追記。(3) fxstack は `enablePostFx = false` (HDR 無し) のビューでも読まれるようになった (表面の上書きは HDR 配管と無関係に効くべきなので妥当)
+- 2026-12-07 (coder SELF_EVAL sub-02 round 1): RenderGroup の `mask` を uint32_t に (UInt8 の欄型が無いため)。SimSnapshot を上げない (実測と読み込み側の型 ID 検査が根拠)。mask 0 の扱い (窓は外す / Inspector は残す) を §4.2 に明記。番号の行・受け入れ条件 5・sub-02 の件名を直した
 - 2026-12-07 (coder SELF_EVAL sub-10 round 1): §4.1 スキン節に、スキン版のキャッシュを別ファイルにすること、予約 semantic の違反をどこで検出するかを追記 (どちらも実装の詳細を仕様へ写しただけで、挙動は変わらない)

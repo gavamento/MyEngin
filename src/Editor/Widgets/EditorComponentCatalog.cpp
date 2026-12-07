@@ -39,6 +39,8 @@ const std::unordered_map<std::string, ComponentUiInfo>& Table()
         { "Decal", { ICON_FA_STAMP, "Rendering", "デカール" } },
         // M99f: 物ごとの最大描画距離・画面サイズカリングの除外。描画専用レーン
         { "RenderCulling", { ICON_FA_EYE_SLASH, "Rendering", "描画カリング" } },
+        // M109: 見た目専用のグループ印 (ルック窓の「範囲: グループ」で使う)。描画専用レーン
+        { "RenderGroup", { ICON_FA_LAYER_GROUP, "Rendering", "描画グループ" } },
         // M56f: ローカル反射プローブ。焼いた cubemap を環境スペキュラへ差し込む描画レーン
         { "ReflectionProbe", { ICON_FA_GLOBE, "Rendering", "反射プローブ" } },
         // 水面波 (Gerstner 波)

@@ -298,6 +298,7 @@
     <ClCompile Include="..\src\Engine\Engine\Replay\WorldHasherSelfTest.cpp" />
     <ClCompile Include="..\src\Engine\Engine\Scene\EntityNaming.cpp" />
     <ClCompile Include="..\src\Engine\Engine\Scene\Prefab.cpp" />
+    <ClCompile Include="..\src\Engine\Engine\Scene\RenderGroups.cpp" />
     <ClCompile Include="..\src\Engine\Engine\Scene\SaveGame.cpp" />
     <ClCompile Include="..\src\Engine\Engine\Scene\Scene.cpp" />
     <ClCompile Include="..\src\Engine\Engine\Scene\SceneSelfTest.cpp" />
@@ -713,6 +714,7 @@
     <ClInclude Include="..\src\Engine\Engine\Scene\EntityNaming.h" />
     <ClInclude Include="..\src\Engine\Engine\Scene\GameObject.h" />
     <ClInclude Include="..\src\Engine\Engine\Scene\Prefab.h" />
+    <ClInclude Include="..\src\Engine\Engine\Scene\RenderGroups.h" />
     <ClInclude Include="..\src\Engine\Engine\Scene\SaveGame.h" />
     <ClInclude Include="..\src\Engine\Engine\Scene\Scene.h" />
     <ClInclude Include="..\src\Engine\Engine\Scene\SceneSelfTest.h" />

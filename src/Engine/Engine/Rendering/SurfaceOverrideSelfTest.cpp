@@ -25,8 +25,11 @@
 #include "Engine/Core/Util/Hash.h"
 #include "Engine/Engine/Rendering/RenderSystem.h"
 #include "Engine/Engine/Rendering/SurfaceOverride.h"
+#include "Engine/Engine/Replay/WorldHasher.h"
 #include "Engine/Engine/Scene/GameObject.h"
+#include "Engine/Engine/Scene/RenderGroups.h"
 #include "Engine/Engine/Scene/Scene.h"
+#include "Engine/Engine/Scene/SceneSerializer.h"
 #include "Engine/Engine/Scene/Tags.h"
 #include "Engine/Platform/PathUtil.h"
 #include "Engine/Renderer/Device/GpuResources.h"
@@ -97,7 +100,7 @@ void TestResolve()
         const std::vector<FxStackEntry> p63 = { SurfaceEntry("a", SurfaceScope::Tag, 63) };
         Check(ResolveSurfaceOverride(p63, hi, false).entry == 0, "タグ: 上端の 63 番も効く");
     }
-    // グループ (このサブでは groupMask は常に 0 だが、解決関数自体は正しく動くこと)
+    // グループ (item.groupMask は RenderGroups::EffectiveMask の値)
     {
         const std::vector<FxStackEntry> passes = { SurfaceEntry("a", SurfaceScope::Group, -1, 2) };
         SurfaceOverrideItem g;
@@ -154,6 +157,85 @@ void TestResolve()
         const SurfaceOverrideResolution r = ResolveSurfaceOverride(empty, plain, false);
         Check(r.entry == -1 && !r.skinExcluded && !r.customExcluded, "該当なし: 空の fxstack");
     }
+}
+
+// ---------------------------------------------------------------------------
+// RenderGroupComponent (M109 sub-02): 登録・NoHash・保存の往復・祖先との OR (ヘッドレス)
+// ---------------------------------------------------------------------------
+void TestRenderGroup()
+{
+    MYE_LOG_INFO("-- RenderGroup: 登録・NoHash・保存・実効値 --");
+    const ComponentTypeId id = RenderGroupComponent::sTypeId;
+    Check(id == 102 && ComponentRegistry::Get().FindByName("RenderGroup") == id, "登録: TypeId 102 (末尾 append)");
+    const ComponentDesc& desc = ComponentRegistry::Get().Desc(id);
+    Check((desc.flags & kComponentNoHash) != 0 && desc.size == 4, "登録: kComponentNoHash、サイズ 4 バイト");
+    Check(RenderGroupComponent{}.mask == 0, "既定値: マスク 0 (どのグループにも入らない)");
+
+    Check(RenderGroups::BitOf(1) == 0x01 && RenderGroups::BitOf(8) == 0x80 && RenderGroups::BitOf(0) == 0
+              && RenderGroups::BitOf(9) == 0 && RenderGroups::BitOf(-1) == 0,
+          "BitOf: 1..8 だけがビットになり、範囲外は 0");
+
+    Scene scene;
+    World& w = scene.GetWorld();
+    GameObject root = scene.CreateGameObjectTracked("Root");
+    GameObject child = scene.CreateGameObjectTracked("Child");
+    GameObject grand = scene.CreateGameObjectTracked("Grand");
+    GameObject lone = scene.CreateGameObjectTracked("Lone");
+    child.SetParent(root);
+    grand.SetParent(child);
+    w.ApplyStructuralChanges();
+
+    Check(!RenderGroups::AnyInWorld(w), "AnyInWorld: 付いた物が無ければ false");
+    Check(RenderGroups::EffectiveMask(w, grand.Id()) == 0, "実効値: 何も付いていなければ 0");
+
+    // NoHash: 付けても値を変えても外しても WorldHash が動かない
+    const uint64_t hash0 = HashWorld(w);
+    root.AddComponent<RenderGroupComponent>()->mask = 0x01; // G1
+    w.ApplyStructuralChanges();
+    Check(HashWorld(w) == hash0, "NoHash: RenderGroup を付けても WorldHash が変わらない");
+    w.GetComponent<RenderGroupComponent>(root.Id())->mask = 0x81;
+    Check(HashWorld(w) == hash0, "NoHash: 値を変えても WorldHash が変わらない");
+
+    // 親 G1 + 子 G3 → 子の実効 = G1 | G3。孫は自分では持たないが祖先から継承する
+    child.AddComponent<RenderGroupComponent>()->mask = 0x04; // G3
+    w.GetComponent<RenderGroupComponent>(root.Id())->mask = 0x01;
+    w.ApplyStructuralChanges();
+    Check(HashWorld(w) == hash0, "NoHash: 子へ付けても WorldHash が変わらない");
+    Check(RenderGroups::AnyInWorld(w), "AnyInWorld: 付いた物があれば true");
+    Check(RenderGroups::OwnMask(w, child.Id()) == 0x04, "OwnMask: 自分の分だけ");
+    Check(RenderGroups::EffectiveMask(w, root.Id()) == 0x01, "実効値: 親は自分の G1 だけ");
+    Check(RenderGroups::EffectiveMask(w, child.Id()) == (0x01 | 0x04), "実効値: 子 = 親 G1 | 自分 G3");
+    Check(RenderGroups::EffectiveMask(w, grand.Id()) == (0x01 | 0x04), "実効値: 孫は祖先の OR を継承する");
+    Check(RenderGroups::EffectiveMask(w, lone.Id()) == 0, "実効値: 無関係な物は 0");
+    w.GetComponent<RenderGroupComponent>(child.Id())->mask = 0x1FF; // 範囲外のビット (別バージョンのシーン等)
+    Check(RenderGroups::OwnMask(w, child.Id()) == 0xFF, "OwnMask: 下位 8 ビットだけを見る");
+
+    // シーン保存 → 読み込みで mask が往復する。マスク 0 のコンポーネントも「付いたまま」往復する (他の NoHash 型と同じ)
+    w.GetComponent<RenderGroupComponent>(child.Id())->mask = 0xA1;
+    lone.AddComponent<RenderGroupComponent>();
+    w.ApplyStructuralChanges();
+    const uint64_t rootFid = scene.EnsureFileId(root.Id());
+    const uint64_t childFid = scene.EnsureFileId(child.Id());
+    const uint64_t loneFid = scene.EnsureFileId(lone.Id());
+    const nlohmann::json saved = SceneSerializer::SaveToJson(scene);
+    Scene loaded;
+    Check(SceneSerializer::LoadFromJson(loaded, saved), "保存: 読み込みが成功する");
+    auto loadedMask = [&](uint64_t fid) -> int64_t {
+        const GameObject go = loaded.FindByFileId(fid);
+        const auto* g = go ? loaded.GetWorld().GetComponent<RenderGroupComponent>(go.Id()) : nullptr;
+        return g != nullptr ? static_cast<int64_t>(g->mask) : -1;
+    };
+    Check(loadedMask(rootFid) == 0x01 && loadedMask(childFid) == 0xA1, "保存: mask が往復する");
+    Check(loadedMask(loneFid) == 0, "保存: マスク 0 のコンポーネントは 0 のまま残る");
+    Check(HashWorld(loaded.GetWorld()) == HashWorld(w), "保存: 読み込んだワールドの WorldHash が元と一致する");
+
+    // 外す: 付けて外しただけなら WorldHash は元のまま、実効値も戻る
+    root.RemoveComponent<RenderGroupComponent>();
+    child.RemoveComponent<RenderGroupComponent>();
+    lone.RemoveComponent<RenderGroupComponent>();
+    w.ApplyStructuralChanges();
+    Check(HashWorld(w) == hash0 && !RenderGroups::AnyInWorld(w) && RenderGroups::EffectiveMask(w, grand.Id()) == 0,
+          "外す: WorldHash は付ける前のまま、実効値も 0 に戻る");
 }
 
 // ---------------------------------------------------------------------------
@@ -377,11 +459,13 @@ void RunScenarios(const char* label, GraphicsDevice& device, ShaderManager& shad
     const EntityID plane = makeEntity("Plane");
     const EntityID redCube = makeEntity("RedCube");
     const EntityID customCube = makeEntity("CustomCube");
+    const EntityID holder = makeEntity("Holder"); // 赤い箱の親 (描画グループを付けるのはこちら = 祖先の OR を通す)
     w.AddComponent<CameraComponent>(camera);
     w.AddComponent<LightComponent>(sun);
     w.AddComponent<MeshRendererComponent>(plane);
     w.AddComponent<MeshRendererComponent>(redCube);
     w.AddComponent<MeshRendererComponent>(customCube);
+    w.SetParent(redCube, holder);
     w.ApplyStructuralChanges();
 
     // 真上から見下ろすカメラ (+Z が画面の上)。ワールド行列 = ビュー行列の逆
@@ -570,6 +654,56 @@ void RunScenarios(const char* label, GraphicsDevice& device, ShaderManager& shad
         }
     }
 
+    // S8: グループ範囲。親 (Holder) に G2 を付けると、子の赤い箱だけが上書きされる (祖先の OR)
+    {
+        FxStackEntry g2 = toonEntry("g", SurfaceScope::Group, -1);
+        g2.group = 2;
+        useFxStack({ g2 });
+        // RenderGroup が 1 つも無い: グループ範囲の行があっても何も上書きしない (存在の門が閉じている)
+        const std::vector<uint8_t> none = render(nullptr);
+        Check(none == base && rs.LastSurfaceOverrideStats().overridden == 0 && resources.materials.DerivedSurfaceCount() == 0,
+              "S8: RenderGroup が無いシーンではグループ範囲の行は何も上書きせず、絵は従来とビット一致");
+
+        w.AddComponent<RenderGroupComponent>(holder)->mask = RenderGroups::BitOf(2);
+        w.ApplyStructuralChanges();
+        const std::vector<uint8_t> img = render(nullptr);
+        const Pixel cube = At(img, kCubeTopX, kCubeTopY);
+        const Pixel lit = At(img, kLitPlaneX, kLitPlaneY);
+        const Pixel baseLit = At(base, kLitPlaneX, kLitPlaneY);
+        LogPixel("S8 cube", cube);
+        LogPixel("S8 lit plane", lit);
+        Check(Near(cube, 103, 6, 6), "S8: 親のグループ 2 が子 (赤い箱) に届き、グループ範囲の上書きが効く");
+        Check(Near(lit, baseLit.r, baseLit.g, baseLit.b, 2), "S8: グループに入っていない物 (床) は従来の絵のまま");
+        Check(rs.LastSurfaceOverrideStats().overridden == 1 && resources.materials.DerivedSurfaceCount() == 1,
+              "S8: 差し替えは 1 つだけ (赤い箱)");
+
+        // 別のグループ番号の行は効かない
+        FxStackEntry g3 = toonEntry("g", SurfaceScope::Group, -1);
+        g3.group = 3;
+        useFxStack({ g3 });
+        const std::vector<uint8_t> other = render(nullptr);
+        Check(other == base && rs.LastSurfaceOverrideStats().overridden == 0,
+              "S8: 別のグループ (3) の行はグループ 2 の物に効かない (ビット一致)");
+
+        // 後勝ち: 全体の後ろにグループの行 → 赤い箱だけグループの行 (緑)、床は全体の行
+        FxStackEntry green = toonEntry("later", SurfaceScope::Group, -1);
+        green.group = 2;
+        green.inheritBase = false;
+        green.properties["_BaseColor"] = std::array<float, 4>{ 0.0f, 1.0f, 0.0f, 1.0f };
+        useFxStack({ toonEntry("first", SurfaceScope::All, -1), green });
+        const std::vector<uint8_t> later = render(nullptr);
+        Check(Near(At(later, kCubeTopX, kCubeTopY), 0, 170, 0) && Near(At(later, kLitPlaneX, kLitPlaneY), 36, 36, 36),
+              "S8: 後勝ち (全体 → グループ): グループの物だけ後の行、それ以外は前の行");
+
+        // グループを外す → 元の絵
+        w.RemoveComponent<RenderGroupComponent>(holder);
+        w.ApplyStructuralChanges();
+        useFxStack({ g2 });
+        const std::vector<uint8_t> removed = render(nullptr);
+        Check(removed == base && resources.materials.DerivedSurfaceCount() == 0,
+              "S8: グループを外すと上書きが外れ、絵は従来とビット一致 (派生マテリアルも 0 件)");
+    }
+
     // 上書きが消えた → 派生マテリアルを捨てる。元の絵に戻る
     {
         FxStackEntry post;
@@ -725,6 +859,25 @@ void RunSkinScenario(const char* label, GraphicsDevice& device, ShaderManager& s
     Check(stats.activeEntries == 1 && stats.overridden == 2 && stats.skinExcluded == 0 && stats.derivedTotal == 2,
           "スキン: 統計 (差し替え 2 = 床とスキンのバー、スキン除外 0)");
 
+    // グループ範囲もスキンに効く: スキンメッシュだけを G4 に入れ、グループ 4 の行で上書きする
+    {
+        w.AddComponent<RenderGroupComponent>(skinned)->mask = RenderGroups::BitOf(4);
+        w.ApplyStructuralChanges();
+        FxStackEntry g4 = toon;
+        g4.scope = SurfaceScope::Group;
+        g4.group = 4;
+        useFxStack({ g4 });
+        const std::vector<uint8_t> grouped = render();
+        Check(Near(At(grouped, kTipX, kTipY), 103, 6, 6, 6) && Near(At(grouped, kLowerX, kLowerY), 103, 6, 6, 6),
+              "スキン: グループ範囲の上書きがスキンメッシュに効く");
+        const Pixel gbind = At(grouped, kBindX, kBindY);
+        const Pixel bbind = At(base, kBindX, kBindY);
+        Check(Near(gbind, bbind.r, bbind.g, bbind.b, 2) && rs.LastSurfaceOverrideStats().overridden == 1,
+              "スキン: グループに入っていない床は従来の絵のまま (差し替えはスキンの 1 つだけ)");
+        w.RemoveComponent<RenderGroupComponent>(skinned);
+        w.ApplyStructuralChanges();
+    }
+
     w.GetComponent<CameraPostFxComponent>(camera)->fxStack = AssetID{};
     const std::vector<uint8_t> after = render();
     Check(after == base && resources.materials.DerivedSurfaceCount() == 0,
@@ -790,7 +943,9 @@ bool RunSurfaceOverrideSelfTest()
 {
     MYE_LOG_INFO("==== M109 surface override self test (sub-01) ====");
     g_fails = 0;
+    RegisterBuiltinComponents();
     TestResolve();
+    TestRenderGroup();
     TestDerivedMaterialApi();
     if (g_fails != 0) {
         MYE_LOG_ERROR("==== M109 surface override self test: %d FAILURE(S) ====", g_fails);

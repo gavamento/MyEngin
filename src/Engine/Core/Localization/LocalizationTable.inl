@@ -2578,6 +2578,7 @@ MYE_STR(Insp_NavAgentBrain,    "AgentBrain also writes CharacterController.moveI
                                "AgentBrain も CharacterController.moveInput を書きます。後に走る NavMeshAgent が勝ちます")
 MYE_STR(Insp_NavAgentTypeUndefined, "(undefined id %d)", "(未定義の id %d)") // M84a
 MYE_STR(Insp_SortingLayerUndefined, "(undefined id)", "(未定義の id)") // M94
+MYE_STR(Insp_RenderGroupName, "Group", "グループ") // M109: RenderGroup の各ビット。"%s %d" で番号を後ろに付ける
 MYE_STR(Insp_Sprite2DUnresolved, "Sprite not found: drawn as a magenta square.",
                                "スプライトが見つかりません。マゼンタの四角で描画されます") // M94
 MYE_STR(Insp_Sprite2DSrgbOn, "The texture's .meta has sRGB = on: 2D sprites look darker. Set sRGB to auto/off.",
