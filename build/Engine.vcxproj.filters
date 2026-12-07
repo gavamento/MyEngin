@@ -1422,6 +1422,9 @@
     <ClCompile Include="..\src\Engine\Renderer\PostFx\ProjectEffectRunnerSelfTest.cpp">
       <Filter>Renderer\PostFx</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\Engine\Renderer\PostFx\StandardPostSelfTest.cpp">
+      <Filter>Renderer\PostFx</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\Engine\Renderer\RayTracing\RtPasses.cpp">
       <Filter>Renderer\RayTracing</Filter>
     </ClCompile>
@@ -2737,6 +2740,9 @@
       <Filter>Renderer\PostFx</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Renderer\PostFx\ProjectFxStackPolicy.h">
+      <Filter>Renderer\PostFx</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Engine\Renderer\PostFx\StandardPostSelfTest.h">
       <Filter>Renderer\PostFx</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Renderer\RayTracing\RtMath.h">

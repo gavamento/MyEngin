@@ -9,6 +9,7 @@
 #include "Engine/Core/Diagnostics/Log.h"
 #include "Engine/Core/Ecs/World.h"
 #include "Engine/Engine/Loop/EngineLoop.h"
+#include "Engine/Engine/Rendering/LookOverride.h"
 #include "Engine/Engine/Asset/FbxLoader.h"
 #include "Engine/Engine/Scene/GameObject.h"
 #include "Engine/Engine/Asset/ModelLoader.h"
@@ -140,13 +141,32 @@ ID3D11ShaderResourceView* AssetPreviewCache::GetOrRequestSurfaceSphere(EngineCon
     return Touch(ctx, key, stamp, e);
 }
 
+ID3D11ShaderResourceView* AssetPreviewCache::GetOrRequestPostScene(EngineContext& ctx, const std::string& shaderName,
+                                                                   PostInsertionPoint insertion)
+{
+    if (shaderName.empty() || ctx.shaders == nullptr) {
+        return nullptr;
+    }
+    // 挿入点ごとに別のサムネイル (LDR / HDR 前提で絵が違う)
+    const std::wstring key = L"<post:" + Utf8ToWide(shaderName) + L":" + std::to_wstring(static_cast<int>(insertion)) + L">";
+    Entry& e = cache_[key];
+    e.live = true;
+    e.postShader = shaderName;
+    e.postInsertion = insertion;
+    // シェーダーファイルの更新 (ホットリロード) で作り直す。+1 は「まだ描いていない = 0」と区別するため
+    const uint64_t stamp = FileWriteTime(ctx.shaders->ResolveShaderPath(shaderName)) + 1;
+    return Touch(ctx, key, stamp, e);
+}
+
 void AssetPreviewCache::ReleaseGpu()
 {
     cache_.clear();
     pending_.clear();
     pendingSet_.clear();
     rt_.Release();
+    postRt_.Release();
     previewRender_.ReleaseGpu();
+    postPreviewRender_.ReleaseGpu();
 }
 
 void AssetPreviewCache::OnRenderViews(EngineContext& ctx)
@@ -169,6 +189,9 @@ void AssetPreviewCache::OnRenderViews(EngineContext& ctx)
 
 bool AssetPreviewCache::RenderOne(EngineContext& ctx, const std::wstring& path, Entry& entry)
 {
+    if (!entry.postShader.empty()) {
+        return RenderPostScene(ctx, entry);
+    }
     // ★描画先を **_SRGB** にする (M53)。プレビューは postFx を切っている = トーンマップも
     // OETF も通らないので、UNORM RT だとリニア値がそのまま画面に出て軒並み暗くなる
     // (linear 0.20 が 51/255 として表示される)。_SRGB RTV なら書き込み時に HW が
@@ -381,6 +404,130 @@ bool AssetPreviewCache::RenderOne(EngineContext& ctx, const std::wstring& path, 
     Microsoft::WRL::ComPtr<ID3D11Resource> src;
     rt_.RTV()->GetResource(src.GetAddressOf());
     dc->CopyResource(entry.tex.Get(), src.Get());
+    return true;
+}
+
+// ポストのサムネイル: 見本のシーン (床・球・箱) を、カメラ 1 台と look (ポスト 1 本だけの fxstack) で描く。
+// 経路は LookOverride の「cameraOverride なし・viewKey 0」(シーンのカメラ + 履歴なし)。TAA・自動露出・ブルームは切る。
+// viewKey 0 の描画通番は進まないので gTime は常に 0 (FilmGrain などの時間効果も固定の絵になる)
+bool AssetPreviewCache::RenderPostScene(EngineContext& ctx, Entry& entry)
+{
+    constexpr uint64_t kSphereMaterialKey = 0x4D31'3039'5073'7068ull; // 見本の材質の AssetID (名前ハッシュ空間の外)
+    constexpr uint64_t kBoxMaterialKey = 0x4D31'3039'5062'6F78ull;
+    constexpr uint64_t kFloorMaterialKey = 0x4D31'3039'5066'6C72ull;
+
+    postRt_.Resize(*ctx.device, kPreviewSize, kPreviewSize, DXGI_FORMAT_R8G8B8A8_UNORM);
+    if (!postRt_.IsValid() || postRt_.DepthSRV() == nullptr) {
+        return false;
+    }
+
+    // 見本の材質 (標準の灰色を写して色だけ変える)
+    const AssetID baseId = ctx.resources->materials.Default(*ctx.shaders, ctx.resources->textures);
+    const Material* base = ctx.resources->materials.Get(baseId);
+    if (base == nullptr) {
+        return false;
+    }
+    auto tinted = [&](uint64_t key, float r, float g, float b) {
+        Material m = *base;
+        m.baseColor = { r, g, b, 1.0f };
+        return ctx.resources->materials.RegisterAnonymous(key, m);
+    };
+    const AssetID sphereMat = tinted(kSphereMaterialKey, 0.85f, 0.35f, 0.25f);
+    const AssetID boxMat = tinted(kBoxMaterialKey, 0.25f, 0.5f, 0.85f);
+    const AssetID floorMat = tinted(kFloorMaterialKey, 0.7f, 0.7f, 0.65f);
+
+    tempScene_.Clear();
+    World& world = tempScene_.GetWorld();
+    auto addMesh = [&](const char* name, AssetID mesh, AssetID material, XMFLOAT3 position, XMFLOAT3 scale) {
+        GameObject o = tempScene_.CreateGameObject(name);
+        if (auto* mr = o.AddComponent<MeshRendererComponent>()) {
+            mr->mesh = mesh;
+            mr->material = material;
+        }
+        o.SetLocalPosition(position.x, position.y, position.z);
+        o.SetLocalScale(scale.x, scale.y, scale.z);
+    };
+    addMesh("preview_floor", ctx.resources->meshes.Plane(), floorMat, { 0.0f, 0.0f, 0.0f }, { 3.0f, 1.0f, 3.0f });
+    addMesh("preview_sphere", ctx.resources->meshes.Sphere(), sphereMat, { 0.0f, 0.5f, 0.0f }, { 1.0f, 1.0f, 1.0f });
+    addMesh("preview_box", ctx.resources->meshes.Cube(), boxMat, { -0.95f, 0.3f, 0.35f }, { 0.6f, 0.6f, 0.6f });
+
+    GameObject sun = tempScene_.CreateGameObject("preview_sun");
+    sun.AddComponent<LightComponent>();
+    SetForward(sun, XMVectorSet(0.45f, -0.75f, 0.5f, 0.0f));
+
+    constexpr float kFovDeg = 40.0f;
+    const XMVECTOR eye = XMVectorSet(1.6f, 1.5f, -3.2f, 1.0f);
+    const XMVECTOR focus = XMVectorSet(-0.1f, 0.4f, 0.0f, 1.0f);
+    GameObject camObject = tempScene_.CreateGameObject("preview_camera");
+    if (auto* cam = camObject.AddComponent<CameraComponent>()) {
+        cam->fovYDeg = kFovDeg;
+        cam->nearZ = 0.1f;
+        cam->farZ = 30.0f;
+    }
+    XMFLOAT3 eyePos;
+    XMStoreFloat3(&eyePos, eye);
+    camObject.SetLocalPosition(eyePos.x, eyePos.y, eyePos.z);
+    SetForward(camObject, XMVectorSubtract(focus, eye));
+    world.ApplyStructuralChanges();
+    transforms_.Update(world);
+
+    // ポスト 1 本だけの文書。Properties は空 = シェーダーの既定値
+    FxStackAsset doc;
+    FxStackEntry row;
+    row.kind = FxStackKind::Post;
+    row.id = "thumb";
+    row.shader = entry.postShader;
+    row.insertion = entry.postInsertion;
+    doc.passes.push_back(row);
+
+    LookOverride look;
+    look.sourceCamera = camObject.Id();
+    look.hasPostFx = true; // カメラ側の設定に依らず同じ土台 (ACES・ブルームと FXAA は切る)
+    look.postFx.bloomOn = false;
+    look.postFx.fxaaOn = false;
+    look.fxStack = &doc;
+    look.fxRevision = ++postRevision_;
+    look.isTrial = true;
+
+    postPreviewRender_.enablePostFx = true;
+    postPreviewRender_.enableShadows = false;
+    FrameTarget target;
+    target.rtv = postRt_.RTV();
+    target.dsv = postRt_.DSV();
+    target.depthSRV = postRt_.DepthSRV(); // 輪郭線などの深度を読むポストが動く
+    target.dsvReadOnly = postRt_.DSVReadOnly();
+    target.width = postRt_.Width();
+    target.height = postRt_.Height();
+    target.clearColor[0] = 0.42f; // HDR 経路は authored 色 (sRGB) を受けてリニアへ直す。暗い線 (輪郭線) も見える中間の明るさ
+    target.clearColor[1] = 0.45f;
+    target.clearColor[2] = 0.52f;
+    target.clearColor[3] = 1.0f;
+    target.look = &look;
+    postPreviewRender_.Render(world, *ctx.device, *ctx.renderPathForward, *ctx.shaders, *ctx.resources, target, nullptr,
+                              nullptr);
+    tempScene_.Clear();
+
+    ID3D11Device* device = ctx.device->Device();
+    if (!entry.tex) {
+        D3D11_TEXTURE2D_DESC desc = {};
+        desc.Width = kPreviewSize;
+        desc.Height = kPreviewSize;
+        desc.MipLevels = 1;
+        desc.ArraySize = 1;
+        desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        desc.SampleDesc.Count = 1;
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        if (FAILED(device->CreateTexture2D(&desc, nullptr, entry.tex.GetAddressOf())) ||
+            FAILED(device->CreateShaderResourceView(entry.tex.Get(), nullptr, entry.srv.GetAddressOf()))) {
+            entry.tex.Reset();
+            entry.srv.Reset();
+            return false;
+        }
+    }
+    Microsoft::WRL::ComPtr<ID3D11Resource> src;
+    postRt_.RTV()->GetResource(src.GetAddressOf());
+    ctx.device->Context()->CopyResource(entry.tex.Get(), src.Get());
     return true;
 }
 

@@ -32,8 +32,8 @@
 | sub-04 LookOverride・FxStackLibrary・Scene ビュー注入 | OK | 1 | 2c1a0914 (M109d) | RT 併用確認は sub-09 5c、ポストのサムネ経路は sub-07 4 |
 | sub-03 ポストの物単位 (グループマスク + 合成) | OK | 2 | 65d08a32 (M109e) | round 1 REWORK (must 2) → round 2 OK |
 | sub-05 ルック窓 | OK | 3 | 0c8713eb (M109f) | r1 must 3 (文字列・スライダー・画面確認) → r2 must 1 (GUID 衝突) → r3 OK |
-| sub-06 Game ビューの左右比較 + Scene ビューのルック表示 | 判定待ち (round 1) | 0 | | 依存 sub-05 |
-| sub-07 ポスト共通 CB + 標準ポスト 12 本 | 未着手 | 0 | | 依存 sub-05 |
+| sub-06 Game ビューの左右比較 + Scene ビューのルック表示 | OK | 1 | 2862870d (M109g) | 受け入れ 5 (Play 中の実機クリック) は sub-09 test_checklists と reviewer へ。nit: 比較中の「適用中」札が統計表示と近接 |
+| sub-07 ポスト共通 CB + 標準ポスト 12 本 | 判定待ち (round 2) | 1 | | r1 must 3: Halftone の既定が虹色ノイズ / RadialBlur の段 / 一覧の行にサムネイル無し |
 | sub-08 標準表面シェーダー 9 本 | 未着手 | 0 | | 依存 sub-05 |
 | sub-09 文書と仕上げ | 未着手 | 0 | | 依存 sub-06/07/08/10 |
 

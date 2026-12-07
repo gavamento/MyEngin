@@ -791,6 +791,9 @@ void PostProcess::Resolve(GraphicsDevice& device, ShaderManager& shaders, Target
     ID3D11ShaderResourceView* const* groupMaskSRV =
         (view.groupMaskSRV[0] != nullptr && view.groupMaskSRV[1] != nullptr && view.groupMaskSRV[2] != nullptr) ? view.groupMaskSRV : nullptr;
 
+    // ポストの b0 (gTime / gNearZ / gFarZ / gOrtho) の出所。透視は proj._44 == 0 (RenderSystem のカリングと同じ判定)
+    const PostFrameParams postFrame = MakePostFrameParams(view);
+
     // M78d/M78b: BeforeTonemap コンピュートとポスト (spec §4.1: AE/Bloom/Godray 後・Tonemap 前)
     // コンピュートを先に実行し UAV を確保してから、ポストが SRV として参照できる状態にする。
     // runner/computeRunner が null またはパス 0 件のとき sceneSRV は変化しない (恒等経路)
@@ -811,7 +814,8 @@ void PostProcess::Resolve(GraphicsDevice& device, ShaderManager& shaders, Target
                                   depthDisabled_.Get(), blendOff_.Get(),
                                   rasterizer_.Get(), linearClamp_.Get(),
                                   magentaShader_,
-                                  groupMaskSRV))
+                                  groupMaskSRV,
+                                  postFrame))
         {
             sceneSRV = postOut;
         }
@@ -932,7 +936,8 @@ void PostProcess::Resolve(GraphicsDevice& device, ShaderManager& shaders, Target
                           depthDisabled_.Get(), blendOff_.Get(),
                           rasterizer_.Get(), linearClamp_.Get(),
                           magentaShader_,
-                          groupMaskSRV);
+                          groupMaskSRV,
+                          postFrame);
     }
     else if (hasAfterTonemapCs)
     {

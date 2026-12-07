@@ -12,6 +12,13 @@ cbuffer MyEnginePostFrame : register(b0)
     float gScreenH;     // フル解像度 高さ (px)
     float gInvScreenW;  // 1 / gScreenW
     float gInvScreenH;  // 1 / gScreenH
+    // ---- M109: 末尾追加 (正本は C++ の EnginePostCB。既存の *.post.hlsl は無改造で通る) ----
+    float gTime;        // viewFrameIndex / 60 [秒]。描画通番由来で、Edit 中も進み、決定的撮影では再現する (sim には入らない)
+    float gFrameIndex;  // viewFrameIndex (float)
+    float gNearZ;       // カメラの near / far。gSceneDepth の線形化用
+    float gFarZ;
+    float gOrtho;       // 1 = 正射影、0 = 透視
+    float3 gPostFramePad;
 };
 
 // ---- エンジン予約テクスチャ (t0, t1) ----

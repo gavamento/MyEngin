@@ -22,6 +22,7 @@ namespace mye {
 
 class GraphicsDevice;
 class ShaderManager;
+struct RenderView;
 
 // ユーザーポストの挿入点 (spec §4.1)
 enum class PostInsertionPoint : int32_t
@@ -45,6 +46,36 @@ struct ProjectPostPassDesc
     int group        = 0;
     int maskDilatePx = 1;
 };
+
+// ProjectPostCommon.hlsli の b0 (MyEnginePostFrame)。この構造体が正本で、HLSL 側は写し
+// (オフセットは SelfTest が D3DReflect と照合)。末尾追加だけが後方互換
+struct EnginePostCB
+{
+    float screenW, screenH;
+    float invScreenW, invScreenH;
+    float time;        // gTime: viewFrameIndex / 60 [秒]
+    float frameIndex;  // gFrameIndex: viewFrameIndex
+    float nearZ, farZ; // gNearZ / gFarZ
+    float ortho;       // gOrtho: 1 = 正射影、0 = 透視
+    float pad[3];
+};
+static_assert(sizeof(EnginePostCB) == 48, "EnginePostCB は 16 バイト境界の 48 バイト (HLSL cbuffer と一致)");
+
+// RunPasses へ渡すビュー由来の値 (EnginePostCB の画面サイズ以外の欄を埋める)。
+// 既定 = 時計 0、近遠 0.1 / 1000、透視
+struct PostFrameParams
+{
+    uint32_t viewFrameIndex = 0;
+    float    nearZ          = 0.1f;
+    float    farZ           = 1000.0f;
+    bool     ortho          = false;
+};
+
+// ビューから PostFrameParams を組む (PostProcess::Resolve が使う。透視は proj._44 == 0)
+PostFrameParams MakePostFrameParams(const RenderView& view);
+
+// 値から EnginePostCB を組む (画面サイズは width / height)。SelfTest も同じ関数を通す
+EnginePostCB MakeEnginePostCB(int width, int height, const PostFrameParams& frame);
 
 // プロジェクトポストパスのランタイム管理 / 実行クラス (M78b)。
 // PostProcess::Resolve から BeforeTonemap / AfterTonemap の 2 点で呼ばれる。
@@ -109,6 +140,7 @@ public:
     // groupVisibleSRV : GroupMaskPass の可視マスク 2 枚 + zlimit (3 要素) (null = このビューにはマスクが無い)。
     //   group != 0 のパスは効果を一時バッファへ描き、lerp(入力, 効果, 広げたマスク) を書き先へ出す。
     //   マスクが無ければそのパスは効果を描かず入力をそのまま写す (ping-pong は崩さない)
+    // frame : b0 の gTime / gNearZ / gFarZ / gOrtho の出所 (view から PostProcess が詰める)
     //
     // 戻り値 (BeforeTonemap): 最終出力の SRV (Resolve が sceneSRV を更新するために使う)
     //        パス 0 件 / AfterTonemap では nullptr
@@ -128,17 +160,11 @@ public:
         ID3D11RasterizerState*    rasterizer,
         ID3D11SamplerState*       linearClamp,
         AssetID                   magentaShaderID,
-        ID3D11ShaderResourceView* const* groupVisibleSRV = nullptr);
+        ID3D11ShaderResourceView* const* groupVisibleSRV = nullptr,
+        const PostFrameParams&    frame = {});
 
 private:
     CameraFxState* cameraState_ = nullptr;
-    // エンジン共通定数バッファ (ProjectPostCommon.hlsli の b0)
-    struct EnginePostCB
-    {
-        float screenW, screenH;
-        float invScreenW, invScreenH;
-    };
-
     // パスのランタイムキャッシュ
     struct CachedPass
     {

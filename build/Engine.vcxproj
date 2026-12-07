@@ -413,6 +413,7 @@
     <ClCompile Include="..\src\Engine\Renderer\PostFx\PostProcess.cpp" />
     <ClCompile Include="..\src\Engine\Renderer\PostFx\ProjectEffectRunner.cpp" />
     <ClCompile Include="..\src\Engine\Renderer\PostFx\ProjectEffectRunnerSelfTest.cpp" />
+    <ClCompile Include="..\src\Engine\Renderer\PostFx\StandardPostSelfTest.cpp" />
     <ClCompile Include="..\src\Engine\Renderer\RayTracing\RtPasses.cpp" />
     <ClCompile Include="..\src\Engine\Renderer\Shader\ProjectShaderProperties.cpp" />
     <ClCompile Include="..\src\Engine\Renderer\Shader\ProjectShaderPropertiesSelfTest.cpp" />
@@ -852,6 +853,7 @@
     <ClInclude Include="..\src\Engine\Renderer\PostFx\ProjectEffectRunner.h" />
     <ClInclude Include="..\src\Engine\Renderer\PostFx\ProjectEffectRunnerSelfTest.h" />
     <ClInclude Include="..\src\Engine\Renderer\PostFx\ProjectFxStackPolicy.h" />
+    <ClInclude Include="..\src\Engine\Renderer\PostFx\StandardPostSelfTest.h" />
     <ClInclude Include="..\src\Engine\Renderer\RayTracing\RtMath.h" />
     <ClInclude Include="..\src\Engine\Renderer\RayTracing\RtPasses.h" />
     <ClInclude Include="..\src\Engine\Renderer\RayTracing\RtTypes.h" />

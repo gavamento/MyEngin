@@ -13,6 +13,7 @@
 #include "Engine/Engine/Scene/TransformSystem.h"
 #include "Engine/Renderer/Device/GpuResources.h"
 #include "Engine/Renderer/Device/RenderTexture.h"
+#include "Engine/Renderer/PostFx/ProjectEffectRunner.h"
 
 namespace mye {
 
@@ -53,6 +54,11 @@ public:
     // 元マテリアルは灰色の標準マテリアルで、_BaseColor / _MainTex を持つシェーダーはそれを引き継ぐ。
     // シェーダーファイルの更新時刻で作り直す。シェーダーが無い / 失敗したときは null (失敗は入力が変わるまで再試行しない)
     ID3D11ShaderResourceView* GetOrRequestSurfaceSphere(EngineContext& ctx, const std::string& shaderName);
+    // ポスト (*.post) を既定値で見本のシーン (球・箱・床) に 1 本だけ掛けたサムネイル (ルック窓の一覧・ライブラリ、M109)。
+    // 見本の描画は専用の RenderSystem (enablePostFx = true) で viewKey 0・時計 0 = 同じ入力なら毎回同じ絵 (FilmGrain も固定)。
+    // insertion は掛ける位置。シェーダーファイルの更新時刻で作り直す。失敗したときは null (入力が変わるまで再試行しない)
+    ID3D11ShaderResourceView* GetOrRequestPostScene(EngineContext& ctx, const std::string& shaderName,
+                                                    PostInsertionPoint insertion);
     void OnRenderViews(EngineContext& ctx);
     // デバイス復旧 (M88): RT・専用 RenderSystem・生成済みサムネイルを手放す。サムネイルは要求され次第作り直す
     void ReleaseGpu();
@@ -71,12 +77,15 @@ private:
         Material liveMat;
         PreviewShape liveShape = PreviewShape::Sphere;
         std::string surfaceShader; // 空でなければ、このサーフェスシェーダーを既定値で球に当てて描く (M109)
+        std::string postShader;    // 空でなければ、このポストを見本のシーンに掛けて描く (M109。surfaceShader とは排他)
+        PostInsertionPoint postInsertion = PostInsertionPoint::AfterTonemap;
     };
 
     // スタンプ照合 + 生成キュー積み。ファイル版とライブ版の共通口
     ID3D11ShaderResourceView* Touch(EngineContext& ctx, const std::wstring& key,
                                     uint64_t wantStamp, Entry& entry);
     bool RenderOne(EngineContext& ctx, const std::wstring& path, Entry& entry);
+    bool RenderPostScene(EngineContext& ctx, Entry& entry);
     void EvictIfNeeded();
 
     std::unordered_map<std::wstring, Entry> cache_; // キー = NormalizePathKey
@@ -85,6 +94,9 @@ private:
 
     RenderTexture rt_;              // 共有 128x128 描画先 (使い回し)
     RenderSystem previewRender_;    // postFx/shadow 無効の専用インスタンス
+    RenderTexture postRt_;          // ポストのサムネイル用 128x128 (UNORM = トーンマップが OETF まで書く。深度 SRV 付き)
+    RenderSystem postPreviewRender_; // ポストのサムネイル専用 (enablePostFx = true。履歴を持たない viewKey 0 だけで使う)
+    uint64_t postRevision_ = 0;     // LookOverride::fxRevision の出所 (描くたびに進める)
     TransformSystem transforms_;    // 一時シーンの WorldMatrix 更新用
     Scene tempScene_;               // 使い回し (RenderOne 冒頭で Clear)
 };

@@ -144,6 +144,7 @@
 #include "Engine/Renderer/Pipeline/RenderSelfTest.h"
 #include "Engine/Renderer/PostFx/FxStackSelfTest.h"
 #include "Engine/Renderer/PostFx/ProjectEffectRunnerSelfTest.h"
+#include "Engine/Renderer/PostFx/StandardPostSelfTest.h"
 #include "Engine/Renderer/Shader/ProjectShaderPropertiesSelfTest.h"
 #include "Engine/Renderer/Shader/ShaderManagerPrewarmSelfTest.h"
 #include "Engine/Renderer/Shader/ShaderManagerProjectIndexSelfTest.h"
@@ -226,6 +227,7 @@ const SelfTestSuite kSuites[] = {
     { "projectsettingsfile", mye::RunProjectSettingsFileSelfTest, SelfTestTier::Fast, "project_settings.json: 他キーの保持 / 壊れたファイルは上書きしない" },
     { "projectshaderproperties", mye::RunProjectShaderPropertiesSelfTest, SelfTestTier::Fast, "M78a: Properties DSL パース/パック" },
     { "projecteffectrunner", mye::RunProjectEffectRunnerSelfTest, SelfTestTier::Fast, "M78b: ポスト挿入点・ソート" },
+    { "standardpost", mye::RunStandardPostSelfTest, SelfTestTier::Fast, "M109: ポスト共通 CB と標準ポスト 12 本" },
     { "fxstack", mye::RunFxStackSelfTest, SelfTestTier::Fast, "M78c: fxstack ロード/保存" },
     { "projectcomputerunner", mye::RunProjectComputeRunnerSelfTest, SelfTestTier::Fast, "M78d: CS dispatch 基盤" },
     { "shadermanagerprojectindex", mye::RunShaderManagerProjectIndexSelfTest, SelfTestTier::Fast, "M78: assets 全域索引" },

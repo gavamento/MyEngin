@@ -32,6 +32,7 @@ namespace {
 
 constexpr float kLeftWidth = 280.0f;
 constexpr float kCardSize = 104.0f;
+constexpr int kCardDescriptionLines = 2;
 constexpr int kGameViewKey = 3; // GameView の viewKey (統計の読み先)
 
 ImU32 Col(const ImVec4& v)
@@ -54,6 +55,80 @@ void MarkRowLeft(const ImVec4& color)
 }
 
 // Tr() を書式にせず出す (TextDisabled 相当)
+// 行頭に置いてはいけない文字 (句読点・閉じ括弧・長音など)。行末にぶら下げる
+bool IsLineHeadProhibited(const std::string& ch)
+{
+    static const char* const kProhibited[] = { "、", "。", "，", "．", "」", "』", ")", "）", "】", "！", "？", "ー", "・", ",", ".", "!", "?", ":", ";" };
+    for (const char* p : kProhibited) {
+        if (ch == p) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// text を幅 width で折り返して最大 maxLines 行にし、改行で連結して返す。ImGui の折り返しの代わりに自前で行う
+// (日本語の行頭禁則: 句読点などは前の行の末尾にぶら下げる)。収まらなければ最後の行を "..." で省略する
+std::string WrapDescription(const char* text, float width, int maxLines)
+{
+    std::vector<std::string> chars; // UTF-8 の 1 文字ずつ
+    for (const char* p = text; *p != '\0';) {
+        const unsigned char lead = static_cast<unsigned char>(*p);
+        const size_t n = (lead < 0x80) ? 1 : (lead >= 0xF0) ? 4 : (lead >= 0xE0) ? 3 : 2;
+        chars.emplace_back(p, std::min(n, std::strlen(p)));
+        p += chars.back().size();
+    }
+    auto widthOf = [](const std::string& s) { return ImGui::CalcTextSize(s.c_str()).x; };
+    std::vector<std::string> lines(1);
+    bool truncated = false;
+    for (size_t i = 0; i < chars.size(); ++i) {
+        const std::string& ch = chars[i];
+        if (lines.back().empty() && ch == " ") {
+            continue; // 行頭の空白は捨てる
+        }
+        if (widthOf(lines.back() + ch) > width && !lines.back().empty() && !IsLineHeadProhibited(ch)) {
+            // 英単語の途中なら直前の空白で折る
+            std::string carry;
+            const size_t space = lines.back().rfind(' ');
+            if (ch != " " && space != std::string::npos && static_cast<unsigned char>(ch[0]) < 0x80) {
+                carry = lines.back().substr(space + 1);
+                lines.back().resize(space);
+            }
+            if (static_cast<int>(lines.size()) >= maxLines) {
+                truncated = true;
+                break;
+            }
+            lines.push_back(carry);
+            if (ch == " ") {
+                continue;
+            }
+        }
+        lines.back() += ch;
+    }
+    if (truncated) {
+        std::string& last = lines.back();
+        while (!last.empty() && widthOf(last + "...") > width) {
+            size_t cut = last.size() - 1; // UTF-8 の文字境界まで戻る
+            while (cut > 0 && (static_cast<unsigned char>(last[cut]) & 0xC0) == 0x80) {
+                --cut;
+            }
+            last.resize(cut);
+        }
+        while (!last.empty() && last.back() == ' ') {
+            last.pop_back();
+        }
+        last += "...";
+    }
+    std::string out;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (i > 0) {
+            out += '\n';
+        }
+        out += lines[i];
+    }
+    return out;
+}
+
 void DimText(const char* text)
 {
     ImGui::PushStyleColor(ImGuiCol_Text, themeColor::TextDim);
@@ -370,7 +445,6 @@ void LookWindow::DrawLeft(const LookWindowEnv& env)
 
 void LookWindow::DrawRowList(const LookWindowEnv& env, FxStackKind kind)
 {
-    (void)env;
     const bool isSurface = kind == FxStackKind::Surface;
     ImGui::Spacing();
     ImGui::SeparatorText(Tr(isSurface ? StrId::Look_SecSurface : StrId::Look_SecPost));
@@ -404,6 +478,24 @@ void LookWindow::DrawRowList(const LookWindowEnv& env, FxStackKind kind)
             session_.SetEnabled(index, enabled);
         }
         ImGui::SameLine();
+        // 行の先頭の小さなサムネイル (シェーダーの既定値の絵。行ごとの値は反映しない)。未生成の間はアイコン
+        {
+            const float side = ImGui::GetFrameHeight();
+            const ImVec2 origin = ImGui::GetCursorScreenPos();
+            ImGui::Dummy(ImVec2(side, side));
+            auto* thumb = env.preview == nullptr ? nullptr
+                          : isSurface ? env.preview->GetOrRequestSurfaceSphere(*env.ctx, e.shader)
+                                      : env.preview->GetOrRequestPostScene(*env.ctx, e.shader, e.insertion);
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            if (thumb != nullptr) {
+                dl->AddImage(reinterpret_cast<ImTextureID>(thumb), origin, ImVec2(origin.x + side, origin.y + side));
+            } else {
+                const char* icon = isSurface ? ICON_FA_CUBE : ICON_FA_PALETTE;
+                const ImVec2 ts = ImGui::CalcTextSize(icon);
+                dl->AddText(ImVec2(origin.x + (side - ts.x) * 0.5f, origin.y + (side - ts.y) * 0.5f), Col(themeColor::TextDim), icon);
+            }
+            ImGui::SameLine();
+        }
         const bool isSelected = selected_ == Selected::Row && selectedRowId_ == e.id;
         const std::string label = RowLabel(e);
         if (ImGui::Selectable(label.c_str(), isSelected)) {
@@ -742,7 +834,7 @@ void LookWindow::DrawLibrary(const LookWindowEnv& env)
         ImGui::OpenPopup(popupName.c_str());
         openLibrary_ = false;
     }
-    ImGui::SetNextWindowSize(ImVec2(620.0f, 420.0f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(640.0f, 520.0f), ImGuiCond_Appearing);
     if (!ImGui::BeginPopupModal(popupName.c_str(), nullptr, ImGuiWindowFlags_None)) {
         return;
     }
@@ -763,7 +855,9 @@ void LookWindow::DrawLibrary(const LookWindowEnv& env)
             DimText(Tr(emptyText));
             return;
         }
-        const float cell = kCardSize + ImGui::GetStyle().ItemSpacing.x;
+        // 1 枚の幅 = サムネイルと「複製して自作にする」ボタンの広い方 (ボタンが広いと次のカードに重なる)
+        const float cardWidth = std::max(kCardSize, ImGui::CalcTextSize(Tr(StrId::Look_DupCustom)).x + ImGui::GetStyle().FramePadding.x * 2.0f);
+        const float cell = cardWidth + ImGui::GetStyle().ItemSpacing.x;
         const int columns = std::max(1, static_cast<int>(ImGui::GetContentRegionAvail().x / cell));
         int column = 0;
         for (const Card& card : cards) {
@@ -781,9 +875,9 @@ void LookWindow::DrawLibrary(const LookWindowEnv& env)
             const bool hovered = ImGui::IsItemHovered();
             ImDrawList* dl = ImGui::GetWindowDrawList();
             dl->AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + size.y), Col(themeColor::BgApp), 6.0f);
-            auto* thumb = (surface && env.preview != nullptr)
-                                                  ? env.preview->GetOrRequestSurfaceSphere(ctx, card.shaderName)
-                                                  : nullptr;
+            auto* thumb = env.preview == nullptr ? nullptr
+                          : surface ? env.preview->GetOrRequestSurfaceSphere(ctx, card.shaderName)
+                                    : env.preview->GetOrRequestPostScene(ctx, card.shaderName, card.insertion);
             if (thumb != nullptr) {
                 dl->AddImage(reinterpret_cast<ImTextureID>(thumb), origin, ImVec2(origin.x + size.x, origin.y + size.y));
             } else {
@@ -797,6 +891,13 @@ void LookWindow::DrawLibrary(const LookWindowEnv& env)
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + kCardSize);
             ImGui::TextUnformatted(card.title.c_str());
             ImGui::PopTextWrapPos();
+            if (card.description != nullptr && card.description[0] != '\0') {
+                // 説明は名前の下に 2 行まで (長ければ省略記号。全文はツールチップ)
+                const std::string brief = WrapDescription(card.description, kCardSize, kCardDescriptionLines);
+                ImGui::PushStyleColor(ImGuiCol_Text, themeColor::TextDim);
+                ImGui::TextUnformatted(brief.c_str());
+                ImGui::PopStyleColor();
+            }
             if (card.standard && ctx.shaders != nullptr) {
                 if (ImGui::SmallButton(Tr(StrId::Look_DupCustom))) {
                     const LookDuplicateResult r = DuplicateShaderToProject(*ctx.shaders, ctx.assetsRoot, card.shaderName);

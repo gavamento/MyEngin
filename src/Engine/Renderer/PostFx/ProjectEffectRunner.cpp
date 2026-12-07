@@ -10,6 +10,7 @@
 #include "Engine/Core/Diagnostics/Log.h"
 #include "Engine/Renderer/Device/GpuBufferUtil.h"
 #include "Engine/Renderer/Device/GraphicsDevice.h"
+#include "Engine/Renderer/Pipeline/RenderTypes.h"
 #include "Engine/Renderer/Shader/ShaderManager.h"
 
 namespace mye {
@@ -180,6 +181,32 @@ void ProjectEffectRunner::EnsureCached(CachedPass& cp, GraphicsDevice& device, S
     }
 }
 
+PostFrameParams MakePostFrameParams(const RenderView& view)
+{
+    PostFrameParams p;
+    p.viewFrameIndex = view.viewFrameIndex;
+    p.nearZ          = view.nearZ;
+    p.farZ           = view.farZ;
+    p.ortho          = view.proj._44 != 0.0f;
+    return p;
+}
+
+EnginePostCB MakeEnginePostCB(int width, int height, const PostFrameParams& frame)
+{
+    constexpr float kTicksPerSecond = 60.0f; // サーフェスの gTime (ForwardPath) と同じ時計
+    EnginePostCB cb = {};
+    cb.screenW    = static_cast<float>(width);
+    cb.screenH    = static_cast<float>(height);
+    cb.invScreenW = (width  > 0) ? 1.0f / static_cast<float>(width)  : 0.0f;
+    cb.invScreenH = (height > 0) ? 1.0f / static_cast<float>(height) : 0.0f;
+    cb.time       = static_cast<float>(frame.viewFrameIndex) / kTicksPerSecond;
+    cb.frameIndex = static_cast<float>(frame.viewFrameIndex);
+    cb.nearZ      = frame.nearZ;
+    cb.farZ       = frame.farZ;
+    cb.ortho      = frame.ortho ? 1.0f : 0.0f;
+    return cb;
+}
+
 void ProjectEffectRunner::PrepareShaders(ShaderManager& shaders)
 {
     // GraphicsDevice が不明なので EnsureCached は呼べない; Load だけ先行
@@ -312,7 +339,8 @@ ID3D11ShaderResourceView* ProjectEffectRunner::RunPasses(
     ID3D11RasterizerState*    rasterizer,
     ID3D11SamplerState*       linearClamp,
     AssetID                   magentaShaderID,
-    ID3D11ShaderResourceView* const* groupVisibleSRV)
+    ID3D11ShaderResourceView* const* groupVisibleSRV,
+    const PostFrameParams&    frame)
 {
     // enabled な対象パスを収集し priority 昇順で安定ソート (spec §4.1)
     std::vector<CachedPass*> active;
@@ -433,14 +461,10 @@ ID3D11ShaderResourceView* ProjectEffectRunner::RunPasses(
                 }
             }
 
-            // エンジン共通 CB を更新する (b0: 画面サイズ)
+            // エンジン共通 CB を更新する (b0: 画面サイズ + 時計 + カメラ)
             if (cp.engineCB)
             {
-                EnginePostCB ecb = {};
-                ecb.screenW    = static_cast<float>(width);
-                ecb.screenH    = static_cast<float>(height);
-                ecb.invScreenW = (width  > 0) ? 1.0f / static_cast<float>(width)  : 0.0f;
-                ecb.invScreenH = (height > 0) ? 1.0f / static_cast<float>(height) : 0.0f;
+                const EnginePostCB ecb = MakeEnginePostCB(width, height, frame);
                 gpubuf::UploadCB(dc, cp.engineCB.Get(), ecb);
             }
 
