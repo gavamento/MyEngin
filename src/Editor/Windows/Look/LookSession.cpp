@@ -567,7 +567,7 @@ void LookSession::RevertBuiltin(int effect)
 // ---------------------------------------------------------------------------
 
 int LookSession::AddEntry(FxStackKind kind, const std::string& shaderName, PostInsertionPoint insertion,
-                          bool forceTransparent)
+                          bool forceTransparent, float boundsPadding)
 {
     FxStackEntry e;
     e.kind = kind;
@@ -586,6 +586,7 @@ int LookSession::AddEntry(FxStackKind kind, const std::string& shaderName, PostI
         e.scope = SurfaceScope::All;
         e.scopeText = "all";
         e.forceTransparent = forceTransparent;
+        e.boundsPadding = boundsPadding;
     }
     trial_.doc.passes.push_back(std::move(e));
     EnsureUniqueFxStackIds(trial_.doc);
@@ -765,7 +766,7 @@ void LookSession::RevertEntry(int index)
     Touch();
 }
 
-void LookSession::ResetEntryToDefaults(int index, bool defaultForceTransparent)
+void LookSession::ResetEntryToDefaults(int index, bool defaultForceTransparent, float defaultBoundsPadding)
 {
     if (!InRange(index)) {
         return;
@@ -776,7 +777,7 @@ void LookSession::ResetEntryToDefaults(int index, bool defaultForceTransparent)
         e.inheritBase = true;
         e.includeCustomSurface = false;
         e.forceTransparent = defaultForceTransparent;
-        e.boundsPadding = 0.0f;
+        e.boundsPadding = defaultBoundsPadding;
         e.doubleSided = false;
     } else if (e.kind == FxStackKind::Post) {
         e.maskDilatePx = 1;

@@ -268,7 +268,7 @@ C++ 側の構造体を正本にし、SelfTest がリフレクションのオフ�
 表面 (`*.surface.hlsl`、`_BaseColor` / `_MainTex` を持つものは引き継ぎ対象):
 | 短名 | 内容 | 主な Properties |
 |---|---|---|
-| StdToon.surface | トゥーン (ToonFlat の拡張: 段数・影色・境界のぼかし・リム・スペキュラの段) | _BaseColor, _MainTex, _ShadowColor, _Steps, _Smooth, _RimColor, _RimPower, _SpecSize |
+| StdToon.surface | トゥーン (ToonFlat の拡張: 段数・影色・境界のぼかし・リム・スペキュラの段)。段は N・L × 影で切り、結果に主ライトの色・強さを掛けて環境光を足す。`_ShadowColor` は影側で元の色に**掛ける**色味 (絶対色ではない = 暗い元の色を持ち上げない。sub-08 round 2) | _BaseColor, _MainTex, _ShadowColor, _Steps, _Smooth, _RimColor, _RimPower, _SpecSize |
 | StdRim.surface | リム発光 (縁が光る。本体は通常の太陽光 + 影) | _BaseColor, _MainTex, _RimColor (HDR), _RimPower, _RimIntensity |
 | StdDissolve.surface | ディゾルブ (ノイズで欠けていく + 縁の発光、clip) | _BaseColor, _MainTex, _Amount, _EdgeColor (HDR), _EdgeWidth, _NoiseScale |
 | StdUvScroll.surface | UV スクロール | _BaseColor, _MainTex, _Speed (Vector) |
@@ -287,7 +287,7 @@ C++ 側の構造体を正本にし、SelfTest がリフレクションのオフ�
 | StdGrayscale.post | トーンマップ後 | _Amount, _Sepia (0 = グレー、1 = セピア) |
 | StdOutline.post | トーンマップ後 | _Color, _Thickness, _DepthThreshold (深度のみ、gNearZ/gFarZ/gOrtho で線形化) |
 | StdSharpen.post | トーンマップ後 | _Amount |
-| StdHalftone.post | トーンマップ後 | _DotSize, _Angle, _Monochrome |
+| StdHalftone.post | トーンマップ後 | _DotSize, _Angle, _Monochrome。既定 (カラー) = 白い紙に **色版 + 黒版 (K)** の 2 版。色版はマスの色を正規化したインク (`色 / max(rgb)`) で点の面積 ∝ 彩度、黒版は `_Angle + 30°` の別格子で点の面積 ∝ `K = 1 − max(rgb)` (RGB → CMYK 変換の K と同じ考え方)。重ねは乗算 (減法混色)。暗いシーンの暗さと色相の両方が残る。_Monochrome = 1 は輝度だけの黒版 1 枚 (ユーザー判断 2026-12-08) |
 | StdKuwahara.post | トーンマップ後 | _Radius |
 | StdLensDistortion.post | トーンマップ前 | _Strength, _Scale |
 | StdRadialBlur.post | トーンマップ前 | _Center (Vector), _Strength, _Samples |
@@ -400,7 +400,7 @@ C++ 側の構造体を正本にし、SelfTest がリフレクションのオフ�
 - 標準シェーダー 21 本の量。sub-07 / sub-08 は並列にできる
 - スキン版エントリ: HLSL のエントリが作者の構造体 `VSIn` と別引数の `BLENDINDICES` / `BLENDWEIGHT` を同時に受けられること、入力レイアウトを semantic → `MeshVertex` の固定オフセットで組めることを sub-10 の最初に確かめる。作者の `VSIn` が予約 semantic を宣言していたらコンパイルエラーの文頭に規約の一行を足す (M79 の作法)
 - Scene ビューでルックを出すと、スクリプトの上書き (`CameraFxState`) を共有するビューが増える。消してよいビューの規則 (§2) を崩すと Play 中にスクリプトの上書きが毎フレーム消える → sub-04 の SelfTest で固定
-- `[ユーザーに聞ける]` StdHalftone の既定の調子 (sub-07 round 2)。今の既定は「白い紙 + 1 版の色インク (最大成分 0.85 に正規化)、点の大きさ = 1 − sqrt(輝度)」で、形と色相は読めるが、暗いシーンが全体に淡いラベンダー色へ持ち上がる (std_post2\d07_StdHalftone_default.png)。planner 裁定 = 今のまま (A)。別案: (B) 黒版 (K) を足す = 色インクの点に加えて、暗さに比例する黒い点を別の角度の格子で重ねる (印刷の CMYK と同じ考え方)。暗いシーンの暗さが残り、色相も残る。シェーダー 1 本の変更で、サブの追加は無し (sub-09 の前に差し戻しで足りる) (C) sqrt の持ち上げを弱める (暗さ = 1 − 輝度 に近づける) = 変更は定数だけだが、暗部が全面ベタの色インクになり、紙の白が見えず形が潰れやすい (round 1 の欠点に近づく) (D) インクの正規化をやめ元の色のまま = 暗部のインクが暗くなり調子は残るが、色相が沈んで黒っぽい点になる
+- **決定 (ユーザー判断 2026-12-08、司会経由): B (黒版を足す)**。planner 裁定は A (今のまま) だったが、ユーザーは B を選んだ。反対意見の記録は不要 (planner が別案として推していたもの)。中身は §4.3 の表と sub-07 の「追加修正」。経緯: StdHalftone の既定の調子 (sub-07 round 2)。今の既定は「白い紙 + 1 版の色インク (最大成分 0.85 に正規化)、点の大きさ = 1 − sqrt(輝度)」で、形と色相は読めるが、暗いシーンが全体に淡いラベンダー色へ持ち上がる (std_post2\d07_StdHalftone_default.png)。planner 裁定 = 今のまま (A)。別案: (B) 黒版 (K) を足す = 色インクの点に加えて、暗さに比例する黒い点を別の角度の格子で重ねる (印刷の CMYK と同じ考え方)。暗いシーンの暗さが残り、色相も残る。シェーダー 1 本の変更で、サブの追加は無し (sub-09 の前に差し戻しで足りる) (C) sqrt の持ち上げを弱める (暗さ = 1 − 輝度 に近づける) = 変更は定数だけだが、暗部が全面ベタの色インクになり、紙の白が見えず形が潰れやすい (round 1 の欠点に近づく) (D) インクの正規化をやめ元の色のまま = 暗部のインクが暗くなり調子は残るが、色相が沈んで黒っぽい点になる
 
 ## 8. 変更履歴
 - 2026-12-07 (ユーザー回答 #4、司会経由): スキンメッシュへの表面上書きを「後回し」から M109 のスコープへ。sub-10 を新設 (依存 sub-01)、sub-09 の依存に sub-10 を追加、受け入れ条件 #23〜25 を追加、#3 のスキン除外を「sub-10 まで」に変更。スキン + サーフェスは個別のマテリアル付けでも使えるようになる (M79 の制限の解消)
@@ -408,6 +408,9 @@ C++ 側の構造体を正本にし、SelfTest がリフレクションのオフ�
 - 2026-12-07 (ユーザー回答 #0): 状態を「確定」に
 - 2026-12-07 (coder SELF_EVAL sub-01 round 1): (1) sub-01 の「viewKey 0 は文書なし」を訂正。viewKey 0 はポスト用には従来どおり文書を読み、表面の上書きだけ掛けない (字義どおりだと既存のポスト挙動が変わる = 仕様の誤り)。(2) §4.2 に未知 version の扱い (WARN で継続) と負の boundsPadding (無効行) を追記。(3) fxstack は `enablePostFx = false` (HDR 無し) のビューでも読まれるようになった (表面の上書きは HDR 配管と無関係に効くべきなので妥当)
 - 2026-12-07 (coder SELF_EVAL sub-02 round 1): RenderGroup の `mask` を uint32_t に (UInt8 の欄型が無いため)。SimSnapshot を上げない (実測と読み込み側の型 ID 検査が根拠)。mask 0 の扱い (窓は外す / Inspector は残す) を §4.2 に明記。番号の行・受け入れ条件 5・sub-02 の件名を直した
+- 2026-12-08 (coder SELF_EVAL sub-08 round 2): StdToon の `_ShadowColor` を乗算の色味に (§4.3 の表)。品質基準の「平均輝度が基準の 1.3 倍以下」は陰影を作るもの (Toon・Wobble・Dissolve・UvScroll・Triplanar) に当て、発光を足すこと自体が効果のもの (Rim・Pulse・Hologram) と Matcap は「縁・脈動・様式だけが明るく、全体を白く飛ばさない」を基準にする。Rim の `_RimIntensity` 0.5、Pulse の `_MaxIntensity` 0.06 を正式な既定に
+- 2026-12-08 (coder SELF_EVAL sub-08 round 1): 標準表面の品質基準を追記: ポストと同じく「既定のまま flow_game 程度の暗いシーンに全体上書きで掛けても絵として成り立つ」に加え、陰影を作るもの (Toon・Rim・Wobble ほか) は**シーンの主ライトの色・強さと環境光に従い、暗いシーンを明るく持ち上げない** (ユーザーが Halftone で暗さを残す B を選んだのと同じ方針。Unity の Toon シェーダー (UTS) も主ライトの色を掛ける — 記憶による・未確認)。Matcap / Hologram はライトに依らない様式なので例外だが、既定で元の絵と見分けがつく効果が出ること。`inheritBase` の既定 ON は全シェーダー共通のまま (シェーダー別の例外は作らない)
+- 2026-12-08 (ユーザー回答、司会経由): §7 の StdHalftone の既定の調子は B (黒版を足す) に決定。§4.3 の表を「色版 (正規化した色、面積 ∝ 彩度) + 黒版 (`_Angle + 30°`、面積 ∝ `1 − max(rgb)`)、乗算で重ねる」に更新。sub-07 を差し戻し (コミット済みの M109h の上に追加修正。sub-07.md の「追加修正 (round 3)」)
 - 2026-12-08 (coder SELF_EVAL sub-07 round 1): StdDither は Bayer 8×8 のみ (切替の Property が表に無く、8×8 の方が階調が細かい)。一覧の行のサムネイル (§4.3) は仕様に残し、sub-07 round 2 で表面・ポストの行に小さく出す (sub-05 でも抜けていた)。標準ポストの既定値は「既定のまま flow_game 程度の暗いシーンに掛けても絵として成り立つ」ことを品質の基準にする (Halftone の RGB 2 値の虹色ノイズ、RadialBlur の段の縞を差し戻し)
 - 2026-12-07 (coder SELF_EVAL sub-06 round 1): §4.1 Scene ビュー節に「ルック窓を閉じている間は適用中だけ」、§4.3 に「比較 ON なら試しが無くても分割と札」「Scene ビューの札はツールバー直下」を追記 (どれも coder の追加を了承)。`EngineContext::renderSceneToBackbuffer` (EngineConfig の写し) と `RenderSystem::ResetViewHistory(viewKey)` の追加も了承
 - 2026-12-07 (coder SELF_EVAL sub-05 round 1): §2「組み込みの ON/OFF」の「覚えが無ければコンポーネント既定値」は、既定値が 0 (= off) のため成り立たない (仕様の誤り)。coder が選んだ強さ型の ON 既定値を正式な値として書いた。未保存シーンの新規 fxstack は `<assetsRoot>\Look.fxstack.json` に予約し、名前を付けて保存で `<シーン名>.fxstack.json` へ付け替える (coder の追加を了承)

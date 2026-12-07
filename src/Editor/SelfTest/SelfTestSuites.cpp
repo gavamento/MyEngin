@@ -114,6 +114,7 @@
 #include "Engine/Engine/Rendering/DistanceCullSelfTest.h"
 #include "Engine/Engine/Rendering/CameraSelectSelfTest.h"
 #include "Engine/Engine/Rendering/GroupMaskSelfTest.h"
+#include "Engine/Engine/Rendering/StandardSurfaceSelfTest.h"
 #include "Engine/Engine/Rendering/SurfaceOverrideSelfTest.h"
 #include "Engine/Engine/Rendering/ShadowCullSelfTest.h"
 #include "Engine/Engine/Rendering/SkinBoundsSelfTest.h"
@@ -236,6 +237,7 @@ const SelfTestSuite kSuites[] = {
     { "surfacematerial", mye::RunSurfaceMaterialSelfTest, SelfTestTier::Full, "M79b: Forward 描画とマテリアル Properties" },
     { "surfacedeferred", mye::RunSurfaceDeferredSelfTest, SelfTestTier::Full, "M79c: Deferred サーフェス段・CSM 影" },
     { "surfaceoverride", mye::RunSurfaceOverrideSelfTest, SelfTestTier::Fast, "M109a: 表面の上書きの解決・派生マテリアルの鍵と寿命" },
+    { "standardsurface", mye::RunStandardSurfaceSelfTest, SelfTestTier::Full, "M109: 標準表面シェーダー 9 本のコンパイル・Properties・実描画の性質" },
     { "surfaceoverriderender", mye::RunSurfaceOverrideRenderSelfTest, SelfTestTier::Full, "M109a: 表面の上書きの実描画 (Forward / Deferred / CSM 影)" },
     { "groupmask", mye::RunGroupMaskSelfTest, SelfTestTier::Fast, "M109c: ポストの物単位 (深度の線形化・ランナーのグループ指定・実効グループの費用)" },
     { "groupmaskrender", mye::RunGroupMaskRenderSelfTest, SelfTestTier::Full, "M109c: ポストの物単位の実描画 (隠れた部分・膨張・スキン・TAA・正射影)" },

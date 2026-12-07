@@ -177,6 +177,24 @@ std::string FormatScopeLabel(const FxStackEntry& entry)
     }
 }
 
+float SuggestedBoundsPadding(const LookLibraryItem& item, const FxStackEntry& entry, const PropertyParseResult& schema)
+{
+    if (item.paddingAmplitudeProperty == nullptr || item.paddingPerAmplitude <= 0.0f) {
+        return -1.0f;
+    }
+    const auto set = entry.properties.find(item.paddingAmplitudeProperty);
+    if (set != entry.properties.end()) {
+        const float* value = std::get_if<float>(&set->second);
+        return value != nullptr ? std::max(*value, 0.0f) * item.paddingPerAmplitude : -1.0f;
+    }
+    for (const PropertySchema& p : schema.properties) {
+        if (p.name == item.paddingAmplitudeProperty) {
+            return std::max(p.defaultFloat, 0.0f) * item.paddingPerAmplitude;
+        }
+    }
+    return -1.0f;
+}
+
 std::string FormatGroupBadge(int group)
 {
     if (group <= 0) {

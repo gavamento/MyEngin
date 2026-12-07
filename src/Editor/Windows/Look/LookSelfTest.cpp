@@ -5,6 +5,7 @@
 //====================================================================================
 #include "Editor/Windows/Look/LookSelfTest.h"
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <system_error>
@@ -353,6 +354,13 @@ bool RunLookSelfTest()
         s.ReplaceShader(row, r.newShaderName);
         const FxStackEntry& e = s.Trial().doc.passes[static_cast<size_t>(row)];
         check(e.shader == "MyTint_Copy.surface" && std::get<float>(e.properties.at("_Amp")) == 0.5f, "row shader swapped, values kept");
+
+        // 追加と「既定値に戻す」で、ライブラリの既定の余白が入る (頂点を動かす標準シェーダー用)
+        const int wobbleRow = s.AddEntry(FxStackKind::Surface, "StdWobble.surface", PostInsertionPoint::BeforeTonemap, false, 0.1f);
+        check(std::abs(s.Trial().doc.passes[static_cast<size_t>(wobbleRow)].boundsPadding - 0.1f) < 1e-6f, "row added with the library's default padding");
+        s.EditEntry(wobbleRow)->boundsPadding = 2.0f;
+        s.ResetEntryToDefaults(wobbleRow, false, 0.1f);
+        check(std::abs(s.Trial().doc.passes[static_cast<size_t>(wobbleRow)].boundsPadding - 0.1f) < 1e-6f, "reset to defaults restores the library's default padding");
     }
 
     // ============ 9) Game ビューの左右比較と Scene ビューの「ルックを表示」(M109f) ============
@@ -427,6 +435,44 @@ bool RunLookSelfTest()
         EditorSettings oldFile;
         oldFile.Load(settingsDir.wstring());
         check(!oldFile.lookInSceneView && oldFile.snapScale == 0.25f, "settings: an older file without the key keeps the default off");
+    }
+
+    // ============ 10) 標準の表面 9 本の登録 (M109 sub-08) ============
+    {
+        LookLibrary lib;
+        RegisterStandardLookItems(lib);
+        const std::vector<const LookLibraryItem*> surfaces = lib.StandardOf(LookItemKind::Surface);
+        check(surfaces.size() == 9, "library: 9 standard surfaces are registered");
+        check(lib.IsStandard("StdToon.surface") && lib.IsStandard("StdHologram.surface") && !lib.IsStandard("ToonFlat.surface"),
+              "library: the standard table has StdToon / StdHologram and not the ToonFlat sample");
+        const LookLibraryItem* hologram = lib.FindStandard("StdHologram.surface");
+        const LookLibraryItem* wobble = lib.FindStandard("StdWobble.surface");
+        check(hologram != nullptr && hologram->defaultForceTransparent && wobble != nullptr && !wobble->defaultForceTransparent,
+              "library: only the hologram is transparent by default");
+        bool othersOpaque = true;
+        for (const LookLibraryItem* item : surfaces) {
+            othersOpaque = othersOpaque && (item == hologram || !item->defaultForceTransparent);
+        }
+        check(othersOpaque, "library: the other 8 surfaces are not forced transparent");
+
+        // 揺れの余白: 追加時の既定は既定の振幅 (0.06) に見合い、振幅を上げると提案が大きくなる
+        PropertyParseResult schema;
+        PropertySchema amplitude;
+        amplitude.name = "_Amplitude";
+        amplitude.type = PropType::Float;
+        amplitude.defaultFloat = 0.06f;
+        schema.ok = true;
+        schema.properties.push_back(amplitude);
+        FxStackEntry entry;
+        entry.kind = FxStackKind::Surface;
+        entry.shader = "StdWobble.surface";
+        check(wobble != nullptr && wobble->defaultBoundsPadding >= SuggestedBoundsPadding(*wobble, entry, schema) - 1e-4f,
+              "library: the wobble's default padding covers its default amplitude");
+        entry.properties["_Amplitude"] = 0.5f;
+        check(wobble != nullptr && std::abs(SuggestedBoundsPadding(*wobble, entry, schema) - 0.8f) < 1e-4f,
+              "library: a larger amplitude suggests 1.6x as padding");
+        check(SuggestedBoundsPadding(*lib.FindStandard("StdToon.surface"), entry, schema) < 0.0f,
+              "library: a surface that does not move vertices gets no padding suggestion");
     }
 
     AssetDatabase::UninstallKeyResolver(); // db が消えるので、後続のスイートが dangling を踏まないよう外す

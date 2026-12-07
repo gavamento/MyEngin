@@ -33,8 +33,8 @@
 | sub-03 ポストの物単位 (グループマスク + 合成) | OK | 2 | 65d08a32 (M109e) | round 1 REWORK (must 2) → round 2 OK |
 | sub-05 ルック窓 | OK | 3 | 0c8713eb (M109f) | r1 must 3 (文字列・スライダー・画面確認) → r2 must 1 (GUID 衝突) → r3 OK |
 | sub-06 Game ビューの左右比較 + Scene ビューのルック表示 | OK | 1 | 2862870d (M109g) | 受け入れ 5 (Play 中の実機クリック) は sub-09 test_checklists と reviewer へ。nit: 比較中の「適用中」札が統計表示と近接 |
-| sub-07 ポスト共通 CB + 標準ポスト 12 本 | 判定待ち (round 2) | 1 | | r1 must 3: Halftone の既定が虹色ノイズ / RadialBlur の段 / 一覧の行にサムネイル無し |
-| sub-08 標準表面シェーダー 9 本 | 未着手 | 0 | | 依存 sub-05 |
+| sub-07 ポスト共通 CB + 標準ポスト 12 本 | 差し戻し (ユーザー判断: Halftone 黒版。sub-08 OK 後に新 coder) | 2 | f3b2edb5 (M109h) | r1 must 3 → r2 OK。2026-12-08 ユーザーが Halftone の黒版 (B) を選択 → sub-07.md「追加修正 (round 3)」|
+| sub-08 標準表面シェーダー 9 本 | 判定待ち (round 2) | 1 | | r1 must 3: Toon が暗いシーンを持ち上げる / Matcap の既定で効果が見えない / ライブラリの閉じるボタンがカードに重なる |
 | sub-09 文書と仕上げ | 未着手 | 0 | | 依存 sub-06/07/08/10 |
 
 着手順は上の表の順 (1 本ずつ)。コミット件名の英字 (M109a, b, ...) はコミットした順に司会が振る。
@@ -53,6 +53,7 @@
   - #5 Scene ビュー: **「ルックを表示」の切替を置く** (裁定と違う。別案 B = 表面もポストも出す)
   - ポストの時計を描画通番 (viewFrameIndex/60) にする変更: 了承
   - #0 確定: 上記を反映したうえで確定してよい
+- 2026-12-08 spec §7 の [ユーザーに聞ける] (StdHalftone の既定の調子) への回答: **黒版を足す** (planner 裁定 A と違う。別案 B = 色インクの点に暗さ比例の黒点を別角度の格子で重ねる)。sub-08 完了後に sub-07 の追加修正として回す
 
 ## 申し送り (セッション跨ぎ)
 - (planner 2026-12-07) spec.md / sub-01〜09 を planner 裁定で書き切り。§7 の `[ユーザーに聞ける]` 5 件 (比較の出し方 / 「選んだ物」= グループ / 保存先 = fxstack v2 / スキン対象外 / Scene ビューに出さない) の確認待ち。裁定と違う答えなら planner を再度呼んで spec と sub を直す (影響は spec §7 の各別案に書いた)
@@ -62,3 +63,4 @@
 - (ユーザー依頼 2026-12-07) sub-05 完了後、各シェーダーを適用した見た目のスクショを Google Drive に入れる (司会が撮影・アップロード)。sub-05 時点では既存の自作シェーダー + 組み込みポストのみ。標準シェーダー (sub-07/08) は完了後に同じフォルダへ追加する
 - (別件、M109 範囲外) 既存の D3D 警告「Pixel Shader unit expects a Sampler to be set at Slot 8/9」: flow_game、Runtime.exe --warp --frames 8 で 128 件 (ルック有無で同数)。呼び出し元 ForwardPath.cpp:733 / DeferredPath.cpp:1035,1080 のインスタンス run がサンプラーを束ねていない
 - (司会 2026-12-07) Drive 1 回目を上げた: フォルダ「M109 ルック窓」 https://drive.google.com/drive/folders/1-S1LjfsZq4ZVhH5h1bR_PDM8BwjfXIpb 。見た目 19 枚 (基準 Forward/Deferred、自作表面 4・自作ポスト 2、組み込み 12) + 窓・Inspector 7 枚。撮り方 = Runtime.exe (Release, --warp 960x540 --frames 30 --shot-frame 24 --no-fxaa、SSAO/SSR/TAA は --deferred) で flow_game の複製にカメラの CameraPostFx / fxstack を足した一時シーン (assets/scenes/_lookprobe.*、撮影後に削除済み)。flow_game では差が出ない ブルーム OFF・ゴッドレイ・LUT (同梱は lut_neutral のみ)・モーションブラー (カメラ静止) は上げていない。2 回目 = sub-07/08 の標準 21 本を同じフォルダへ
+- (司会 2026-12-08) Drive 2 回目: 標準ポスト 28 枚 (既定 12 = 401〜412、値つき 13 = 501〜512、窓 3 = 60〜62) を同じフォルダへ。表面 9 本は sub-08 後。Halftone を黒版つきに直したら 407 を撮り直して追加する

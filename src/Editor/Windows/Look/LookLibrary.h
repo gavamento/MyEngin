@@ -9,6 +9,7 @@
 
 #include "Engine/Core/Localization/Localization.h"
 #include "Engine/Renderer/PostFx/FxStackAsset.h"
+#include "Engine/Renderer/Shader/ProjectShaderProperties.h"
 
 namespace mye {
 
@@ -38,6 +39,10 @@ struct LookLibraryItem {
     LookCategory category = LookCategory::Stylize;
     PostInsertionPoint defaultInsertion = PostInsertionPoint::AfterTonemap; // ポストだけ
     bool defaultForceTransparent = false;                                   // 表面だけ (ホログラム等)
+    float defaultBoundsPadding = 0.0f;                                      // 表面だけ: 追加時の境界の余白 [m] (頂点を動かすシェーダー用)
+    // 余白の提案 (頂点を動かす表面だけ): 振幅の Properties 名と、振幅に掛けて余白にする倍率。名前が空なら提案しない
+    const char* paddingAmplitudeProperty = nullptr;
+    float paddingPerAmplitude = 0.0f;
 };
 
 // "StdToon" + 表面 → "StdToon.surface"
@@ -85,6 +90,10 @@ LookDuplicateResult DuplicateShaderToProject(ShaderManager& shaders, const std::
 
 // 表面の行の範囲の表示 ("全体" / "タグ: 敵" / "G2")。fxstack 一覧 (Inspector) とルック窓が共有する
 std::string FormatScopeLabel(const FxStackEntry& entry);
+
+// 頂点を動かす標準の表面の「境界の余白」の提案 [m]。item に提案の設定が無い、または振幅が分からなければ負。
+// 振幅 = entry.properties の値 (無ければ schema の既定値)。窓が、余白が足りないときに出す
+float SuggestedBoundsPadding(const LookLibraryItem& item, const FxStackEntry& entry, const PropertyParseResult& schema);
 
 // 範囲バッジの短い表示 (ポストの group は "G3" / 全体は "全体")
 std::string FormatGroupBadge(int group);

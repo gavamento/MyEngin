@@ -282,6 +282,7 @@
     <ClCompile Include="..\src\Engine\Engine\Rendering\Sprite2D\SpriteLibrary.cpp" />
     <ClCompile Include="..\src\Engine\Engine\Rendering\Sprite2D\SpriteShape.cpp" />
     <ClCompile Include="..\src\Engine\Engine\Rendering\Sprite2D\SpriteShapeSelfTest.cpp" />
+    <ClCompile Include="..\src\Engine\Engine\Rendering\StandardSurfaceSelfTest.cpp" />
     <ClCompile Include="..\src\Engine\Engine\Rendering\SurfaceOverride.cpp" />
     <ClCompile Include="..\src\Engine\Engine\Rendering\SurfaceOverrideSelfTest.cpp" />
     <ClCompile Include="..\src\Engine\Engine\Rendering\TerrainSystem.cpp" />
@@ -703,6 +704,7 @@
     <ClInclude Include="..\src\Engine\Engine\Rendering\Sprite2D\SpriteLibrary.h" />
     <ClInclude Include="..\src\Engine\Engine\Rendering\Sprite2D\SpriteShape.h" />
     <ClInclude Include="..\src\Engine\Engine\Rendering\Sprite2D\SpriteShapeSelfTest.h" />
+    <ClInclude Include="..\src\Engine\Engine\Rendering\StandardSurfaceSelfTest.h" />
     <ClInclude Include="..\src\Engine\Engine\Rendering\SurfaceOverride.h" />
     <ClInclude Include="..\src\Engine\Engine\Rendering\SurfaceOverrideSelfTest.h" />
     <ClInclude Include="..\src\Engine\Engine\Rendering\TerrainSystem.h" />

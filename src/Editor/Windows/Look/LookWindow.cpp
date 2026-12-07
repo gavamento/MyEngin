@@ -643,7 +643,8 @@ void LookWindow::DrawRowDetail(const LookWindowEnv& env, int index)
     }
     if (!structural && Action(ICON_FA_SLIDERS "##defaults", StrId::Look_ResetDefaults)) {
         const LookLibraryItem* item = library_.FindStandard(entry.shader);
-        session_.ResetEntryToDefaults(index, item != nullptr && item->defaultForceTransparent);
+        session_.ResetEntryToDefaults(index, item != nullptr && item->defaultForceTransparent,
+                                      item != nullptr ? item->defaultBoundsPadding : 0.0f);
         structural = true;
     }
     if (!structural && Action(ICON_FA_TRASH "##del", StrId::Look_Delete)) {
@@ -756,6 +757,19 @@ void LookWindow::DrawRowDetail(const LookWindowEnv& env, int index)
         Tip(StrId::Look_DoubleSidedTip);
         flagsChanged |= ImGui::DragFloat(Tr(StrId::Look_BoundsPadding), &padding, 0.05f, 0.0f, 100.0f, "%.2f m");
         Tip(StrId::Look_BoundsPaddingTip);
+        // 頂点を動かす標準シェーダーは、振幅に対して余白が足りないとき提案を出す
+        if (const LookLibraryItem* item = library_.FindStandard(entry.shader)) {
+            const float suggested = SuggestedBoundsPadding(*item, entry, GetOrFetchPropertySchema(ctx, entry.shader, schemaCache_));
+            if (suggested > 0.0f && padding + 1e-3f < suggested) {
+                char note[384];
+                std::snprintf(note, sizeof(note), "%s %.2f m", Tr(StrId::Look_PaddingSuggest), suggested);
+                DimText(note);
+                if (ImGui::SmallButton(Tr(StrId::Look_PaddingApply))) {
+                    padding = suggested;
+                    flagsChanged = true;
+                }
+            }
+        }
         if (flagsChanged) {
             if (FxStackEntry* e = session_.EditEntry(index)) {
                 e->forceTransparent = forceTransparent;
@@ -849,10 +863,16 @@ void LookWindow::DrawLibrary(const LookWindowEnv& env)
         bool standard = false;
         PostInsertionPoint insertion = PostInsertionPoint::BeforeTonemap;
         bool forceTransparent = false;
+        float boundsPadding = 0.0f;
     };
     auto DrawCards = [&](const std::vector<Card>& cards, StrId emptyText) {
+        // カードの列は子ウィンドウに入れ、下に閉じるボタンの 1 行を空ける。
+        // (列の最後の SameLine が閉じるボタンへ効いて、最後のカードに重なるのを防ぐ)
+        const float footerHeight = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y * 2.0f;
+        ImGui::BeginChild("##libCards", ImVec2(0.0f, -footerHeight));
         if (cards.empty()) {
             DimText(Tr(emptyText));
+            ImGui::EndChild();
             return;
         }
         // 1 枚の幅 = サムネイルと「複製して自作にする」ボタンの広い方 (ボタンが広いと次のカードに重なる)
@@ -867,7 +887,7 @@ void LookWindow::DrawLibrary(const LookWindowEnv& env)
             const ImVec2 size(kCardSize, kCardSize);
             if (ImGui::InvisibleButton("##card", size)) {
                 const int added = session_.AddEntry(surface ? FxStackKind::Surface : FxStackKind::Post, card.shaderName,
-                                                    card.insertion, card.forceTransparent);
+                                                    card.insertion, card.forceTransparent, card.boundsPadding);
                 selected_ = Selected::Row;
                 selectedRowId_ = session_.Trial().doc.passes[static_cast<size_t>(added)].id;
                 close = true;
@@ -903,7 +923,7 @@ void LookWindow::DrawLibrary(const LookWindowEnv& env)
                     const LookDuplicateResult r = DuplicateShaderToProject(*ctx.shaders, ctx.assetsRoot, card.shaderName);
                     if (r.ok) {
                         const int added = session_.AddEntry(surface ? FxStackKind::Surface : FxStackKind::Post, r.newShaderName,
-                                                            card.insertion, card.forceTransparent);
+                                                            card.insertion, card.forceTransparent, card.boundsPadding);
                         selected_ = Selected::Row;
                         selectedRowId_ = session_.Trial().doc.passes[static_cast<size_t>(added)].id;
                         close = true;
@@ -923,6 +943,7 @@ void LookWindow::DrawLibrary(const LookWindowEnv& env)
             }
             ImGui::PopID();
         }
+        ImGui::EndChild();
     };
 
     if (ImGui::BeginTabBar("##libTabs")) {
@@ -936,6 +957,7 @@ void LookWindow::DrawLibrary(const LookWindowEnv& env)
                 c.standard = true;
                 c.insertion = item->defaultInsertion;
                 c.forceTransparent = item->defaultForceTransparent;
+                c.boundsPadding = item->defaultBoundsPadding;
                 cards.push_back(std::move(c));
             }
             DrawCards(cards, StrId::Look_LibEmptyStandard);

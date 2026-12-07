@@ -120,7 +120,7 @@ public:
     // ---- fxstack の行 (添字は Trial().doc.passes) ----
     // 追加。ポストは優先度を末尾へ、表面は並びの末尾 (後勝ち)。id は "<短名>#n" で一意。戻り値 = 行の添字
     int AddEntry(FxStackKind kind, const std::string& shaderName, PostInsertionPoint insertion,
-                 bool forceTransparent);
+                 bool forceTransparent, float boundsPadding = 0.0f);
     void RemoveEntry(int index);
     int DuplicateEntry(int index);
     // 並べ替え。delta = -1 (前へ) / +1 (後へ)。ポストは優先度の振り直し、表面は並び順 (同じ kind の隣と入れ替え)
@@ -139,7 +139,7 @@ public:
     // 適用中の同じ id の行へ戻す。適用中に無い行 (追加した行) は削除する
     void RevertEntry(int index);
     // Properties と表面のフラグを既定へ (範囲・有効・シェーダは保つ)。forceTransparent の既定は呼び出し側が渡す
-    void ResetEntryToDefaults(int index, bool defaultForceTransparent);
+    void ResetEntryToDefaults(int index, bool defaultForceTransparent, float defaultBoundsPadding = 0.0f);
 
     // ---- 適用・戻す ----
     // 試し → 適用中。1 つの Undo エントリ。カメラに CameraPostFx が無ければ付ける。
