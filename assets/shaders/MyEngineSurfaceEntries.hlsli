@@ -1,6 +1,7 @@
 // M79: サーフェスシェーダーの生成エントリ本体 (作者には見えない)。
 // ShaderManager::CompileSurfaceProgram が「作者ソース + このファイル」を 1 つの翻訳単位として
 // 3 系統 5 エントリ (色 VS/PS・影 VS・速度 VS/PS) を個別にコンパイルする。
+// スキンメッシュ用の VS 3 本 (*Skinned) は、最初にスキンメッシュで使うときだけ別にコンパイルする。
 // VSIn / VSOut / VSMain / PSMain は作者側の宣言 (MyEngineSurface.hlsli の下、この #include の前)
 // を指す — 型名・メンバ名が規約と違うとここでコンパイルエラーになる (「サーフェス規約」の実体)。
 //
@@ -64,6 +65,65 @@ MyeVelocityOut MyeVSVelocity(VSIn v)
 
     gViewProj = gMyePrevViewProj;
     gWorld = gMyePrevWorld;
+    gTime = gMyePrevTime;
+    gWaterTime = gMyePrevWaterTime;
+    const VSOut prevOut = VSMain(v);
+
+    MyeVelocityOut o;
+    o.myeInner = curOut;
+    o.myeCurClip = curOut.pos;
+    o.myePrevClip = prevOut.pos;
+    return o;
+}
+
+// ---- スキンメッシュ版 (色 / 影 / 速度の VS のみ。PS は上のものをそのまま使う) ----
+// 作者の VSIn / VSMain は変えない。BLENDINDICES / BLENDWEIGHT は別引数で受け、
+// skin = Σ weight_i * bone_i を gWorld の手前に掛けて渡す (作者の mul(pos, gWorld) がスキン後の位置になる)。
+// 重みの合計が 1e-4 以下なら単位行列 (forward_skinned.hlsl と同じ逃げ)。
+// 速度の「前」はパレットも今のもの (既存スキンと同じ制限)。
+float4x4 MyeSkinMatrix(uint4 idx, float4 w)
+{
+    const float wsum = w.x + w.y + w.z + w.w;
+    if (wsum > 1e-4f) {
+        return gMyeBones[idx.x] * w.x + gMyeBones[idx.y] * w.y
+             + gMyeBones[idx.z] * w.z + gMyeBones[idx.w] * w.w;
+    }
+    return float4x4(1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+                    0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
+}
+
+VSOut MyeVSColorSkinned(VSIn v, uint4 myeBoneIdx : BLENDINDICES, float4 myeBoneWeight : BLENDWEIGHT)
+{
+    const float4x4 skin = MyeSkinMatrix(myeBoneIdx, myeBoneWeight);
+    gViewProj = gMyeCurViewProj;
+    gWorld = mul(skin, gMyeWorld);
+    gTime = gMyeCurTime;
+    gWaterTime = gMyeCurWaterTime;
+    return VSMain(v);
+}
+
+VSOut MyeVSShadowSkinned(VSIn v, uint4 myeBoneIdx : BLENDINDICES, float4 myeBoneWeight : BLENDWEIGHT)
+{
+    const float4x4 skin = MyeSkinMatrix(myeBoneIdx, myeBoneWeight);
+    gViewProj = gMyeShadowViewProj;
+    gWorld = mul(skin, gMyeWorld);
+    gTime = gMyeCurTime;
+    gWaterTime = gMyeCurWaterTime;
+    return VSMain(v);
+}
+
+MyeVelocityOut MyeVSVelocitySkinned(VSIn v, uint4 myeBoneIdx : BLENDINDICES,
+                                    float4 myeBoneWeight : BLENDWEIGHT)
+{
+    const float4x4 skin = MyeSkinMatrix(myeBoneIdx, myeBoneWeight);
+    gViewProj = gMyeCurViewProj;
+    gWorld = mul(skin, gMyeWorld);
+    gTime = gMyeCurTime;
+    gWaterTime = gMyeCurWaterTime;
+    const VSOut curOut = VSMain(v);
+
+    gViewProj = gMyePrevViewProj;
+    gWorld = mul(skin, gMyePrevWorld);
     gTime = gMyePrevTime;
     gWaterTime = gMyePrevWaterTime;
     const VSOut prevOut = VSMain(v);

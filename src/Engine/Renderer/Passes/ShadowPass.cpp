@@ -315,21 +315,26 @@ void ShadowPass::Render(GraphicsDevice& device, ShaderManager& shaders, const Re
             }
             const MeshLodLevel lodRange = mesh->LodRange(item.lod); // カメラ基準の段 (影のためだけに別の段を選ばない)
             // M79 sub-03: サーフェスの不透明アイテムは影エントリ (ライト VP を gViewProj に入れて
-            // VSMain、PS なし) で描く。スキン+サーフェスは対象外 (従来のスキン深度経路のまま)。
-            // 失敗時 (surf->ready==false) は従来の shadow_depth (変位なし) へフォールスルーする
+            // VSMain、PS なし) で描く。スキンメッシュはスキン版の影 VS (遅延コンパイル) で描く。
+            // 失敗時 (surf->ready==false、スキン版が作れない) は従来の shadow_depth / shadow_depth_skinned
+            // (変位なし) へフォールスルーする
             {
                 SurfaceMaterialState* surf = resources.materials.GetOrBuildSurfaceState(
                     item.material, shaders, resources.textures, device);
                 const bool skinnedItem = item.bones != nullptr && item.boneCount > 0;
-                if (surf && surf->isSurfaceShader && surf->ready && !skinnedItem) {
+                if (surf && surf->isSurfaceShader && surf->ready) {
                     SurfaceProgram* sprog = shaders.GetSurface(surf->surfaceProgramId);
-                    if (sprog && sprog->valid) {
-                        if (surf->surfaceProgramId.value != boundShader) {
-                            dc->IASetInputLayout(sprog->shadowInputLayout.Get());
-                            dc->VSSetShader(sprog->shadowVS.Get(), nullptr, 0);
-                            boundShader = surf->surfaceProgramId.value;
+                    const SurfaceSkinEntries* skin =
+                        (skinnedItem && sprog && sprog->valid) ? shaders.GetSurfaceSkin(surf->surfaceProgramId) : nullptr;
+                    if (sprog && sprog->valid && (!skinnedItem || skin)) {
+                        // 静的とスキンで VS・入力レイアウトが違うので、プログラムが同じでも種別が変われば張り直す
+                        const uint64_t bindKey = surf->surfaceProgramId.value ^ (skin ? 0x9E3779B97F4A7C15ull : 0ull);
+                        if (bindKey != boundShader) {
+                            dc->IASetInputLayout(skin ? skin->shadowInputLayout.Get() : sprog->shadowInputLayout.Get());
+                            dc->VSSetShader(skin ? skin->shadowVS.Get() : sprog->shadowVS.Get(), nullptr, 0);
+                            boundShader = bindKey;
                         }
-                        const SurfaceEntryReflection& vsRefl = sprog->shadowVSReflect;
+                        const SurfaceEntryReflection& vsRefl = skin ? skin->shadowVSReflect : sprog->shadowVSReflect;
                         BindSurfaceNamedCB(dc, vsRefl, kNoPsReflect, surface::kPerFrameCB,
                                           surfacePerFrameCB_.Get());
                         BindSurfaceNamedCB(dc, vsRefl, kNoPsReflect, surface::kSurfaceFrameCB,
@@ -338,6 +343,16 @@ void ShadowPass::Render(GraphicsDevice& device, ShaderManager& shaders, const Re
                                           surfaceWaterCB_.Get());
                         BindSurfaceNamedCB(dc, vsRefl, kNoPsReflect, surface::kPerMaterialCB,
                                           surf->perMaterialGpuCB.Get());
+                        if (skin) {
+                            // パレットは RenderSystem が kMaxBones へ切り詰め済み
+                            D3D11_MAPPED_SUBRESOURCE bm = {};
+                            if (SUCCEEDED(dc->Map(boneCB_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &bm))) {
+                                memcpy(bm.pData, item.bones,
+                                       sizeof(XMFLOAT4X4) * static_cast<size_t>(item.boneCount));
+                                dc->Unmap(boneCB_.Get(), 0);
+                            }
+                            BindSurfaceNamedCB(dc, vsRefl, kNoPsReflect, surface::kBonesCB, boneCB_.Get());
+                        }
                         MyEnginePerObjectCB po = {};
                         XMStoreFloat4x4(&po.world, XMMatrixTranspose(XMLoadFloat4x4(&item.world)));
                         UploadCB(dc, surfacePerObjectCB_.Get(), po);

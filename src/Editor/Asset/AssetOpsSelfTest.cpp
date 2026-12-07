@@ -293,6 +293,9 @@ bool RunAssetOpsSelfTest()
                 if (prog && !prog->valid) {
                     MYE_LOG_ERROR("  template compile error: %s", prog->errorMessage.c_str());
                 }
+                // スキンメッシュ用の生成 VS (M109 sub-10) も作者のファイルを変えずにコンパイルできること
+                check(sm.GetSurfaceSkin(id) != nullptr,
+                      "テンプレートのスキン版エントリ (色・影・速度) もコンパイル成功する");
             }
         }
     }

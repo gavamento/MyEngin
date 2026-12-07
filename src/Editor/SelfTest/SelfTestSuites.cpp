@@ -148,6 +148,7 @@
 #include "Engine/Renderer/Shader/SurfaceDeferredSelfTest.h"
 #include "Engine/Renderer/Shader/SurfaceMaterialSelfTest.h"
 #include "Engine/Renderer/Shader/SurfaceShaderSelfTest.h"
+#include "Engine/Renderer/Shader/SurfaceSkinSelfTest.h"
 #include "Engine/Renderer/Texture/ImageDiffSelfTest.h"
 #include "Engine/Renderer/Texture/TextureCookSelfTest.h"
 
@@ -231,6 +232,7 @@ const SelfTestSuite kSuites[] = {
     { "surfacedeferred", mye::RunSurfaceDeferredSelfTest, SelfTestTier::Full, "M79c: Deferred サーフェス段・CSM 影" },
     { "surfaceoverride", mye::RunSurfaceOverrideSelfTest, SelfTestTier::Fast, "M109a: 表面の上書きの解決・派生マテリアルの鍵と寿命" },
     { "surfaceoverriderender", mye::RunSurfaceOverrideRenderSelfTest, SelfTestTier::Full, "M109a: 表面の上書きの実描画 (Forward / Deferred / CSM 影)" },
+    { "surfaceskin", mye::RunSurfaceSkinSelfTest, SelfTestTier::Full, "M109j: スキンメッシュのサーフェス (色 / 影 / 速度)" },
     { "watersurface", mye::RunWaterSurfaceSelfTest, SelfTestTier::Full, "M79e: 水面サーフェス経路・MyEngineWater" },
     { "fracture", mye::RunFractureSelfTest, SelfTestTier::Full, "M80a: 破壊分割コア (閉じ判定・平面切断)" },
     { "fractureeditor", mye::RunFractureEditorSelfTest, SelfTestTier::Full, "M80i: 破壊物 Inspector の焼き回り" },

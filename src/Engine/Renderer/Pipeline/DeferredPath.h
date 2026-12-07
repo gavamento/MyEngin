@@ -220,7 +220,6 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Buffer> surfacePerObjectCB_;  // MyEnginePerObject
     Microsoft::WRL::ComPtr<ID3D11Buffer> surfaceWaterCB_;      // MyEngineWater (sub-05 まで 0 埋め)
     AssetID surfaceErrorId_ = {}; // "surface_error" (失敗時のマゼンタ代替)
-    std::unordered_set<uint64_t> skinnedSurfaceWarned_; // スキン+サーフェスの WARN はマテリアル毎に 1 回
 
     // ---- SSAO (M38e、半解像度) ----
     RenderTexture ssaoRaw_;

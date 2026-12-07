@@ -59,6 +59,11 @@ public:
     // Init 前 (ヘッドレス) は ID だけ予約する (Load/LoadCompute と同じ規則)
     AssetID LoadSurface(std::string_view name);
     SurfaceProgram* GetSurface(AssetID id);
+    // スキンメッシュ用の生成 VS (色・影・速度)。そのプログラムを最初にスキンメッシュで使うときに
+    // コンパイルする (遅延)。失敗は SurfaceSkinEntries::State::Failed に覚え、ERROR は 1 回だけ。
+    // 戻り値 nullptr = 使えない (プログラムが無効 / スプライト専用 / コンパイル失敗)。
+    // 静的メッシュ側のエントリには影響しない。ホットリロード・デバイス復旧で本体が作り直されると NotBuilt に戻る
+    const SurfaceSkinEntries* GetSurfaceSkin(AssetID id);
 
     // 同期再コンパイル。成功時のみ差し替え、失敗時は旧プログラム維持 + エラーログ
     bool Recompile(AssetID id);
@@ -140,6 +145,8 @@ private:
     // previousGeneration: ホットリロード成功時に +1 して out.generation にする (0 = 初回)
     bool CompileSurfaceProgram(const std::wstring& path, SurfaceProgram& out,
                               uint64_t previousGeneration = 0, CompileLog log = CompileLog::Report);
+    // GetSurfaceSkin の実体。作者ソースを読み直して 3 本をコンパイルする (キャッシュは本体とは別ファイル)
+    bool BuildSurfaceSkin(const SurfaceProgram& prog, SurfaceSkinEntries& out);
     // キャッシュから読めたら out を完成させて true。鮮度が合わない / 無い / 壊れていれば false
     bool TryLoadCached(const std::wstring& path, const std::vector<char>& source,
                        ShaderProgram& out);

@@ -122,6 +122,7 @@ $constGroups = @(
             'assets\shaders\forward_skinned.hlsl'          = '#\s*define\s+MYE_MAX_BONES\s+(\d+)'
             'assets\shaders\deferred_gbuffer_skinned.hlsl' = '#\s*define\s+MYE_MAX_BONES\s+(\d+)'
             'assets\shaders\shadow_depth_skinned.hlsl'     = '#\s*define\s+MYE_MAX_BONES\s+(\d+)'
+            'assets\shaders\MyEngineSurface.hlsli'         = '#\s*define\s+MYE_MAX_BONES\s+(\d+)'
         }
     },
     @{

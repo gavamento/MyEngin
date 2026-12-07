@@ -39,11 +39,14 @@ struct ShaderCacheEntry {
 uint64_t ShaderCacheConfigKey(bool isCompute, uint32_t compileFlags);
 // M79 sub-02: サーフェスの 5 エントリ版 (ShaderCacheConfigKey とはエントリ名の集合が違うため別関数)
 uint64_t SurfaceShaderCacheConfigKey(uint32_t compileFlags);
+// スキン版の生成 VS 3 本 (色・影・速度の順に blob 3 本) 用。サーフェス本体のキャッシュとは別ファイル
+uint64_t SurfaceSkinShaderCacheConfigKey(uint32_t compileFlags);
 
 // キャッシュファイル名 (拡張子込み)。キーは解決済みのシェーダパスと CS/VS+PS の別
 std::wstring ShaderCacheFileName(const std::wstring& normalizedShaderPath, bool isCompute);
 // M79 sub-02: サーフェス版 (通常の VS+PS と同じパスでも衝突しないよう別の salt を使う)
 std::wstring SurfaceShaderCacheFileName(const std::wstring& normalizedShaderPath);
+std::wstring SurfaceSkinShaderCacheFileName(const std::wstring& normalizedShaderPath);
 
 // バイト列へ直列化する。末尾に全体のチェックサムを付ける (書きかけ・破損を読み手が弾けるように)
 std::vector<uint8_t> EncodeShaderCacheEntry(const ShaderCacheEntry& entry);

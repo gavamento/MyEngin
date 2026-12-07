@@ -62,4 +62,27 @@ spec §2「スキンメッシュに表面の上書きをかけるか」と §4.1
 
 ## 実装メモ (coder が追記)
 
+### round 1 (coder SELF_EVAL)
+事前確認 (荷重のかかる 2 点) は成立: (1) HLSL のエントリが作者の `VSIn v` と別引数 `uint4 : BLENDINDICES` / `float4 : BLENDWEIGHT` を同時に受けてコンパイルでき、入力シグネチャは POSITION… + BLENDINDICES + BLENDWEIGHT の 1 本になる。(2) `BuildSurfaceInputLayout` の固定オフセット表 (M79) に 2 行足すだけで、作者 VSIn が POSITION だけでもボーンの位置が化けない (WARP で ToonFlat / WaterGerstner / テンプレ / 重み 0 の頂点まで実描画確認)。
+
+実装:
+- `assets/shaders/MyEngineSurface.hlsli`: `#define MYE_MAX_BONES 128` と予約 CB `MyEngineBones { float4x4 gMyeBones[MYE_MAX_BONES]; }`
+- `assets/shaders/MyEngineSurfaceEntries.hlsli`: `MyeSkinMatrix` + `MyeVSColorSkinned` / `MyeVSShadowSkinned` / `MyeVSVelocitySkinned` (PS は既存のまま共用)
+- `SurfaceProgram.h`: `SurfaceSkinEntries` (VS 3 本 + 入力レイアウト + リフレクション + 状態 NotBuilt/Ready/Failed)、`SurfaceProgram::skin`
+- `ShaderManager`: `GetSurfaceSkin` (遅延、失敗は Failed に覚えて ERROR 1 回) / `BuildSurfaceSkin` (本体とは別のバイトコードキャッシュ。`ShaderCache` に `SurfaceSkinShaderCacheConfigKey` / `SurfaceSkinShaderCacheFileName`) / `BuildSurfaceInputLayout` に `allowSkin` (静的エントリで BLENDINDICES / BLENDWEIGHT が出たら「サーフェス規約: BLENDINDICES / BLENDWEIGHT はエンジン予約…」で失敗) / `ReleaseGpu` でスキン版もリセット
+- `ForwardPath` (`PlanItems` の WARN 撤去 → `DrawSurfaceItem` がスキン版 + パレット)、`DeferredPath` (`RenderGeometry` の WARN 撤去、`RenderSurfaceForward` の速度 VS、`DrawSurfaceTransparentItem`)、`ShadowPass` (CSM のスキン版影 VS)。`skinnedSurfaceWarned_` は削除
+- `SurfaceOverride.h`: `kSkinSurfaceOverrideEnabled = true`
+- `tools/check_rules.ps1` 規則 9: `MyEngineSurface.hlsli` の `MYE_MAX_BONES` を照合表へ
+- SelfTest: 新規 `SurfaceSkinSelfTest` (suite `surfaceskin`, Full)、`SurfaceOverrideSelfTest` にスキンのシナリオ (Forward / Deferred の RenderSystem 経路)、`AssetOpsSelfTest` のテンプレにスキン版コンパイルの確認、`SurfaceOverrideSelfTest` のフラグ確認を true へ
+
+検証: Debug / Release ビルド OK。`--selftest-full` 149 suites 中 FAIL 2 本 (modalsynth / terminalconpty = 基点から落ちている疑いの既知。経路外)。`check_rules.ps1` 0 error。`replay_verify.bat` PASS (17 scenes、24 jobs)。Release で surfaceskin / surfaceoverriderender / assetops PASS。
+
+仕様との差分:
+- [追加] スキン版エントリの遅延コンパイルは別キャッシュファイル (`SurfaceSkinShaderCacheFileName`) — spec は「バイトコードキャッシュの対象」としか書いていないため、本体の blob 数 (5/2/7) 判定を変えずに済む形にした
+- [追加] 作者が VSIn に BLENDINDICES を書いたときの文言は「静的エントリの入力レイアウト検査」で出す (スキン版のコンパイルまで行かず本体の失敗として)。文言は spec 通り文頭に「サーフェス規約: BLENDINDICES / BLENDWEIGHT はエンジン予約」
+- [未実装] docs / engine_spec の「スキン + サーフェス未対応」記述の更新は sub-09 (該当記述は docs に見つからなかった。M79 の plans だけ)
+
+不安・質問: なし (下の申し送りに事実のみ)
+
 ## フィードバック履歴
+- round 1: VERDICT OK (planner 2026-12-07)。should 1 件 (ホットリロード / RecreateAll 後にスキン版が NotBuilt へ戻ることの試験) と nit 2 件は申し送り (sub-09 の全体検証で拾う)。仕様の追記: 予約 semantic の違反は静的エントリの入力レイアウト検査で出す / スキン版のバイトコードは本体と別のキャッシュファイル (spec §4.1・§8)

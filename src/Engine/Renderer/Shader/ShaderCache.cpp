@@ -109,6 +109,15 @@ uint64_t SurfaceShaderCacheConfigKey(uint32_t compileFlags)
     return h;
 }
 
+uint64_t SurfaceSkinShaderCacheConfigKey(uint32_t compileFlags)
+{
+    uint64_t h = HashStr("MyeVSColorSkinned|vs_5_0|MyeVSShadowSkinned|vs_5_0|MyeVSVelocitySkinned|vs_5_0");
+    h = HashCombine(h, compileFlags);
+    h = HashCombine(h, static_cast<uint64_t>(D3D_COMPILER_VERSION));
+    h = HashCombine(h, kVersion);
+    return h;
+}
+
 std::wstring ShaderCacheFileName(const std::wstring& normalizedShaderPath, bool isCompute)
 {
     // ★パスをそのままファイル名にしない — ルートが 2 つあるので同名シェーダが衝突し、
@@ -123,6 +132,14 @@ std::wstring ShaderCacheFileName(const std::wstring& normalizedShaderPath, bool 
 std::wstring SurfaceShaderCacheFileName(const std::wstring& normalizedShaderPath)
 {
     const uint64_t h = HashStr("|surface", HashStr(WideToUtf8(normalizedShaderPath)));
+    wchar_t name[40];
+    swprintf_s(name, L"%016llx.shc", static_cast<unsigned long long>(h));
+    return name;
+}
+
+std::wstring SurfaceSkinShaderCacheFileName(const std::wstring& normalizedShaderPath)
+{
+    const uint64_t h = HashStr("|surfaceSkin", HashStr(WideToUtf8(normalizedShaderPath)));
     wchar_t name[40];
     swprintf_s(name, L"%016llx.shc", static_cast<unsigned long long>(h));
     return name;

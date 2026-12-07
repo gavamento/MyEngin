@@ -40,6 +40,28 @@ struct SurfaceEntryReflection {
     std::unordered_map<std::string, SurfaceReflectedVar> vars;
 };
 
+// スキンメッシュ用の VS 3 本 (色・速度・影)。PS は SurfaceProgram 本体のものを共用する。
+// 最初にスキンメッシュで使われるときに ShaderManager::GetSurfaceSkin が作る (遅延コンパイル)。
+// ホットリロードやデバイス復旧で SurfaceProgram が作り直されると NotBuilt に戻る
+struct SurfaceSkinEntries {
+    enum class State : uint8_t { NotBuilt, Ready, Failed };
+    State state = State::NotBuilt;
+
+    Microsoft::WRL::ComPtr<ID3D11VertexShader> colorVS;
+    Microsoft::WRL::ComPtr<ID3D11InputLayout> colorInputLayout;
+    SurfaceEntryReflection colorVSReflect;
+
+    Microsoft::WRL::ComPtr<ID3D11VertexShader> velocityVS;
+    Microsoft::WRL::ComPtr<ID3D11InputLayout> velocityInputLayout;
+    SurfaceEntryReflection velocityVSReflect;
+
+    Microsoft::WRL::ComPtr<ID3D11VertexShader> shadowVS;
+    Microsoft::WRL::ComPtr<ID3D11InputLayout> shadowInputLayout;
+    SurfaceEntryReflection shadowVSReflect;
+
+    std::string errorMessage; // Failed のとき
+};
+
 // *.surface.hlsl 1 本から生成した「色・速度・影」3 系統のプログラム。
 // 作者は VSMain/PSMain だけを書き、この構造体は MyEngineSurfaceEntries.hlsli が包んだ
 // 生成エントリ (MyeVSColor 等) をコンパイルした結果を持つ。
@@ -73,6 +95,9 @@ struct SurfaceProgram {
     SurfaceEntryReflection spritePSReflect;
     bool hasMesh = true;
     bool hasSprite = false;
+
+    // スキンメッシュ用 (遅延)。メッシュ用エントリを持つプログラムだけが対象
+    SurfaceSkinEntries skin;
 
     std::wstring path;                  // フルパス (正規化済み)
     std::vector<std::wstring> includes; // #include 依存 (ホットリロード用)

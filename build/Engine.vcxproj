@@ -418,6 +418,7 @@
     <ClCompile Include="..\src\Engine\Renderer\Shader\SurfaceDeferredSelfTest.cpp" />
     <ClCompile Include="..\src\Engine\Renderer\Shader\SurfaceMaterialSelfTest.cpp" />
     <ClCompile Include="..\src\Engine\Renderer\Shader\SurfaceShaderSelfTest.cpp" />
+    <ClCompile Include="..\src\Engine\Renderer\Shader\SurfaceSkinSelfTest.cpp" />
     <ClCompile Include="..\src\Engine\Renderer\Text\FontAtlas.cpp" />
     <ClCompile Include="..\src\Engine\Renderer\Text\FontFiles.cpp" />
     <ClCompile Include="..\src\Engine\Renderer\Texture\ImageDiff.cpp" />
@@ -855,6 +856,7 @@
     <ClInclude Include="..\src\Engine\Renderer\Shader\SurfaceProgram.h" />
     <ClInclude Include="..\src\Engine\Renderer\Shader\SurfaceShaderSelfTest.h" />
     <ClInclude Include="..\src\Engine\Renderer\Shader\SurfaceShaderTypes.h" />
+    <ClInclude Include="..\src\Engine\Renderer\Shader\SurfaceSkinSelfTest.h" />
     <ClInclude Include="..\src\Engine\Renderer\Text\FontAtlas.h" />
     <ClInclude Include="..\src\Engine\Renderer\Text\FontFiles.h" />
     <ClInclude Include="..\src\Engine\Renderer\Text\FontGeometry.h" />

@@ -647,24 +647,14 @@ void ForwardPath::PlanItems(GraphicsDevice& device, const std::vector<RenderItem
         unit.skinned = (item.bones != nullptr && item.boneCount > 0);
 
         // M79 sub-02: shader が "*.surface" のマテリアルはサーフェスプログラムの色エントリで描く。
-        // スキン+サーフェスは初版未対応 (spec §2) — WARN 1 回だけ出して従来経路へ落ちる
-        // (skinnedShader_ が使われ、mat->shader は無視される。既存の分岐と同じ)
+        // スキンメッシュも同じ (DrawSurfaceItem がスキン版の VS とボーンパレットを張る)
         SurfaceMaterialState* surf =
             resources.materials.GetOrBuildSurfaceState(item.material, shaders, resources.textures, device);
         if (surf && surf->isSurfaceShader) {
-            if (unit.skinned) {
-                if (skinnedSurfaceWarned_.insert(item.material.value).second) {
-                    MYE_LOG_WARN(
-                        "surface material on skinned mesh is not supported yet - using skinned shader (material=0x%llx)",
-                        static_cast<unsigned long long>(item.material.value));
-                }
-                // 従来のスキン経路へフォールスルー (下の shaderId 解決へ)
-            } else {
-                unit.kind = DrawUnit::Kind::Surface;
-                unit.surf = surf;
-                out.push_back(unit);
-                continue;
-            }
+            unit.kind = DrawUnit::Kind::Surface;
+            unit.surf = surf;
+            out.push_back(unit);
+            continue;
         }
 
         unit.shaderId = unit.skinned ? skinnedShader_ : unit.mat->shader;
@@ -801,14 +791,28 @@ void ForwardPath::DrawSurfaceItem(GraphicsDevice& device, const RenderItem& item
                                   const RenderView& view)
 {
     ID3D11DeviceContext* dc = device.Context();
-    const AssetID programId = surf.useErrorFallback ? surfaceErrorId_ : surf.surfaceProgramId;
+    AssetID programId = surf.useErrorFallback ? surfaceErrorId_ : surf.surfaceProgramId;
     SurfaceProgram* prog = shaders.GetSurface(programId);
     if (!prog || !prog->valid) {
         return; // surface_error 自体が壊れている異常系。描画せず諦める (クラッシュしない)
     }
 
-    dc->IASetInputLayout(prog->colorInputLayout.Get());
-    dc->VSSetShader(prog->colorVS.Get(), nullptr, 0);
+    // スキンメッシュはスキン版の VS (遅延コンパイル)。作れなければ surface_error (マゼンタ) で描く
+    const SurfaceSkinEntries* skin = nullptr;
+    if (item.bones != nullptr && item.boneCount > 0) {
+        skin = shaders.GetSurfaceSkin(programId);
+        if (!skin && programId.value != surfaceErrorId_.value) {
+            programId = surfaceErrorId_;
+            prog = shaders.GetSurface(programId);
+            skin = shaders.GetSurfaceSkin(programId);
+        }
+        if (!prog || !prog->valid || !skin) {
+            return;
+        }
+    }
+
+    dc->IASetInputLayout(skin ? skin->colorInputLayout.Get() : prog->colorInputLayout.Get());
+    dc->VSSetShader(skin ? skin->colorVS.Get() : prog->colorVS.Get(), nullptr, 0);
     dc->PSSetShader(prog->colorPS.Get(), nullptr, 0);
     // M79 sub-06: doubleSided (.mat.json) は色・速度・影の全エントリを Cull None で描く。
     // 呼び出し側 (DrawUnits::restoreForwardLitBindings) が描画直後に既定のラスタライザへ戻す
@@ -816,13 +820,21 @@ void ForwardPath::DrawSurfaceItem(GraphicsDevice& device, const RenderItem& item
         dc->RSSetState(rasterizerCullNone_.Get());
     }
 
-    const SurfaceEntryReflection& vsRefl = prog->colorVSReflect;
+    const SurfaceEntryReflection& vsRefl = skin ? skin->colorVSReflect : prog->colorVSReflect;
     const SurfaceEntryReflection& psRefl = prog->colorPSReflect;
 
     BindSurfaceNamedCB(dc, vsRefl, psRefl, surface::kPerFrameCB, surfacePerFrameCB_.Get());
     BindSurfaceNamedCB(dc, vsRefl, psRefl, surface::kSurfaceFrameCB, surfaceFrameCB_.Get());
     BindSurfaceNamedCB(dc, vsRefl, psRefl, surface::kWaterCB, surfaceWaterCB_.Get());
     BindSurfaceNamedCB(dc, vsRefl, psRefl, surface::kPerMaterialCB, surf.perMaterialGpuCB.Get());
+    if (skin) {
+        D3D11_MAPPED_SUBRESOURCE bm = {};
+        if (SUCCEEDED(dc->Map(boneCB_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &bm))) {
+            memcpy(bm.pData, item.bones, sizeof(XMFLOAT4X4) * static_cast<size_t>(item.boneCount));
+            dc->Unmap(boneCB_.Get(), 0);
+        }
+        BindSurfaceNamedCB(dc, vsRefl, psRefl, surface::kBonesCB, boneCB_.Get());
+    }
 
     MyEnginePerObjectCB po = {};
     XMStoreFloat4x4(&po.world, XMMatrixTranspose(XMLoadFloat4x4(&item.world)));

@@ -103,6 +103,8 @@ inline constexpr const char* kSurfaceFrameCB = "MyEngineSurfaceFrame";
 inline constexpr const char* kPerObjectCB = "MyEnginePerObject";
 inline constexpr const char* kWaterCB = "MyEngineWater";
 inline constexpr const char* kPerMaterialCB = "MyEnginePerMaterial"; // 作者宣言 (register なし)
+// スキン版エントリのボーンパレット。中身は forward_skinned.hlsl の b3 と同じ (kMaxBones 個の転置済み行列)
+inline constexpr const char* kBonesCB = "MyEngineBones";
 } // namespace surface
 
 } // namespace mye

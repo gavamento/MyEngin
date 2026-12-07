@@ -1437,6 +1437,9 @@
     <ClCompile Include="..\src\Engine\Renderer\Shader\SurfaceShaderSelfTest.cpp">
       <Filter>Renderer\Shader</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\Engine\Renderer\Shader\SurfaceSkinSelfTest.cpp">
+      <Filter>Renderer\Shader</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\Engine\Renderer\Text\FontAtlas.cpp">
       <Filter>Renderer\Text</Filter>
     </ClCompile>
@@ -2746,6 +2749,9 @@
       <Filter>Renderer\Shader</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Renderer\Shader\SurfaceShaderTypes.h">
+      <Filter>Renderer\Shader</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Engine\Renderer\Shader\SurfaceSkinSelfTest.h">
       <Filter>Renderer\Shader</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Renderer\Text\FontAtlas.h">

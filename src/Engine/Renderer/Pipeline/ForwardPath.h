@@ -112,7 +112,6 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Buffer> surfacePerObjectCB_;  // MyEnginePerObject
     Microsoft::WRL::ComPtr<ID3D11Buffer> surfaceWaterCB_;      // MyEngineWater (sub-05 まで 0 埋め)
     AssetID surfaceErrorId_ = {}; // "surface_error" (失敗時のマゼンタ代替)
-    std::unordered_set<uint64_t> skinnedSurfaceWarned_; // スキン+サーフェスの WARN はマテリアル毎に 1 回
     GpuTimer opaqueTimer_; // M90a: 不透明メッシュ + 地形
     // GPU オクルージョン (2 フェーズ)。viewKey ごとの履歴を内部に持つ
     OcclusionCuller occlusion_;

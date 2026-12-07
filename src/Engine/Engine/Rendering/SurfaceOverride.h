@@ -14,9 +14,9 @@
 
 namespace mye {
 
-// 表面の上書きをスキンメッシュへ掛けられるか。スキン版のサーフェスエントリ (M109 sub-10) が入るまで false。
-// true にする変更はこの 1 行だけで済む
-inline constexpr bool kSkinSurfaceOverrideEnabled = false;
+// 表面の上書きをスキンメッシュへ掛けられるか。スキン版のサーフェスエントリ (MyEngineSurfaceEntries.hlsli の
+// *Skinned、M109 sub-10) で描けるので true。false に戻すとスキンは上書きの対象外 (件数だけ skinExcluded に出る)
+inline constexpr bool kSkinSurfaceOverrideEnabled = true;
 
 // 上書きの対象かを決めるときのアイテムの情報 (収集の直列ステージで 1 個ずつ作る)
 struct SurfaceOverrideItem

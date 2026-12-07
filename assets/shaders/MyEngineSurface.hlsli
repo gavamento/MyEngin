@@ -7,6 +7,7 @@
 //   ・"gMye" / "_mye" で始まる識別子
 //   ・位置に効く static: gViewProj / gWorld / gTime / gWaterTime
 //   ・予約テクスチャ/サンプラ (gShadowMap 等、下記宣言のもの)
+//   ・VSIn の BLENDINDICES / BLENDWEIGHT (スキン版の生成エントリが別引数で受ける。VSIn に書かない)
 //
 // **位置に効く値は static のみを使うこと**。予約 CB のフィールドを直接読むと、
 // 影・速度パスでは代入前の値 (今フレームの色パス用の値) のままになり、
@@ -122,6 +123,15 @@ cbuffer MyEngineWater
     MyeGerstnerWave gMyeWaterWaves[4];
     float4 gMyeWaterDeepColor;
     float4 gMyeWaterShallowColor;
+};
+
+// ---- MyEngineBones: スキンメッシュ用ボーンパレット (スキン版の生成エントリだけが読む) ----
+// 各行列 = transpose(inverseBind * jointWorld) (forward_skinned.hlsl と同じ行ベクトル規約)。
+// RenderTypes.h の mye::kMaxBones と必ず一致させること (check_rules.ps1 規則 9 が検査)
+#define MYE_MAX_BONES 128
+cbuffer MyEngineBones
+{
+    float4x4 gMyeBones[MYE_MAX_BONES];
 };
 
 // ---- 予約テクスチャ / サンプラ ----

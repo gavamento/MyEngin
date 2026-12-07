@@ -141,9 +141,12 @@ bool BuildInputLayout(ID3D11Device* device, const std::vector<uint8_t>& vsByteco
 // BuildInputLayout (APPEND_ALIGNED、上) とは別系統: 作者の VSIn は POSITION/NORMAL/TEXCOORD0 の
 // 任意の部分集合・任意の順でよく、詰めて並べる (APPEND_ALIGNED) と欠けた要素の分だけ
 // 後続のオフセットがずれる — 常に同じ 52 バイトの VB (MeshVertex) を指すので、
-// オフセットは semantic 名から固定表で引く
+// オフセットは semantic 名から固定表で引く。
+// allowSkin = スキン版の生成エントリ (BLENDINDICES / BLENDWEIGHT を別引数で受ける) のとき true。
+// false (静的エントリ) で BLENDINDICES / BLENDWEIGHT が出てきたら作者が VSIn に書いたということ
 bool BuildSurfaceInputLayout(ID3D11Device* device, const std::vector<uint8_t>& vsBytecode,
-                             ComPtr<ID3D11InputLayout>& out, std::string& errorOut)
+                             ComPtr<ID3D11InputLayout>& out, std::string& errorOut,
+                             bool allowSkin = false)
 {
     ComPtr<ID3D11ShaderReflection> reflection;
     if (FAILED(D3DReflect(vsBytecode.data(), vsBytecode.size(),
@@ -163,7 +166,12 @@ bool BuildSurfaceInputLayout(ID3D11Device* device, const std::vector<uint8_t>& v
         { "POSITION", offsetof(MeshVertex, position), DXGI_FORMAT_R32G32B32_FLOAT },
         { "NORMAL", offsetof(MeshVertex, normal), DXGI_FORMAT_R32G32B32_FLOAT },
         { "TEXCOORD", offsetof(MeshVertex, uv), DXGI_FORMAT_R32G32_FLOAT },
+        // 以降の 2 本はスキン版エントリ専用 (kFixed の先頭 kStaticCount 本が作者に許す部分集合)
+        { "BLENDINDICES", offsetof(MeshVertex, boneIndices), DXGI_FORMAT_R8G8B8A8_UINT },
+        { "BLENDWEIGHT", offsetof(MeshVertex, boneWeights), DXGI_FORMAT_R32G32B32A32_FLOAT },
     };
+    constexpr size_t kStaticCount = 3;
+    const size_t usable = allowSkin ? std::size(kFixed) : kStaticCount;
 
     std::vector<D3D11_INPUT_ELEMENT_DESC> elems;
     for (UINT i = 0; i < sd.InputParameters; ++i) {
@@ -172,11 +180,18 @@ bool BuildSurfaceInputLayout(ID3D11Device* device, const std::vector<uint8_t>& v
         if (pd.SystemValueType != D3D_NAME_UNDEFINED) {
             continue;
         }
+        if (!allowSkin
+            && (std::strcmp(pd.SemanticName, "BLENDINDICES") == 0
+                || std::strcmp(pd.SemanticName, "BLENDWEIGHT") == 0)) {
+            errorOut = "BLENDINDICES / BLENDWEIGHT はエンジン予約 (作者の VSIn に宣言しない。"
+                       "スキンメッシュではエンジンが別引数で受ける)";
+            return false;
+        }
         const FixedElem* match = nullptr;
         if (pd.SemanticIndex == 0) {
-            for (const FixedElem& fe : kFixed) {
-                if (std::strcmp(pd.SemanticName, fe.semantic) == 0) {
-                    match = &fe;
+            for (size_t k = 0; k < usable; ++k) {
+                if (std::strcmp(pd.SemanticName, kFixed[k].semantic) == 0) {
+                    match = &kFixed[k];
                     break;
                 }
             }
@@ -554,6 +569,7 @@ void ShaderManager::ReleaseGpu()
         p.spriteVS.Reset();
         p.spritePS.Reset();
         p.spriteInputLayout.Reset();
+        p.skin = SurfaceSkinEntries{}; // 復旧後の最初のスキン描画で作り直す
         p.valid = false;
     }
 }
@@ -1426,6 +1442,156 @@ bool ShaderManager::CompileSurfaceProgram(const std::wstring& path, SurfaceProgr
             std::filesystem::remove(tmpPath, ec);
         }
     }
+    return true;
+}
+
+const SurfaceSkinEntries* ShaderManager::GetSurfaceSkin(AssetID id)
+{
+    SurfaceProgram* prog = GetSurface(id);
+    if (!prog || !prog->valid || !prog->hasMesh || !device_) {
+        return nullptr;
+    }
+    SurfaceSkinEntries& skin = prog->skin;
+    if (skin.state == SurfaceSkinEntries::State::NotBuilt) {
+        skin = SurfaceSkinEntries{};
+        const bool ok = BuildSurfaceSkin(*prog, skin);
+        skin.state = ok ? SurfaceSkinEntries::State::Ready : SurfaceSkinEntries::State::Failed;
+        if (!ok) {
+            // Failed のまま保つので、同じシェーダのアイテムごとに報告し直さない (1 回だけ)
+            MYE_LOG_ERROR("HLSL surface skin (%s):\n%s", WideToUtf8(prog->path).c_str(),
+                          skin.errorMessage.c_str());
+        }
+    }
+    return skin.state == SurfaceSkinEntries::State::Ready ? &skin : nullptr;
+}
+
+// スキン版の生成 VS 3 本 (色・影・速度の順) を作る。キャッシュが鮮度どおりならそれを使い、
+// 無ければ「作者ソース + MyEngineSurfaceEntries.hlsli」を CompileSurfaceProgram と同じ翻訳単位で
+// コンパイルして書き出す。作者の VSIn に BLENDINDICES / BLENDWEIGHT があるプログラムは
+// 本体のコンパイルが (入力レイアウトの段階で) 既に失敗しているので、ここへは来ない
+bool ShaderManager::BuildSurfaceSkin(const SurfaceProgram& prog, SurfaceSkinEntries& out)
+{
+    std::vector<char> authorSource;
+    if (!ReadFileBytes(prog.path, authorSource)) {
+        out.errorMessage = "shader file not found: " + WideToUtf8(prog.path);
+        return false;
+    }
+    static constexpr char kEntriesInclude[] = "\n#include \"MyEngineSurfaceEntries.hlsli\"\n";
+    std::vector<char> combined(authorSource);
+    combined.insert(combined.end(), kEntriesInclude, kEntriesInclude + (sizeof(kEntriesInclude) - 1));
+
+    const std::wstring cachePath = cacheDir_.empty()
+        ? std::wstring{}
+        : cacheDir_ + L"\\" + SurfaceSkinShaderCacheFileName(prog.path);
+
+    std::vector<std::vector<uint8_t>> blobs;
+    ShaderCacheEntry entry;
+    bool fromCache = false;
+    if (!cachePath.empty()) {
+        std::vector<char> raw;
+        ShaderCacheEntry cached;
+        if (ReadFileBytes(cachePath, raw)
+            && DecodeShaderCacheEntry(std::vector<uint8_t>(raw.begin(), raw.end()), cached)
+            && cached.isSurface && cached.blobs.size() == 3
+            && cached.configKey == SurfaceSkinShaderCacheConfigKey(kCompileFlags)
+            && cached.sourceHash == HashBytes(combined.data(), combined.size())) {
+            bool fresh = true;
+            for (const ShaderCacheEntry::Dependency& d : cached.deps) {
+                std::vector<char> data;
+                const std::wstring now = ResolveInclude(d.requestedName.c_str(), &data);
+                if (now.empty() || WideToUtf8(now) != d.resolvedPath
+                    || HashBytes(data.data(), data.size()) != d.contentHash) {
+                    fresh = false;
+                    break;
+                }
+            }
+            if (fresh) {
+                blobs = std::move(cached.blobs);
+                fromCache = true;
+            }
+        }
+    }
+
+    if (!fromCache) {
+        const std::string pathUtf8 = WideToUtf8(prog.path);
+        std::vector<std::wstring> includesUnused;
+        IncludeRecorder includer(
+            [this](const char* name, std::vector<char>* data) { return ResolveInclude(name, data); },
+            includesUnused, entry.deps);
+        static constexpr const char* kEntries[3] = { "MyeVSColorSkinned", "MyeVSShadowSkinned",
+                                                      "MyeVSVelocitySkinned" };
+        for (const char* entryPoint : kEntries) {
+            ComPtr<ID3DBlob> code;
+            ComPtr<ID3DBlob> errors;
+            const HRESULT hr = D3DCompile(combined.data(), combined.size(), pathUtf8.c_str(), nullptr,
+                                          &includer, entryPoint, "vs_5_0", kCompileFlags, 0,
+                                          code.GetAddressOf(), errors.GetAddressOf());
+            if (FAILED(hr)) {
+                out.errorMessage = std::string("サーフェス規約 (スキン): スキン版エントリ ") + entryPoint
+                    + " のコンパイルに失敗 (BLENDINDICES / BLENDWEIGHT はエンジン予約)\n"
+                    + (errors ? static_cast<const char*>(errors->GetBufferPointer()) : "(no error output)");
+                return false;
+            }
+            const auto* p = static_cast<const uint8_t*>(code->GetBufferPointer());
+            blobs.emplace_back(p, p + code->GetBufferSize());
+        }
+    }
+
+    ID3D11Device* dev = device_->Device();
+    std::string layoutErr;
+    if (FAILED(dev->CreateVertexShader(blobs[0].data(), blobs[0].size(), nullptr, out.colorVS.GetAddressOf()))
+        || FAILED(dev->CreateVertexShader(blobs[1].data(), blobs[1].size(), nullptr, out.shadowVS.GetAddressOf()))
+        || FAILED(dev->CreateVertexShader(blobs[2].data(), blobs[2].size(), nullptr, out.velocityVS.GetAddressOf()))) {
+        out.errorMessage = "サーフェス規約 (スキン): シェーダオブジェクト作成に失敗";
+        return false;
+    }
+    if (!BuildSurfaceInputLayout(dev, blobs[0], out.colorInputLayout, layoutErr, true)
+        || !BuildSurfaceInputLayout(dev, blobs[1], out.shadowInputLayout, layoutErr, true)
+        || !BuildSurfaceInputLayout(dev, blobs[2], out.velocityInputLayout, layoutErr, true)) {
+        out.errorMessage = "サーフェス規約 (スキン): " + layoutErr;
+        return false;
+    }
+    ReflectSurfaceBytecode(blobs[0], out.colorVSReflect);
+    ReflectSurfaceBytecode(blobs[1], out.shadowVSReflect);
+    ReflectSurfaceBytecode(blobs[2], out.velocityVSReflect);
+
+    if (!fromCache && !cachePath.empty()) {
+        // 重複 include を落としてから書き出す (CompileSurfaceProgram と同じ。テンポラリ → rename)
+        std::vector<ShaderCacheEntry::Dependency> uniqueDeps;
+        for (const ShaderCacheEntry::Dependency& d : entry.deps) {
+            const bool seen = std::any_of(uniqueDeps.begin(), uniqueDeps.end(), [&](const auto& u) {
+                return u.requestedName == d.requestedName && u.resolvedPath == d.resolvedPath;
+            });
+            if (!seen) {
+                uniqueDeps.push_back(d);
+            }
+        }
+        entry.deps = std::move(uniqueDeps);
+        entry.configKey = SurfaceSkinShaderCacheConfigKey(kCompileFlags);
+        entry.isCompute = false;
+        entry.isSurface = true;
+        entry.sourceHash = HashBytes(combined.data(), combined.size());
+        entry.blobs = blobs;
+        const std::vector<uint8_t> bytes = EncodeShaderCacheEntry(entry);
+        const std::wstring tmpPath = cachePath + L"." + std::to_wstring(_getpid()) + L".tmp";
+        bool written = false;
+        {
+            std::ofstream f(std::filesystem::path(tmpPath), std::ios::binary | std::ios::trunc);
+            if (f) {
+                f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+                written = f.good();
+            }
+        }
+        std::error_code ec;
+        if (written) {
+            std::filesystem::rename(tmpPath, cachePath, ec);
+        }
+        if (!written || ec) {
+            std::filesystem::remove(tmpPath, ec);
+        }
+    }
+    MYE_LOG_INFO("surface skin entries %s: %s", fromCache ? "loaded from cache" : "compiled",
+                 WideToUtf8(prog.path).c_str());
     return true;
 }
 

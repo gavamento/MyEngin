@@ -32,6 +32,7 @@
 #include "Engine/Renderer/Device/GpuResources.h"
 #include "Engine/Renderer/Device/GraphicsDevice.h"
 #include "Engine/Renderer/Device/RenderTexture.h"
+#include "Engine/Renderer/Mesh/Skeleton.h"
 #include "Engine/Renderer/Pipeline/DeferredPath.h"
 #include "Engine/Renderer/Pipeline/ForwardPath.h"
 #include "Engine/Renderer/PostFx/FxStackAsset.h"
@@ -132,7 +133,7 @@ void TestResolve()
         Check(off.entry == -1 && off.skinExcluded && !off.customExcluded, "スキン: フラグ false なら除外して件数だけ立てる");
         const SurfaceOverrideResolution on = ResolveSurfaceOverride(passes, skin, true);
         Check(on.entry == 0 && !on.skinExcluded, "スキン: フラグ true なら対象");
-        Check(!kSkinSurfaceOverrideEnabled, "スキン対応の一時フラグは sub-10 まで false");
+        Check(kSkinSurfaceOverrideEnabled, "スキンのサーフェスを描けるので、上書きはスキンにも掛ける (sub-10)");
     }
     // 自作サーフェス: 既定は除外、includeCustomSurface で含む。行ごとに判定される
     {
@@ -593,6 +594,143 @@ void RunScenarios(const char* label, GraphicsDevice& device, ShaderManager& shad
     }
 }
 
+// スキンメッシュにも全体の上書きが効く (M109 sub-10)。XZ 平面に寝た骨 2 本のバー (上半分 = 骨 1 を支点まわりに
+// 90 度曲げる) を、実際の RenderSystem 経路 (SkinnedMeshComponent → パレット → 派生マテリアル → スキン版エントリ) で描く
+void RunSkinScenario(const char* label, GraphicsDevice& device, ShaderManager& shaders, RenderResources& resources,
+                     IRenderPath& path, RenderRig& rig, const std::filesystem::path& dir, GuidTable& guids,
+                     AssetID redMat, AssetID grayMat, uint64_t& guidCounter)
+{
+    MYE_LOG_INFO("-- RenderSystem (%s): スキンメッシュへの表面の上書き --", label);
+    (void)device;
+
+    // メッシュ: x ∈ [-0.25, 0.25]、z ∈ [0, 2]。z ∈ [0,1] は骨 0、z ∈ [1,2] は骨 1。法線は +Y
+    auto vertex = [](float x, float z, uint8_t bone) {
+        MeshVertex v;
+        v.position = { x, 0.0f, z };
+        v.normal = { 0.0f, 1.0f, 0.0f };
+        v.boneIndices[0] = bone;
+        v.boneWeights = { 1.0f, 0.0f, 0.0f, 0.0f };
+        return v;
+    };
+    const std::vector<MeshVertex> vertices = {
+        vertex(-0.25f, 0.0f, 0), vertex(0.25f, 0.0f, 0), vertex(-0.25f, 1.0f, 0), vertex(0.25f, 1.0f, 0),
+        vertex(-0.25f, 1.0f, 1), vertex(0.25f, 1.0f, 1), vertex(-0.25f, 2.0f, 1), vertex(0.25f, 2.0f, 1),
+    };
+    const std::vector<uint32_t> indices = { 0, 2, 1, 1, 2, 3, 4, 6, 5, 5, 6, 7 };
+    const AssetID barMesh = resources.meshes.Register(std::string("sel_skin_bar_") + label, vertices, indices);
+
+    // モデル: 関節 2 つ (親なし)。関節 1 の inverseBind に曲げを入れておけば、クリップなし (バインドポーズ) でも
+    // パレット = inverseBind * 関節のグローバル = 曲げ になる
+    SkinnedModel model;
+    model.joints.resize(2);
+    XMStoreFloat4x4(&model.joints[1].inverseBind,
+                    XMMatrixTranslation(0.0f, 0.0f, -1.0f) * XMMatrixRotationY(XMConvertToRadians(90.0f))
+                        * XMMatrixTranslation(0.0f, 0.0f, 1.0f));
+    const AssetID modelId = resources.skinnedModels.Register(std::string("sel_skin_model_") + label, std::move(model));
+
+    Scene scene;
+    World& w = scene.GetWorld();
+    auto makeEntity = [&](const char* name) {
+        GameObject go = scene.CreateGameObjectTracked(name);
+        w.ApplyStructuralChanges();
+        if (!w.GetComponent<WorldMatrixComponent>(go.Id())) {
+            w.AddComponent<WorldMatrixComponent>(go.Id());
+        }
+        w.ApplyStructuralChanges();
+        return go.Id();
+    };
+    auto setWorld = [&](EntityID e, const XMMATRIX& m) {
+        XMStoreFloat4x4(&w.GetComponent<WorldMatrixComponent>(e)->value, m);
+    };
+    const EntityID camera = makeEntity("Camera");
+    const EntityID sun = makeEntity("Sun");
+    const EntityID plane = makeEntity("Plane");
+    const EntityID skinned = makeEntity("Skinned");
+    w.AddComponent<CameraComponent>(camera);
+    w.AddComponent<LightComponent>(sun);
+    w.AddComponent<MeshRendererComponent>(plane);
+    w.AddComponent<MeshRendererComponent>(skinned);
+    w.AddComponent<SkinnedMeshComponent>(skinned);
+    w.ApplyStructuralChanges();
+
+    const XMMATRIX view =
+        XMMatrixLookAtLH(XMVectorSet(0, 8, 0, 1), XMVectorSet(0, 0, 0, 1), XMVectorSet(0, 0, 1, 0));
+    setWorld(camera, XMMatrixInverse(nullptr, view));
+    w.GetComponent<CameraComponent>(camera)->farZ = 100.0f;
+    setWorld(sun, XMMatrixRotationX(XMConvertToRadians(60.0f)));
+    w.GetComponent<LightComponent>(sun)->ambient = { 0.1f, 0.1f, 0.1f };
+    setWorld(plane, XMMatrixScaling(10.0f, 1.0f, 10.0f));
+    w.GetComponent<MeshRendererComponent>(plane)->mesh = resources.meshes.Plane();
+    w.GetComponent<MeshRendererComponent>(plane)->material = grayMat;
+    setWorld(skinned, XMMatrixTranslation(2.0f, 1.0f, -3.0f)); // 下半分 z ∈ [-3,-2]、曲げた上半分は x ∈ [2,3]・z ≈ -2
+    w.GetComponent<MeshRendererComponent>(skinned)->mesh = barMesh;
+    w.GetComponent<MeshRendererComponent>(skinned)->material = redMat;
+    w.GetComponent<SkinnedMeshComponent>(skinned)->model = modelId;
+    w.GetComponent<SkinnedMeshComponent>(skinned)->clip = -1; // バインドポーズ (= 上の曲げ)
+    w.GetComponent<SkinnedMeshComponent>(skinned)->playing = false;
+    w.ApplyStructuralChanges();
+
+    RenderSystem rs;
+    rs.enablePostFx = false;
+    rs.enableShadows = true;
+    rs.enableLocalShadows = false;
+    rs.enableSsao = false;
+    rs.enableOcclusionCulling = false;
+
+    auto useFxStack = [&](const std::vector<FxStackEntry>& entries) {
+        const uint64_t guid = ++guidCounter;
+        const std::filesystem::path file =
+            dir / (std::wstring(L"look_") + std::to_wstring(guid) + L".fxstack.json");
+        FxStackAsset asset;
+        asset.passes = entries;
+        std::string err;
+        Check(SaveFxStack(file.wstring(), asset, &err), "fxstack を書き出せる (スキン)");
+        guids.entries.push_back({ guid, file.wstring() });
+        if (!w.GetComponent<CameraPostFxComponent>(camera)) {
+            w.AddComponent<CameraPostFxComponent>(camera);
+            w.ApplyStructuralChanges();
+        }
+        w.GetComponent<CameraPostFxComponent>(camera)->fxStack = AssetID{ guid };
+    };
+    auto render = [&]() { return rig.Render(rs, w, path, shaders, resources, nullptr); };
+
+    // 1 ユニット ≒ 7.9 px (高さ y=1 の面)。曲げた先 (2.5, 1, -2)、バインドポーズで上半分があった位置 (2, 1, -1.5)、
+    // 動かない下半分 (2, 1, -2.5)、床 (-3, 0, 3)
+    constexpr int kTipX = 52, kTipY = 48;
+    constexpr int kBindX = 48, kBindY = 44;
+    constexpr int kLowerX = 48, kLowerY = 52;
+
+    // 上書きなし: 従来のスキン経路で曲がって描かれる (比較の基準)
+    const std::vector<uint8_t> base = render();
+    LogPixel("skin base tip", At(base, kTipX, kTipY));
+    LogPixel("skin base bind", At(base, kBindX, kBindY));
+    Check(!Near(At(base, kTipX, kTipY), At(base, kBindX, kBindY).r, At(base, kBindX, kBindY).g, At(base, kBindX, kBindY).b, 6),
+          "スキン(上書きなし): 曲げた先にバーが描かれている (基準)");
+
+    // 全体上書き: スキンメッシュも派生マテリアルのトゥーンで、曲げた先に描かれる
+    FxStackEntry toon = SurfaceEntry("t", SurfaceScope::All);
+    toon.properties["_ShadowColor"] = std::array<float, 4>{ 0.0f, 0.0f, 0.0f, 1.0f };
+    useFxStack({ toon });
+    const std::vector<uint8_t> img = render();
+    const Pixel tip = At(img, kTipX, kTipY);
+    const Pixel bind = At(img, kBindX, kBindY);
+    const Pixel lower = At(img, kLowerX, kLowerY);
+    LogPixel("skin override tip", tip);
+    LogPixel("skin override bind", bind);
+    LogPixel("skin override lower", lower);
+    Check(Near(tip, 103, 6, 6, 6), "スキン: 全体上書きが効き、曲げた先の画素が元の _BaseColor を引き継いだトゥーンになる");
+    Check(Near(lower, 103, 6, 6, 6), "スキン: 動かない下半分も上書きされる");
+    Check(Near(bind, 36, 36, 36, 4), "スキン: バインドポーズの位置は床 (上書きされたトゥーン) のまま = スキン後の形で描かれる");
+    const SurfaceOverrideStats stats = rs.LastSurfaceOverrideStats();
+    Check(stats.activeEntries == 1 && stats.overridden == 2 && stats.skinExcluded == 0 && stats.derivedTotal == 2,
+          "スキン: 統計 (差し替え 2 = 床とスキンのバー、スキン除外 0)");
+
+    w.GetComponent<CameraPostFxComponent>(camera)->fxStack = AssetID{};
+    const std::vector<uint8_t> after = render();
+    Check(after == base && resources.materials.DerivedSurfaceCount() == 0,
+          "スキン: fxstack を外すと派生マテリアルが捨てられ、絵は従来どおり (ビット一致)");
+}
+
 // 引き継ぎの色空間・テクスチャ (CB の中身を直接見る)
 void TestInheritance(GraphicsDevice& device, ShaderManager& shaders, RenderResources& resources)
 {
@@ -759,6 +897,10 @@ float4 PSMain(VSOut i) : SV_Target
                  guidCounter);
     RunScenarios("Deferred", device, shaders, resources, deferredPath, rig, dir, guids, redMat, grayMat, customMat,
                  guidCounter);
+    RunSkinScenario("Forward", device, shaders, resources, forwardPath, rig, dir, guids, redMat, grayMat,
+                    guidCounter);
+    RunSkinScenario("Deferred", device, shaders, resources, deferredPath, rig, dir, guids, redMat, grayMat,
+                    guidCounter);
 
     assetguid::Install(nullptr, nullptr);
     forwardPath.Shutdown();

@@ -26,8 +26,8 @@
 ## サブ進捗
 | サブ | 状態 | 往復 | コミット | メモ |
 |---|---|---|---|---|
-| sub-01 fxstack v2 と表面の上書き描画 (全体・タグ) | 未着手 | 0 | | 依存なし |
-| sub-10 スキンメッシュのサーフェス | 未着手 | 0 | | 依存 sub-01。M79 の未知を潰すため早めに着手 |
+| sub-01 fxstack v2 と表面の上書き描画 (全体・タグ) | OK | 1 | 8be62544 (M109a) | should 2 件は sub-05 9b / sub-09 5 へ移管 |
+| sub-10 スキンメッシュのサーフェス | 実装中 | 0 | | 依存 sub-01。M79 の未知を潰すため早めに着手 |
 | sub-02 描画グループと表面上書きのグループ範囲 | 未着手 | 0 | | 依存 sub-01 |
 | sub-04 LookOverride・FxStackLibrary・Scene ビュー注入 | 未着手 | 0 | | 依存 sub-01 |
 | sub-03 ポストの物単位 (グループマスク + 合成) | 未着手 | 0 | | 依存 sub-02 |
@@ -58,3 +58,4 @@
 - (planner 2026-12-07) spec.md / sub-01〜09 を planner 裁定で書き切り。§7 の `[ユーザーに聞ける]` 5 件 (比較の出し方 / 「選んだ物」= グループ / 保存先 = fxstack v2 / スキン対象外 / Scene ビューに出さない) の確認待ち。裁定と違う答えなら planner を再度呼んで spec と sub を直す (影響は spec §7 の各別案に書いた)
 - (planner 2026-12-07 ユーザー回答の反映) spec を「確定」に。#4 スキン → sub-10 新設 (依存 sub-01、sub-09 が依存)、#5 Scene ビュー「ルックを表示」(既定 OFF) → sub-04 (方針変更・CameraFxState の規則)・sub-06 (切替 UI)。件名の英字はコミット順に司会が振り直す
 - (planner) 台帳の合意から変えた点: ポストの時計は tick ではなく描画通番 (viewFrameIndex/60、サーフェスと同じ)。「選んだ物」は描画グループ経由。番号: TypeId 102 / SimSnapshot v83 / ADR-043 / ABI 変更なし / check_rules 新規則なし
+- (司会 sub-01) selftest-full の modalsynth (transient burst 1 件) / terminalconpty (ConPTY 入出力 3 件) は FAIL。経路外。sub-09 で基点 62993424 と切り分け
