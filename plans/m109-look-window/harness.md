@@ -31,8 +31,8 @@
 | sub-02 描画グループと表面上書きのグループ範囲 | OK | 1 | 987a307b (M109c) | SimSnapshot は v82 据え置き。Inspector 実操作は sub-05 6b へ |
 | sub-04 LookOverride・FxStackLibrary・Scene ビュー注入 | OK | 1 | 2c1a0914 (M109d) | RT 併用確認は sub-09 5c、ポストのサムネ経路は sub-07 4 |
 | sub-03 ポストの物単位 (グループマスク + 合成) | OK | 2 | 65d08a32 (M109e) | round 1 REWORK (must 2) → round 2 OK |
-| sub-05 ルック窓 | 差し戻し (round 3 実装中) | 2 | | r1 must 3 (文字列・スライダー・画面確認) → 解消。r2 must 1: 新規 fxstack の GUID 衝突 |
-| sub-06 Game ビューの左右比較 + Scene ビューのルック表示 | 未着手 | 0 | | 依存 sub-05 |
+| sub-05 ルック窓 | OK | 3 | 0c8713eb (M109f) | r1 must 3 (文字列・スライダー・画面確認) → r2 must 1 (GUID 衝突) → r3 OK |
+| sub-06 Game ビューの左右比較 + Scene ビューのルック表示 | 判定待ち (round 1) | 0 | | 依存 sub-05 |
 | sub-07 ポスト共通 CB + 標準ポスト 12 本 | 未着手 | 0 | | 依存 sub-05 |
 | sub-08 標準表面シェーダー 9 本 | 未着手 | 0 | | 依存 sub-05 |
 | sub-09 文書と仕上げ | 未着手 | 0 | | 依存 sub-06/07/08/10 |
@@ -61,3 +61,4 @@
 - (司会 sub-01) selftest-full の modalsynth (transient burst 1 件) / terminalconpty (ConPTY 入出力 3 件) は FAIL。経路外。sub-09 で基点 62993424 と切り分け
 - (ユーザー依頼 2026-12-07) sub-05 完了後、各シェーダーを適用した見た目のスクショを Google Drive に入れる (司会が撮影・アップロード)。sub-05 時点では既存の自作シェーダー + 組み込みポストのみ。標準シェーダー (sub-07/08) は完了後に同じフォルダへ追加する
 - (別件、M109 範囲外) 既存の D3D 警告「Pixel Shader unit expects a Sampler to be set at Slot 8/9」: flow_game、Runtime.exe --warp --frames 8 で 128 件 (ルック有無で同数)。呼び出し元 ForwardPath.cpp:733 / DeferredPath.cpp:1035,1080 のインスタンス run がサンプラーを束ねていない
+- (司会 2026-12-07) Drive 1 回目を上げた: フォルダ「M109 ルック窓」 https://drive.google.com/drive/folders/1-S1LjfsZq4ZVhH5h1bR_PDM8BwjfXIpb 。見た目 19 枚 (基準 Forward/Deferred、自作表面 4・自作ポスト 2、組み込み 12) + 窓・Inspector 7 枚。撮り方 = Runtime.exe (Release, --warp 960x540 --frames 30 --shot-frame 24 --no-fxaa、SSAO/SSR/TAA は --deferred) で flow_game の複製にカメラの CameraPostFx / fxstack を足した一時シーン (assets/scenes/_lookprobe.*、撮影後に削除済み)。flow_game では差が出ない ブルーム OFF・ゴッドレイ・LUT (同梱は lut_neutral のみ)・モーションブラー (カメラ静止) は上げていない。2 回目 = sub-07/08 の標準 21 本を同じフォルダへ

@@ -105,6 +105,9 @@ public:
 
     // 描画へ渡す試し。変更があるときだけ非 null。次の Update までの間だけ有効
     const LookOverride* RenderOverride();
+    // Scene ビューの「ルックを表示」に渡す重ね。includeTrial かつ試しに変更があれば試し (RenderOverride と同じ物)、
+    // そうでなければ対象カメラの適用中 (sourceCamera だけ入れた重ね)。対象カメラが無ければ null
+    const LookOverride* SceneOverride(bool includeTrial);
 
     // ---- 組み込みポスト ----
     bool BuiltinOn(int effect) const;
@@ -193,6 +196,7 @@ private:
     // Apply が予約した新規 fxstack の GUID → 書き先 (保存かシーン切替までの覚え)
     std::unordered_map<uint64_t, std::wstring> newDocs_;
     LookOverride override_;
+    LookOverride appliedOverride_; // SceneOverride が返す「適用中」(sourceCamera だけ)
 };
 
 } // namespace mye

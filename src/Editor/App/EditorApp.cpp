@@ -1077,9 +1077,16 @@ void EditorApp::OnImGui(EngineContext& ctx)
         lookEnv.openInEditor = [this, &ctx](const std::wstring& path) {
             OpenScriptInIde(ctx, settings_.externalEditorCmd, vsLauncher_, path, 1);
         };
+        lookEnv.settings = &settings_;
         lookWindow_.Update(lookEnv);
         lookWindow_.OnImGui(lookEnv);
-        gameView_.SetLook((lookWindow_.open && !lookEnv.actorEdit) ? lookWindow_.Session().RenderOverride() : nullptr);
+        const bool lookLive = !lookEnv.actorEdit; // アクタ編集中は ctx.scene が別物 (ルック対象カメラが指せない)
+        const bool lookTrialShown = lookWindow_.open && lookLive;
+        gameView_.SetLook(lookTrialShown ? lookWindow_.Session().RenderOverride() : nullptr,
+                          lookTrialShown && lookWindow_.CompareOn());
+        // Scene ビューの「ルックを表示」: 窓を開いていて試しがあれば試し、そうでなければ適用中
+        sceneView_.SetLook((settings_.lookInSceneView && lookLive) ? lookWindow_.Session().SceneOverride(lookWindow_.open)
+                                                                   : nullptr);
     }
     particleSettings_.OnImGui(ctx, settings_);
     profiler_.OnImGui(ctx, settings_, toasts_, selection_);

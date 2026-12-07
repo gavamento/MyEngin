@@ -15,6 +15,7 @@ namespace mye {
 
 class AssetPreviewCache;
 class ToastCenter;
+struct EditorSettings;
 
 // 窓が EditorApp から受け取る物 (毎フレーム)
 struct LookWindowEnv {
@@ -23,6 +24,7 @@ struct LookWindowEnv {
     Selection* selection = nullptr;
     AssetPreviewCache* preview = nullptr; // 表面のサムネイル (球)
     ToastCenter* toasts = nullptr;
+    EditorSettings* settings = nullptr; // Scene ビューの「ルックを表示」(lookInSceneView) の切替に使う
     std::wstring scenePath;
     bool playing = false;
     bool actorEdit = false;       // アクタ編集中は本シーンのカメラを触らせない
@@ -46,6 +48,10 @@ public:
     // 窓を閉じようとして未適用の試しがある (確認ダイアログを窓の中で出す)
     void RequestCloseConfirm() { closeConfirmRequested_ = true; }
 
+    // Game ビューの左右比較 (左 = 適用中、右 = 試し) を要求しているか。窓を開いている間だけ意味を持つ。保存しない
+    bool CompareOn() const { return compare_; }
+    void SetCompare(bool on) { compare_ = on; }
+
 private:
     enum class Selected : int { None, Builtin, Row };
 
@@ -68,6 +74,7 @@ private:
     LookItemKind libraryKind_ = LookItemKind::Surface;
     bool openLibrary_ = false;
     bool closeConfirmRequested_ = false;
+    bool compare_ = false;
     LookLibrary library_;
     bool libraryInit_ = false;
     PropertySchemaCache schemaCache_;

@@ -1209,6 +1209,48 @@ void RunLookScenarios(const char* label, GraphicsDevice& device, ShaderManager& 
         renderGame(1, nullptr, 4);
         Check(rs.LastViewFrameIndex() == own + 2, "L6: 範囲外の clockViewKey は無視して自分の通番を使う");
     }
+
+    // 受け入れ 3 (M109f): 左右比較の入切が Game ビュー (viewKey 3) の履歴 (TAA・自動露出) を乱さない。
+    // 比較する側 (rsCompare) は frame 2〜5 だけ、右 (viewKey 3) の前に viewKey 1 を (時計を 3 に揃えて) 描く。
+    // 左には灰色の試しを渡して、履歴が漏れれば viewKey 3 の絵が変わるようにする。比較しない側 (rsPlain) と毎フレームビット一致
+    {
+        CameraPostFxComponent* postFx = w.GetComponent<CameraPostFxComponent>(camera);
+        postFx->autoExposure = true;
+        postFx->taaOn = true; // Deferred だけで効く (Forward では何も起きず、露出の履歴だけを見る)
+        auto configure = [](RenderSystem& r) {
+            r.enablePostFx = true;
+            r.enableShadows = false;
+            r.enableLocalShadows = false;
+            r.enableSsao = false;
+            r.enableOcclusionCulling = false;
+        };
+        RenderSystem rsPlain;
+        RenderSystem rsCompare;
+        configure(rsPlain);
+        configure(rsCompare);
+        rsCompare.ResetViewHistory(0);  // 範囲外 (0 / 4 以上) は何もしない
+        rsCompare.ResetViewHistory(99);
+        bool allSame = true;
+        bool leftDiffers = true;
+        for (int frame = 0; frame < 8; ++frame) {
+            const bool comparing = frame >= 2 && frame <= 5;
+            if (frame == 2) {
+                rsCompare.ResetViewHistory(1); // 比較の開始 (GameViewWindow と同じ)
+            }
+            std::vector<uint8_t> left;
+            if (comparing) {
+                left = rig.RenderView(rsCompare, w, path, shaders, resources, nullptr, 1, &trialPost, 3);
+            }
+            const std::vector<uint8_t> plain = rig.RenderView(rsPlain, w, path, shaders, resources, nullptr, 3, nullptr);
+            const std::vector<uint8_t> right = rig.RenderView(rsCompare, w, path, shaders, resources, nullptr, 3, nullptr);
+            allSame = allSame && (plain == right);
+            if (comparing) {
+                leftDiffers = leftDiffers && (left != right);
+            }
+        }
+        Check(allSame, "L7: 比較の入切 (viewKey 1 を frame 2〜5 に描く) があっても、viewKey 3 の絵は比較しない描画と毎フレームビット一致 (TAA・自動露出の履歴が乱れない)");
+        Check(leftDiffers, "L7: 前提: 比較の左 (灰色の試し) は右と違う絵になっている");
+    }
 }
 
 } // namespace

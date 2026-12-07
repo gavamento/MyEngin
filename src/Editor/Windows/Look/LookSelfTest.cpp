@@ -9,10 +9,13 @@
 #include <fstream>
 #include <system_error>
 
+#include "Editor/App/EditorSettings.h"
 #include "Editor/Scene/Selection.h"
 #include "Editor/Undo/UndoStack.h"
 #include "Editor/Windows/Look/LookLibrary.h"
 #include "Editor/Windows/Look/LookSession.h"
+#include "Editor/Windows/Look/LookWindow.h"
+#include "Editor/Windows/Scene/GameViewWindow.h"
 #include "Engine/Core/Diagnostics/Log.h"
 #include "Engine/Engine/Asset/AssetDatabase.h"
 #include "Engine/Engine/Loop/EngineLoop.h"
@@ -350,6 +353,80 @@ bool RunLookSelfTest()
         s.ReplaceShader(row, r.newShaderName);
         const FxStackEntry& e = s.Trial().doc.passes[static_cast<size_t>(row)];
         check(e.shader == "MyTint_Copy.surface" && std::get<float>(e.properties.at("_Amp")) == 0.5f, "row shader swapped, values kept");
+    }
+
+    // ============ 9) Game ビューの左右比較と Scene ビューの「ルックを表示」(M109f) ============
+    {
+        // 切り貼りの計算: 分割線は整数の画素へ丸め、左の画像の右端 UV と右の画像の左端 UV は同じ値 (隙間も重なりも無い)
+        const CompareLayout half = ComputeCompareLayout(640.0f, 0.5f);
+        check(half.splitPx == 320.0f && half.uvSplit == 0.5f, "compare: split 0.5 of 640 px is x = 320, uv 0.5");
+        check(ComputeCompareLayout(640.0f, 0.0f).splitPx == 32.0f && ComputeCompareLayout(640.0f, 7.0f).splitPx == 608.0f,
+              "compare: the split is clamped to 0.05..0.95");
+        const CompareLayout odd = ComputeCompareLayout(101.0f, 0.5f);
+        check(odd.splitPx == 51.0f && odd.uvSplit == 51.0f / 101.0f, "compare: the split lands on a whole pixel (uv = px / width)");
+        const CompareLayout none = ComputeCompareLayout(0.0f, 0.5f);
+        check(none.splitPx == 0.0f && none.uvSplit == 0.0f, "compare: a zero-width image gives an empty layout");
+        check(CompareSplitFromMouse(200.0f, 100.0f, 200.0f) == 0.5f && CompareSplitFromMouse(-50.0f, 100.0f, 200.0f) == kCompareSplitMin
+                  && CompareSplitFromMouse(9999.0f, 100.0f, 200.0f) == kCompareSplitMax,
+              "compare: dragging maps the mouse x to the split and clamps it");
+
+        // 比較は viewKey 1 を借りる: バックバッファが viewKey 1 を使う実行では無効 (エディタの EngineConfig は false)
+        check(GameViewWindow::CompareAllowed(false) && !GameViewWindow::CompareAllowed(true),
+              "compare: allowed only when the run does not render the scene into the backbuffer");
+
+        LookWindow window;
+        check(!window.CompareOn(), "compare: off by default");
+        window.SetCompare(true);
+        check(window.CompareOn(), "compare: the toggle is remembered for the session");
+
+        // Scene ビューへ渡す重ね: 試しが無ければ適用中 (対象カメラだけ)、試しがあれば試し。窓を閉じていれば試しは出さない
+        Scene scene5;
+        UndoStack undo5;
+        Selection sel5;
+        EngineContext ctx5 = ctx;
+        ctx5.scene = &scene5;
+        LookEnv env5 = env;
+        env5.ctx = &ctx5;
+        env5.undo = &undo5;
+        env5.selection = &sel5;
+        LookSession noCamera;
+        noCamera.Update(env5);
+        check(noCamera.SceneOverride(true) == nullptr, "scene look: no target camera -> nothing to pass");
+        const EntityID cam5 = MakeCamera(scene5, true);
+        LookSession s;
+        s.Update(env5);
+        const LookOverride* applied = s.SceneOverride(true);
+        check(applied != nullptr && applied->sourceCamera == cam5 && !applied->isTrial && applied->fxStack == nullptr && !applied->hasPostFx,
+              "scene look: without a trial it is the target camera's applied look (no trial flag, no document)");
+        s.SetBuiltinOn(kBloomEffect, true);
+        const LookOverride* trial = s.SceneOverride(true);
+        check(trial != nullptr && trial->isTrial && trial->sourceCamera == cam5 && trial->postFx.bloomOn,
+              "scene look: with a trial it is the trial");
+        const LookOverride* hiddenTrial = s.SceneOverride(false);
+        check(hiddenTrial != nullptr && !hiddenTrial->isTrial && !hiddenTrial->hasPostFx,
+              "scene look: with the window closed the trial is not shown (applied look)");
+
+        // EditorSettings の往復 (既定 OFF、旧ファイルにキーが無くても OFF)
+        const fs::path settingsDir = root / "settings";
+        fs::create_directories(settingsDir, ec);
+        EditorSettings saved;
+        check(!saved.lookInSceneView, "settings: lookInSceneView defaults to off");
+        saved.Load(settingsDir.wstring());
+        saved.Save();
+        EditorSettings legacy;
+        legacy.Load(settingsDir.wstring());
+        check(!legacy.lookInSceneView, "settings: a file saved with the default loads as off");
+        saved.lookInSceneView = true;
+        saved.Save();
+        EditorSettings reloaded;
+        reloaded.Load(settingsDir.wstring());
+        check(reloaded.lookInSceneView, "settings: lookInSceneView survives a save / load round trip");
+        {
+            std::ofstream((settingsDir / "editor_settings.json"), std::ios::trunc) << "{\"snapScale\": 0.25}";
+        }
+        EditorSettings oldFile;
+        oldFile.Load(settingsDir.wstring());
+        check(!oldFile.lookInSceneView && oldFile.snapScale == 0.25f, "settings: an older file without the key keeps the default off");
     }
 
     AssetDatabase::UninstallKeyResolver(); // db が消えるので、後続のスイートが dangling を踏まないよう外す

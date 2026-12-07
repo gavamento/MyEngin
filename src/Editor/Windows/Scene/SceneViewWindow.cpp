@@ -39,6 +39,7 @@
 #include "Engine/Engine/Acoustic/AcousticDebugDraw.h"
 #include "Engine/Engine/Physics/Rigid/PhysicsDebugDraw.h"
 #include "Engine/Engine/Physics/Rigid/Shapes.h"
+#include "Engine/Engine/Rendering/LookOverride.h"
 #include "Engine/Engine/Rendering/RenderSystem.h"
 #include "Engine/Engine/Rendering/Sprite2D/SpriteLibrary.h" // M94: Sprite2D のギズモ寸法
 #include "Engine/Engine/Rendering/Sprite2D/SpriteShape.h"   // M94s: SpriteShape2D の輪郭ギズモ
@@ -263,6 +264,8 @@ void SceneViewWindow::OnRenderViews(EngineContext& ctx, Selection& selection)
     target.depthSRV = rt_.DepthSRV();       // M42a
     target.dsvReadOnly = rt_.DSVReadOnly();
     target.viewKey = 2; // SceneView
+    // M109: 「ルックを表示」。Lit 以外では渡さない (描画側も無視するが、渡さない方が明快)
+    target.look = (viewMode_ == 0) ? look_ : nullptr;
     ctx.renderSystem->Render(ctx.scene->GetWorld(), *ctx.device, *ctx.renderPath, *ctx.shaders,
                              *ctx.resources, target, &cam, ctx.particles, ctx.vfx);
 
@@ -1922,6 +1925,11 @@ void SceneViewWindow::DrawToolbar(EditorSettings& settings)
     modeBtn(StrId::SceneView_Lit, 0);
     modeBtn(StrId::SceneView_Unlit, 1);
     modeBtn(StrId::SceneView_Wire, 2);
+    // ルックを表示 (M109)。ルック窓の [Scene ビューにも出す] と同じ設定。Lit 以外では効かない
+    if (ToolbarToggle(Tr(StrId::Look_ShowInScene), settings.lookInSceneView, Tr(StrId::Look_ShowInSceneTip))) {
+        settings.lookInSceneView = !settings.lookInSceneView;
+        settings.Save();
+    }
     toolbarFlow_.Separator();
     // カメラ速度 (M27d)。RMB ホールド中のホイールでも変わる (HandleCamera)
     ImGui::SetNextItemWidth(110.0f);
@@ -1974,6 +1982,29 @@ void SceneViewWindow::DrawToolbar(EditorSettings& settings)
         }
     }
     EndToolbarOverlay();
+}
+
+void SceneViewWindow::DrawLookBadge()
+{
+    // 試しを出しているときだけ。Lit 以外は描画へ渡さないので出さない。drawlist のみ (直前のアイテム矩形を汚さない)
+    if (look_ == nullptr || !look_->isTrial || viewMode_ != 0) {
+        return;
+    }
+    float top = ImGui::GetItemRectMax().y + 6.0f;
+    if (GetCameraPilot().Active()) {
+        // 操縦バナー (DrawPilotBanner) の高さぶん下げる
+        top += ImGui::GetFrameHeight() + ImGui::GetTextLineHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y + 12.0f + 6.0f;
+    }
+    const char* label = Tr(StrId::Look_TrialBadge);
+    const ImVec2 textSize = ImGui::CalcTextSize(label);
+    const ImVec2 pad(8.0f, 3.0f);
+    const ImVec2 p0(ImGui::GetItemRectMin().x, top);
+    const ImVec2 p1(p0.x + textSize.x + pad.x * 2.0f, p0.y + textSize.y + pad.y * 2.0f);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec4 face = themeColor::Warning;
+    face.w = 0.85f;
+    dl->AddRectFilled(p0, p1, ImGui::ColorConvertFloat4ToU32(face), 4.0f);
+    dl->AddText(ImVec2(p0.x + pad.x, p0.y + pad.y), ImGui::ColorConvertFloat4ToU32(themeColor::BgApp), label);
 }
 
 void SceneViewWindow::DrawPilotBanner()
@@ -3609,6 +3640,7 @@ void SceneViewWindow::OnImGui(EngineContext& ctx, Selection& selection, UndoStac
     }
     DrawCameraPreview(imgPos, avail); // drawlist のみ = 下の GetItemRect* を汚さない
     DrawToolbar(settings);
+    DrawLookBadge();            // ツールバー直下 (操縦バナーがあればその下)
     DrawPilotBanner();          // ツールバー直下
     DrawTerrainBrushPanel(ctx); // ツールバー直下 (GetItemRect* が上の子ウィンドウを指す)
     ImGui::End();

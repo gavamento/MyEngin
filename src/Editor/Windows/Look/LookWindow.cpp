@@ -10,7 +10,9 @@
 #include <cstring>
 #include <filesystem>
 
+#include "Editor/App/EditorSettings.h"
 #include "Editor/Asset/AssetPreviewCache.h"
+#include "Editor/Widgets/EditorWidgets.h"
 #include "Editor/Widgets/PropertiesWidget.h"
 #include "Editor/Widgets/ToastCenter.h"
 #include "Engine/Core/Diagnostics/Log.h"
@@ -246,6 +248,20 @@ void LookWindow::DrawToolbar(const LookWindowEnv& env)
     }
     ImGui::EndDisabled();
 
+    // 比較 (Game ビューの左右分割。この窓を開いている間・セッション中だけ覚える) と、Scene ビューへの表示
+    if (ToolbarToggle((std::string(ICON_FA_TABLE_COLUMNS " ") + Tr(StrId::Look_Compare)).c_str(), compare_,
+                      Tr(StrId::Look_CompareTip))) {
+        compare_ = !compare_;
+    }
+    if (env.settings != nullptr) {
+        ImGui::SameLine();
+        if (ImGui::Checkbox(Tr(StrId::Look_ShowInSceneAlso), &env.settings->lookInSceneView)) {
+            env.settings->Save();
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", Tr(StrId::Look_ShowInSceneTip));
+        }
+    }
     // 結果は Game ビューに出る (この窓には絵を持たない)
     DimText(Tr(StrId::Look_ResultInGame));
     if (!env.gameViewOpen && env.openGameView) {

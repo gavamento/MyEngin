@@ -2167,6 +2167,17 @@ void RenderSystem::ResetRenderHistory()
     skinPaletteCache_.Clear();
 }
 
+void RenderSystem::ResetViewHistory(uint32_t viewKey)
+{
+    if (viewKey == 0 || viewKey >= 4) {
+        return;
+    }
+    lodHistory_[viewKey].Clear();
+    sizeCullHistory_[viewKey].Clear();
+    prevRender_[viewKey] = PrevRenderWorldStore{};
+    prevVP_[viewKey] = PrevViewProj{};
+}
+
 // 平行光の CSM (M17 / M38d): 最初の平行光でシーンにフィットした 3 カスケードを描く
 void RenderSystem::RenderCascadeShadows(World& world, GraphicsDevice& device, ShaderManager& shaders,
                                         RenderResources& resources, FrameContext& f)

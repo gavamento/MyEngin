@@ -8,17 +8,44 @@ namespace mye {
 struct Selection;
 struct LookOverride;
 
+// 左右比較の分割線の位置 (画像の幅に対する割合) の範囲
+inline constexpr float kCompareSplitMin = 0.05f;
+inline constexpr float kCompareSplitMax = 0.95f;
+
+// 左右比較の切り貼りの計算 (ImGui に依存しない)。画像を分割線で左 (適用中) と右 (試し) に割る
+struct CompareLayout {
+    float splitPx = 0.0f;  // 画像の左端から分割線まで (表示 px。整数の画素境界に丸める)
+    float uvSplit = 0.0f;  // 分割線の UV の x。左の画像は [0, uvSplit]、右の画像は [uvSplit, 1] を貼る
+};
+// split は kCompareSplitMin..kCompareSplitMax へ丸める。imageWidth <= 0 は {0, 0}
+CompareLayout ComputeCompareLayout(float imageWidth, float split);
+// つまみのドラッグ: マウスの x から分割線の割合を求める (範囲へ丸める)
+float CompareSplitFromMouse(float mouseX, float imageLeft, float imageWidth);
+
 // ゲームカメラ (シーン内の CameraComponent) 視点の表示 (engine_spec.md 9 章)
 class GameViewWindow {
 public:
     bool open = true; // 閉じる / 再表示 (タブ [x] と Window メニューに連動)
     void OnRenderViews(EngineContext& ctx);
     // ルック窓の試し (M109f)。OnRenderViews の前に毎フレーム渡す。null = 試し無し。
-    // 指す先は次の Update までルック窓のセッションが持つ。試し中は左上に「試し中」の印を出す
-    void SetLook(const LookOverride* look) { look_ = look; }
+    // 指す先は次の Update までルック窓のセッションが持つ。試し中は左上に「試し中」の印を出す。
+    // compare = 左右比較 (左 = 適用中、右 = 試し) を要求する。試しが無くても分割は出る (右も適用中になる)
+    void SetLook(const LookOverride* look, bool compare = false)
+    {
+        look_ = look;
+        compareRequested_ = compare;
+    }
+    // 左右比較は viewKey 1 を左の描画に借りるので、Runtime のようにバックバッファが viewKey 1 を使う実行では使えない
+    static bool CompareAllowed(bool renderSceneToBackbuffer) { return !renderSceneToBackbuffer; }
+    // 直近の OnRenderViews で左右比較を描いたか
+    bool CompareActive() const { return compareActive_; }
     void OnImGui(EngineContext& ctx, const Selection& selection); // M51f: 選択 UI の矩形表示
     // デバイス復旧 (M88): RT を手放す。次の OnRenderViews で作り直される
-    void ReleaseGpu() { rt_.Release(); }
+    void ReleaseGpu()
+    {
+        rt_.Release();
+        rtLeft_.Release();
+    }
     // 直近の OnImGui で描いたゲーム画像の矩形 (メインウィンドウのクライアント px、2026-09-14)。
     // IEngineApp::GameMouseArea の中身。見えていない (閉じた / タブの裏) ときは w = h = 0
     InputRect GameArea() const { return gameArea_; }
@@ -26,12 +53,18 @@ public:
 private:
     InputRect gameArea_;
     RenderTexture rt_;
+    RenderTexture rtLeft_; // 左右比較の左 (適用中)。比較を切ると解放する
     int desiredW_ = 0;
     int desiredH_ = 0;
     // 直近の OnImGui でビューが実際に見えていたか。理由は SceneViewWindow::shownLastFrame_ と同じ
     bool shownLastFrame_ = false;
     bool hasCamera_ = false;
     const LookOverride* look_ = nullptr;
+    bool compareRequested_ = false;
+    bool compareActive_ = false;        // 直近の OnRenderViews で 2 枚描いた
+    bool compareWasActive_ = false;     // 前回の OnRenderViews で 2 枚描いた (開始の検出用)
+    bool compareBlockWarned_ = false;   // 使えない実行での WARN を出した (1 回だけ)
+    float compareSplit_ = 0.5f;         // 分割線の位置 (窓のセッション中だけ覚える)
     // OnRenderViews で採ったワールド追従 UI の射影 (OnImGui のアウトラインが同フレームで読む)
     uilayout::UIWorldContext uiWc_;
     bool uiWcValid_ = false;

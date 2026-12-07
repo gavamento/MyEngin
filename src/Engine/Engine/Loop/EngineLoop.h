@@ -451,6 +451,9 @@ struct EngineContext {
     bool simulateScripts = true;
     // M94i: カメラの揺れ・キックを描画で切る (エディタの個人設定。sim の状態にも出力倍率にも触れない)
     bool feelMuteCamera = false;
+    // EngineConfig::renderSceneToBackbuffer の写し (読み取り専用)。true の実行は viewKey 1 をバックバッファの
+    // 描画に使うので、エディタの左右比較 (viewKey 1 を借りる) は使えない
+    bool renderSceneToBackbuffer = true;
     uint64_t frameIndex = 0;  // 描画フレーム数
     uint64_t tickIndex = 0;   // 累計固定 tick 数 (シミュレーション時間 = tickIndex * fixedDt)
     float fixedDt = 1.0f / 60.0f;

@@ -479,6 +479,21 @@ const LookOverride* LookSession::RenderOverride()
     return &override_;
 }
 
+const LookOverride* LookSession::SceneOverride(bool includeTrial)
+{
+    if (!HasCamera()) {
+        return nullptr;
+    }
+    if (includeTrial) {
+        if (const LookOverride* trial = RenderOverride()) {
+            return trial;
+        }
+    }
+    appliedOverride_ = LookOverride{};
+    appliedOverride_.sourceCamera = camera_;
+    return &appliedOverride_;
+}
+
 // ---------------------------------------------------------------------------
 // 組み込みポスト
 // ---------------------------------------------------------------------------

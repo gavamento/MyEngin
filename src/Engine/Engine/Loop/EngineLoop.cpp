@@ -662,6 +662,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     ctx.assetsRoot = assetsRoot;
     ctx.projectRoot = config.projectRoot;
     ctx.imguiIniPath = imguiIniPath;
+    ctx.renderSceneToBackbuffer = config.renderSceneToBackbuffer;
     // 入力アクションマップ (M51d) の読込と AssetDatabase の同期 (M23 / M30c)。
     // アセット登録 (app.OnStart → RegisterAssetLibraries) の前に済ませる
     InitSimAssets(assetDatabase, inputActions, assetsRoot);

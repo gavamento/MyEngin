@@ -47,6 +47,10 @@ struct EditorSettings {
     // エディタで Play 中にカメラの揺れ・キックを切る (編集しながら長く見ると酔うため)。個人の好みなのでここ。
     // ゲームの出力倍率 (SetFeelOutputScale) とは別で、sim にも録画にも影響しない
     bool feelMuteCamera = false;
+    // ---- ルック (M109) ----
+    // Scene ビューにも、ルック対象カメラのポストと表面の上書きを出す (Scene ビューのツールバーとルック窓の同じ切替)。
+    // 見え方の好みなのでここ。既定 OFF = 従来の Scene ビュー
+    bool lookInSceneView = false;
     // 手触りモニタの調整欄へ留めたフィールド。Inspector の欄を右クリックして足す。どの値を手元で触りたいかは
     // 人ごとなのでここ。scene はシーン (または編集中のアクター) のパス、fileId はその中のエンティティ。
     // 名前で持つのは、GameLogic.dll の再ビルドで TypeId やフィールドの並びが変わっても留めたままにするため

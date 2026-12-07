@@ -26,6 +26,7 @@ struct CameraComponent;
 struct ColliderComponent;
 class TilePaletteWindow;
 class SceneChangeOverlay;
+struct LookOverride;
 
 // エディタカメラでシーンを描画するビュー (engine_spec.md 9 章)。
 // カメラはエンティティではなくエディタ所有 (Play 状態と無関係に操作できる)。
@@ -44,6 +45,10 @@ public:
 
     // M94l: タイルパレット窓。2D モードで窓が開いている間、左ボタンはセルを塗る入力になる (EditorApp が毎フレーム渡す)
     void SetTilePalette(TilePaletteWindow* window) { tilePalette_ = window; }
+
+    // M109: ルックを表示 (EditorSettings::lookInSceneView) が ON のときの重ね。EditorApp が毎フレーム渡す。
+    // null = 従来どおり。Lit 以外の表示モードでは描画側へ渡さない。試し (isTrial) のときは左上に「試し中」の印を出す
+    void SetLook(const LookOverride* look) { look_ = look; }
 
     // ビュー中心をピッキングして選択する (自動テスト用 — --pick-test)。ヒットで true
     bool PickAtCenter(EngineContext& ctx, Selection& selection);
@@ -118,6 +123,7 @@ private:
     // 分岐のゴースト (M72e、SceneViewGhost.cpp): 非ライブの分岐を同じ tick のワイヤ箱 + トレイルで重ねる
     void BuildGhostOverlay(EngineContext& ctx);
     void DrawToolbar(EditorSettings& settings);
+    void DrawLookBadge(); // M109: 試しを出している間の「試し中」の札
     // AI の変更の「未確認」の印と、ゴーストの名前 (M104r)。ImGui の描画のみ (World・GPU に触れない)
     void DrawChangeMarks(const ImVec2& imgPos, const ImVec2& size);
     // M85j: drawDebug が立った BehaviorTreeComponent の頭上に、実行中のタスク名を重ねる (描画専用。線は BehaviorTreeSystem::AppendDebugLines)
@@ -230,6 +236,7 @@ private:
     // ★OnRenderViews は OnImGui より**前**に走るので「前フレームの可視性」で判定する。
     //   これが無いと、見えていないビューも毎フレーム GBuffer + RT の全パスを描いていた
     bool shownLastFrame_ = false;
+    const LookOverride* look_ = nullptr; // SetLook (M109)
 
     // 描画に使った view/proj (ギズモがピクセル一致するよう OnRenderViews で保存)
     DirectX::XMFLOAT4X4 lastView_ = {};
