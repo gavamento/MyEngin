@@ -23,7 +23,7 @@ namespace mye::CookedCache {
 // ★暗黙パディングのまま 60 → 64 に丸めさせないこと — 詰め物の中身が不定だと同じ入力でも
 //   cooked ファイルのバイト列が run ごとに変わり、CookedCacheSelfTest の memcmp が不定になる。
 // blob は Material を memcpy で書くので、bump しないと旧キャッシュを 8 バイト短く読んで
-// 以降のフィールドが全てずれる (ModelCook.cpp の static_assert(sizeof(Material) == 64) が門番)
+// 以降のフィールドが全てずれる (ModelCook.cpp の static_assert(sizeof(Material) == ...) が門番)
 // 3 = M74a: サブアセットの登録名が "<正規化絶対パス>#..." から "guid://<16hex>#..." になった。
 // blob はキー文字列を**そのまま**持ち (mesh / material / skin / 埋め込みテクスチャ) Replay が
 // 再登録するので、bump しないと旧形式のキーが再生されて新形式のシーン参照が全部空振りする。
@@ -41,7 +41,10 @@ namespace mye::CookedCache {
 // 7 = FBX のスキン付きメッシュにスキンを結び (CookedMesh::skinKey)、凸包・メッシュコライダー・
 // ModalSound の形をバインドポーズの頂点から作るようになった (MeshShape.h)。旧 .mmdl はこの並びで
 // 読めず、旧 .mcvx / .msfm はキーが同じまま cm 単位 (100 倍) の形を持っているので、版でまとめて弾く
-inline constexpr uint32_t kCookVersion = 7;
+// 8 = M110: glTF の normalTexture と metallicRoughnessTexture を読むようになった。Material に
+// ormTex (AssetID) が増えて **64 → 72 バイト** (normalTex の次。8 バイト境界に揃うので詰め物なし)。
+// 旧 blob は Material を 64 バイトで持ち、読み直さないと法線・金属度粗さの画像も入らないので版で弾く
+inline constexpr uint32_t kCookVersion = 8;
 
 // M51j: 封印マーカー。cooked ディレクトリにこの名前のファイルがあると「配布ビルドの
 // 封印キャッシュ」として扱い、ReadValidated が srcPathKey / stat / 内容ハッシュ / deps の

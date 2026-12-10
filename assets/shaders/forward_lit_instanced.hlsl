@@ -83,7 +83,8 @@ cbuffer MaterialParams : register(b2)
     int    gHasNormal; // 0=ノーマルマップ無し (幾何法線をそのまま使う)
     float  gEmissive; // M46i: 自己発光の強さ (0 = 発光なし)
     int    gShadingModel; // MYE_SHADING_* (MeshBind.h の MaterialCB 2 行目)
-    int3   _shadingPad;
+    int    gHasOrm;       // 0=金属度・粗さテクスチャ無し (MeshBind.h の MaterialCB.hasOrm)
+    int2   _shadingPad;
 };
 
 // CPU 側は XMFLOAT4X4 (行優先) をそのまま書くため row_major で受ける
@@ -104,6 +105,7 @@ TextureCube              gIblPrefiltered: register(t4);
 Texture2D                gIblBrdfLut    : register(t5);
 Texture2D                gShadowAtlas   : register(t6); // M54e (局所ライトの深度アトラス)
 Texture3D                gFroxelVolume  : register(t7); // M57e (rgb=積算内向き散乱 / a=透過率)
+Texture2D                gOrmTex        : register(t10); // glTF metallicRoughness (G=粗さ、B=金属度、リニア)。t8-9 は音響
 // M65e: 残光ボリューム。番号の正本は acoustic_common.hlsli の MYE_ACOUSTIC_FWD_SRV_SLOT
 // (Forward の SRV 本数と剥がし忘れの注意も同 hlsli)
 Texture3D                gAcousticGlow  : MYE_ACOUSTIC_REG(MYE_ACOUSTIC_FWD_SRV_SLOT);
@@ -160,7 +162,18 @@ float4 PSMain(VSOut i) : SV_Target
     float localShadow[MAX_LIGHTS];
     ResolveLocalShadows(gShadowAtlas, gShadowSampler, gShadowTiles, gLights, gLightCount,
                         gShadowAtlasEnabled, i.posW, gShadowAtlasTexel, localShadow);
-    float3 color = ApplyLightingModel(gShadingModel, albedo.rgb, n, i.posW, gCameraPos, gMetallic, gRoughness,
+    // glTF の規定: 係数 × テクスチャ (G=粗さ、B=金属度)
+    float metallic = gMetallic;
+    float roughness = gRoughness;
+    if (gHasOrm != 0) {
+        const float2 mr = gOrmTex.Sample(gSampler, i.uv).bg;
+        metallic *= mr.x;
+        roughness *= mr.y;
+    }
+    if (gHasNormal != 0) {
+        roughness = SpecularAARoughness(n, roughness); // 細かい法線マップのハイライトのちらつきを抑える (M110)
+    }
+    float3 color = ApplyLightingModel(gShadingModel, albedo.rgb, n, i.posW, gCameraPos, metallic, roughness,
                                  gAmbient, gLights, gLightCount, dirShadow, localShadow,
                                  gIblEnabled, gIblSpecMips, gIblIrradiance, gIblPrefiltered,
                                  gIblBrdfLut, gIblSampler, 1.0f); // SSAO は Deferred のみ

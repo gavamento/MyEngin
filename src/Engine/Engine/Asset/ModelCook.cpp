@@ -16,7 +16,8 @@ namespace {
 // レイアウトが変わったら kCookVersion を bump して全キャッシュを無効化すること
 static_assert(sizeof(MeshVertex) == 52, "MeshVertex layout changed -- bump kCookVersion");
 // M67: reflectionClass (int32) + 明示 pad を末尾 append して 56 → 64 (kCookVersion 1 → 2)
-static_assert(sizeof(Material) == 64, "Material layout changed -- bump kCookVersion");
+// M110: ormTex (AssetID) を足して 64 → 72 (kCookVersion 7 → 8)
+static_assert(sizeof(Material) == 72, "Material layout changed -- bump kCookVersion");
 static_assert(sizeof(DirectX::XMFLOAT4X4) == 64, "XMFLOAT4X4 layout changed");
 // M90e: LOD 設定と段表も生バイトで書く (kCookVersion 6)
 static_assert(sizeof(importmeta::ModelLodSettings) == 28, "ModelLodSettings layout changed -- bump kCookVersion");

@@ -236,6 +236,21 @@ float3 PerturbNormal(float3 N, float3 posW, float2 uv, float3 tsN)
     return normalize(mul(tsN, TBN));
 }
 
+// 幾何スペキュラー AA (M110、Kaplanyan & Tokuyoshi 2019 / Filament と同じ式)。
+// 画面上で法線が急に変わる画素ほど粗さを上げ、細かい法線マップ + 低い粗さのハイライトが
+// 画素単位の点になってちらつくのを抑える。
+// ★ddx/ddy を使うので、呼び出しは uniform 分岐 (gHasNormal) の中に置く。
+// n: 摂動済みワールド法線。roughness: 知覚的粗さ (DistributionGGX と同じく a = roughness^2)
+float SpecularAARoughness(float3 n, float roughness)
+{
+    const float3 du = ddx(n);
+    const float3 dv = ddy(n);
+    const float variance = 0.15f * (dot(du, du) + dot(dv, dv)); // 画面空間の分散 (Filament の既定値)
+    const float kernel = min(2.0f * variance, 0.2f);            // a^2 への上げ幅の上限
+    const float a = roughness * roughness;
+    return sqrt(sqrt(saturate(a * a + kernel)));                // a^2 に足して知覚的粗さへ戻す
+}
+
 // ---- Cook-Torrance PBR (metallic-roughness ワークフロー、M17) ----
 static const float MYE_PI = 3.14159265358979f;
 

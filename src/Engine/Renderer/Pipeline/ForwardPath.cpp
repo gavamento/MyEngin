@@ -718,7 +718,7 @@ void ForwardPath::DrawUnits(GraphicsDevice& device, const std::vector<DrawUnit>&
                 dc->PSSetShader(prog->ps.Get(), nullptr, 0);
                 boundShader = litInstancedShader_.value;
             }
-            BindMaterialTextures(dc, resources.textures, *mat, kForwardNormalSlot, bound);
+            BindMaterialTextures(dc, resources.textures, *mat, kForwardNormalSlot, kForwardOrmSlot, bound);
             BindMeshBuffers(dc, *mesh, item.mesh, bound);
             PerObjectCB po = {};
             po.world = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 }; // 未使用
@@ -760,7 +760,7 @@ void ForwardPath::DrawUnits(GraphicsDevice& device, const std::vector<DrawUnit>&
             ID3D11Buffer* bcb = boneCB_.Get();
             dc->VSSetConstantBuffers(3, 1, &bcb);
         }
-        BindMaterialTextures(dc, resources.textures, *mat, kForwardNormalSlot, bound);
+        BindMaterialTextures(dc, resources.textures, *mat, kForwardNormalSlot, kForwardOrmSlot, bound);
         BindMeshBuffers(dc, *mesh, item.mesh, bound);
 
         PerObjectCB po = {};

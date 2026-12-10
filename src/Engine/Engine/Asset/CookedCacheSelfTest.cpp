@@ -18,6 +18,7 @@
 #include "Engine/Engine/Asset/ModelLoader.h"
 #include "Engine/Platform/PathUtil.h"
 #include "Engine/Renderer/Device/GpuResources.h"
+#include "Engine/Renderer/Device/GraphicsDevice.h"
 #include "Engine/Renderer/Texture/ImageWrite.h"
 #include "Engine/Renderer/Shader/ShaderManager.h"
 #include "Engine/Renderer/Mesh/Skeleton.h"
@@ -203,6 +204,50 @@ bool RunCookedCacheSelfTest()
         check(registerOnce(resWarm, shWarm), "warm run succeeds");
         check(LibrariesMatchBlob(resCold, d, "cold"), "fresh parse matches the blob bit-exactly");
         check(LibrariesMatchBlob(resWarm, d, "warm"), "warm replay matches the blob bit-exactly");
+    }
+
+    // ---- (1b) glTF の法線・金属度粗さ画像 (M110) ----
+    // Avocado.glb はマテリアル 1 つに名前の無い画像 3 枚 (ベースカラー / 金属度粗さ / 法線) を持ち、
+    // 係数は省略 (= 1.0)。名前が無いと埋め込みキーが同じになり、後の画像が前の画像を上書きしていた。
+    // ★画像はデバイスが無いと作れず (CreateFromPixels)、作れなかった画像はクックにも記録されない —
+    //   (1) の 2 件は画像の中身を見ていないのでデバイス無しで足りるが、ここは WARP を張る
+    GraphicsDevice device;
+    if (!device.Init(true)) {
+        check(false, "avocado: a WARP device for the texture test");
+    } else {
+        const std::wstring src = assetsRoot + L"\\models\\Avocado.glb";
+        fs::remove(CookedCache::PathFor(src, ModelCook::kModelExt), ec);
+        RenderResources resCold;
+        resCold.Init(device);
+        ShaderManager shCold;
+        check(ModelLoader::RegisterAssets(resCold, shCold, src, /*logErrors=*/true), "glTF Avocado");
+        std::vector<uint8_t> payload;
+        ModelCook::ModelCookData d;
+        const bool loaded = CookedCache::ReadValidated(src, ModelCook::kModelExt, payload)
+                            && ModelCook::Deserialize(payload, d) && d.materials.size() == 1;
+        check(loaded, "avocado: blob has exactly one material");
+        if (loaded) {
+            const Material& m = d.materials[0].mat;
+            check(!m.normalTex.IsNull() && !m.ormTex.IsNull(),
+                  "avocado: normalTexture and metallicRoughnessTexture are loaded");
+            check(m.texture.value != m.normalTex.value && m.texture.value != m.ormTex.value
+                      && m.normalTex.value != m.ormTex.value,
+                  "avocado: unnamed images get distinct keys (none overwrites another)");
+            check(m.metallic == 1.0f && m.roughness == 1.0f,
+                  "avocado: omitted factors stay 1.0 (the texture scales them in the shader)");
+            int srgbCount = 0;
+            for (const ModelCook::CookedTexture& t : d.textures) {
+                srgbCount += t.srgb ? 1 : 0;
+            }
+            check(d.textures.size() == 3 && srgbCount == 1,
+                  "avocado: three textures recorded, only the base colour is sRGB");
+            check(LibrariesMatchBlob(resCold, d, "cold avocado"), "avocado: fresh parse matches the blob");
+            RenderResources resWarm;
+            resWarm.Init(device);
+            ShaderManager shWarm;
+            check(ModelLoader::RegisterAssets(resWarm, shWarm, src, /*logErrors=*/true), "avocado: warm run");
+            check(LibrariesMatchBlob(resWarm, d, "warm avocado"), "avocado: warm replay matches the blob");
+        }
     }
 
     // ---- (2) ウォーム経路の識別力: blob を改竄すると登録内容に現れる = 再生経路が使われた証明 ----

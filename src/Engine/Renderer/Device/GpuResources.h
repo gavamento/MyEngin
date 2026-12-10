@@ -354,6 +354,10 @@ struct Material {
     AssetID shader = {};    // ShaderManager のプログラム
     AssetID texture = {};   // ベースカラーテクスチャ (無ければ White)
     AssetID normalTex = {}; // ノーマルマップ (M17.3、無ければフラット法線)
+    // 金属度・粗さテクスチャ (glTF の metallicRoughnessTexture: G = 粗さ、B = 金属度、リニア)。
+    // 無ければ Null = 係数 metallic / roughness をそのまま使う。有れば係数 × テクスチャ (glTF の規定)。
+    // ★glTF は係数を省略すると 1.0 なので、テクスチャを読まないと金属度 1 = 拡散光 0 で真っ黒になる
+    AssetID ormTex = {};
     DirectX::XMFLOAT4 baseColor = { 1, 1, 1, 1 };
     float metallic = 0.0f;  // 0=誘電体 1=金属 (PBR、M17)
     float roughness = 0.5f; // 0=鏡面 1=拡散

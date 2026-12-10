@@ -1019,7 +1019,7 @@ void DeferredPath::RenderGeometry(GraphicsDevice& device, const RenderView& view
                     dc->PSSetShader(gbInstProg->ps.Get(), nullptr, 0);
                     boundGbShader = gbufferInstancedShader_.value;
                 }
-                BindMaterialTextures(dc, resources.textures, *mat, kGBufferNormalSlot, bound);
+                BindMaterialTextures(dc, resources.textures, *mat, kGBufferNormalSlot, kGBufferOrmSlot, bound);
                 BindMeshBuffers(dc, *mesh, item.mesh, bound);
                 PerObjectCB po = {};
                 po.world = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 }; // 未使用
@@ -1064,7 +1064,7 @@ void DeferredPath::RenderGeometry(GraphicsDevice& device, const RenderView& view
                 ID3D11Buffer* bcb = boneCB_.Get();
                 dc->VSSetConstantBuffers(3, 1, &bcb);
             }
-            BindMaterialTextures(dc, resources.textures, *mat, kGBufferNormalSlot, bound);
+            BindMaterialTextures(dc, resources.textures, *mat, kGBufferNormalSlot, kGBufferOrmSlot, bound);
             BindMeshBuffers(dc, *mesh, item.mesh, bound);
             PerObjectCB po = {};
             XMStoreFloat4x4(&po.world, XMMatrixTranspose(XMLoadFloat4x4(&item.world)));
@@ -1768,7 +1768,7 @@ void DeferredPath::DrawForwardLitItem(ID3D11DeviceContext* dc, const RenderItem&
         boundShader = mat.shader.value;
     }
     // 後段は forward_lit をそのまま使う = ノーマルマップは Forward と同じ t2
-    BindMaterialTextures(dc, resources.textures, mat, kForwardNormalSlot, bound);
+    BindMaterialTextures(dc, resources.textures, mat, kForwardNormalSlot, kForwardOrmSlot, bound);
     BindMeshBuffers(dc, mesh, item.mesh, bound);
     PerObjectCB po = {};
     XMStoreFloat4x4(&po.world, XMMatrixTranspose(XMLoadFloat4x4(&item.world)));

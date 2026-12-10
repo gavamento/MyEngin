@@ -191,6 +191,51 @@ AssetID LoadPrimitiveMesh(LoadContext& lc, const cgltf_primitive* prim, const ch
     return ModelCook::RegisterMeshWithLods(*lc.resources, lc.cook, key, vertices, indices, lc.lodSettings);
 }
 
+// マテリアルが参照する画像 1 枚を読み、AssetID を返す (無い・読めないときは Null)。
+// GLB 埋め込み / 外部ファイルの両方を扱い、クックの sink にも同じ内容を記録する。
+// texKey (埋め込みのキー) は呼び出し側が決める — 画像名が無いときの代わりの名前が用途で違うため
+AssetID LoadMaterialImage(LoadContext& lc, const cgltf_texture_view& view, const std::string& texKey, bool srgb)
+{
+    if (!view.texture || !view.texture->image) {
+        return {};
+    }
+    const cgltf_image* img = view.texture->image;
+    if (img->buffer_view && img->buffer_view->buffer && img->buffer_view->buffer->data) {
+        // GLB 埋め込み
+        const auto* bytes =
+            static_cast<const uint8_t*>(img->buffer_view->buffer->data) + img->buffer_view->offset;
+        const AssetID tex = lc.resources->textures.CreateFromEncoded(texKey, bytes, img->buffer_view->size, srgb);
+        if (!tex.IsNull() && lc.cook) {
+            lc.cook->AddTexture(0, srgb, texKey, {}, bytes, img->buffer_view->size);
+        }
+        return tex;
+    }
+    if (img->uri && strncmp(img->uri, "data:", 5) != 0) {
+        // 外部ファイル
+        const std::wstring texPath = lc.baseDir + L"\\" + Utf8ToWide(img->uri);
+        const AssetID tex = lc.resources->textures.LoadFile(texPath, srgb);
+        if (!tex.IsNull() && lc.cook) {
+            lc.cook->AddTexture(1, srgb, {}, texPath, nullptr, 0);
+        }
+        return tex;
+    }
+    return {};
+}
+
+// 埋め込み画像のキー。名前があれば "#img:<名前>" (同じ画像を使うマテリアル間で 1 枚に共有される)。
+// 名前が無いときは "#img:<マテリアルのキー><suffix>"。★ベースカラーは suffix 無し = 従来のキーのまま
+// (subasset::LegacyKeyOf の変換と既存の ID を保つ)。法線・金属度粗さは suffix で分ける —
+// 同じキーにすると CreateFromEncoded が後から来た画像で上書きし、ベースカラーが法線マップに化ける
+std::string MaterialImageKey(const LoadContext& lc, const cgltf_texture_view& view, const char* matKey,
+                             const char* suffix)
+{
+    const cgltf_image* img = (view.texture && view.texture->image) ? view.texture->image : nullptr;
+    if (img && img->name) {
+        return lc.keyPrefix + "#img:" + img->name;
+    }
+    return lc.keyPrefix + "#img:" + matKey + suffix;
+}
+
 AssetID LoadMaterial(LoadContext& lc, const cgltf_material* mat, const char* key)
 {
     Material m;
@@ -204,34 +249,19 @@ AssetID LoadMaterial(LoadContext& lc, const cgltf_material* mat, const char* key
         m.roughness = pbr.roughness_factor;
         m.transparent = (mat->alpha_mode == cgltf_alpha_mode_blend) ? 1 : 0;
 
-        if (pbr.base_color_texture.texture && pbr.base_color_texture.texture->image) {
-            const cgltf_image* img = pbr.base_color_texture.texture->image;
-            if (img->buffer_view && img->buffer_view->buffer && img->buffer_view->buffer->data) {
-                // GLB 埋め込み
-                const auto* bytes =
-                    static_cast<const uint8_t*>(img->buffer_view->buffer->data) + img->buffer_view->offset;
-                const std::string texKey = lc.keyPrefix + "#img:" + (img->name ? img->name : key);
-                const AssetID tex = lc.resources->textures.CreateFromEncoded(
-                    texKey, bytes, img->buffer_view->size, /*srgb=*/true); // ベースカラー (M38a)
-                if (!tex.IsNull()) {
-                    m.texture = tex;
-                    if (lc.cook) {
-                        lc.cook->AddTexture(0, true, texKey, {}, bytes, img->buffer_view->size);
-                    }
-                }
-            } else if (img->uri && strncmp(img->uri, "data:", 5) != 0) {
-                // 外部ファイル
-                const std::wstring texPath = lc.baseDir + L"\\" + Utf8ToWide(img->uri);
-                const AssetID tex =
-                    lc.resources->textures.LoadFile(texPath, /*srgb=*/true); // ベースカラー (M38a)
-                if (!tex.IsNull()) {
-                    m.texture = tex;
-                    if (lc.cook) {
-                        lc.cook->AddTexture(1, true, {}, texPath, nullptr, 0);
-                    }
-                }
-            }
+        // ベースカラー (M38a、sRGB)
+        const AssetID baseTex = LoadMaterialImage(
+            lc, pbr.base_color_texture, MaterialImageKey(lc, pbr.base_color_texture, key, ""), /*srgb=*/true);
+        if (!baseTex.IsNull()) {
+            m.texture = baseTex;
         }
+        // ノーマルマップ (リニア)。描画側は M17.3 から対応済み (Material::normalTex)
+        m.normalTex = LoadMaterialImage(lc, mat->normal_texture,
+                                        MaterialImageKey(lc, mat->normal_texture, key, "#normal"), /*srgb=*/false);
+        // 金属度・粗さ (リニア、G = 粗さ、B = 金属度)。係数との積はシェーダーで取る (glTF の規定)
+        m.ormTex = LoadMaterialImage(lc, pbr.metallic_roughness_texture,
+                                     MaterialImageKey(lc, pbr.metallic_roughness_texture, key, "#mr"),
+                                     /*srgb=*/false);
     }
     if (lc.cook) {
         lc.cook->AddMaterial(key, m);

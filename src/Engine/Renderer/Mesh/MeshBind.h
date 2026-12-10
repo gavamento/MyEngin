@@ -36,7 +36,8 @@ struct MaterialCB {
     int32_t hasNormal; // 0=ノーマルマップ無し
     float emissive;    // M46i: 自己発光の強さ (0 = 発光なし)
     int32_t shadingModel; // ShadingModel.h の番号 (HLSL の MYE_SHADING_*)
-    int32_t shadingPad[3];
+    int32_t hasOrm;       // 0=金属度・粗さテクスチャ無し (係数だけ)。1=係数 × テクスチャ (G=粗さ、B=金属度)
+    int32_t shadingPad[2];
 };
 static_assert(sizeof(MaterialCB) == 32, "MaterialCB must match HLSL MaterialParams (16-byte rows)");
 
@@ -44,17 +45,23 @@ static_assert(sizeof(MaterialCB) == 32, "MaterialCB must match HLSL MaterialPara
 //   Deferred の透明後段は forward_lit をそのまま使うので t2 側
 inline constexpr UINT kForwardNormalSlot = 2;
 inline constexpr UINT kGBufferNormalSlot = 1;
+// 金属度・粗さテクスチャのスロット。GBuffer は t2 (t0 アルベド、t1 法線の次)。
+// forward_lit は t10 (t3-5 IBL、t6 影アトラス、t7 フロクセル、t8-9 音響が埋まっている)
+inline constexpr UINT kForwardOrmSlot = 10;
+inline constexpr UINT kGBufferOrmSlot = 2;
 
 // 直前に張ったものを覚えておき、同じなら張り直さない (同じ材質・同じメッシュが続くと呼び出しが省ける)
 struct MeshBindState {
     uint64_t mesh = 0;
     uint64_t texture = 0;
     uint64_t normal = 0;
+    uint64_t orm = 0;
 };
 
-// アルベドを t0、ノーマルマップを normalSlot へ張る。無ければ White (シェーダは hasNormal で使用可否を見る)
+// アルベドを t0、ノーマルマップを normalSlot、金属度・粗さを ormSlot へ張る。
+// 無ければ White (シェーダは hasNormal / hasOrm で使用可否を見る)
 inline void BindMaterialTextures(ID3D11DeviceContext* dc, TextureLibrary& textures, const Material& mat,
-                                 UINT normalSlot, MeshBindState& bound)
+                                 UINT normalSlot, UINT ormSlot, MeshBindState& bound)
 {
     const AssetID texId = mat.texture.IsNull() ? textures.White() : mat.texture;
     if (texId.value != bound.texture) {
@@ -69,6 +76,13 @@ inline void BindMaterialTextures(ID3D11DeviceContext* dc, TextureLibrary& textur
         ID3D11ShaderResourceView* nsrv = ntex ? ntex->srv.Get() : nullptr;
         dc->PSSetShaderResources(normalSlot, 1, &nsrv);
         bound.normal = nrmId.value;
+    }
+    const AssetID ormId = mat.ormTex.IsNull() ? textures.White() : mat.ormTex;
+    if (ormId.value != bound.orm) {
+        Texture* otex = textures.Get(ormId);
+        ID3D11ShaderResourceView* osrv = otex ? otex->srv.Get() : nullptr;
+        dc->PSSetShaderResources(ormSlot, 1, &osrv);
+        bound.orm = ormId.value;
     }
 }
 
@@ -93,6 +107,7 @@ inline MaterialCB MakeMaterialCB(const Material& mat)
     mc.hasNormal = mat.normalTex.IsNull() ? 0 : 1;
     mc.emissive = mat.emissiveIntensity;
     mc.shadingModel = mat.shadingModel;
+    mc.hasOrm = mat.ormTex.IsNull() ? 0 : 1;
     return mc;
 }
 
