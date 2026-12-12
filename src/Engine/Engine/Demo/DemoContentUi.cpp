@@ -14,6 +14,7 @@
 #include "Engine/Engine/UI/UIWidgetFactory.h" // M75f: --ui-demo のウィジェット (Create > UI と同じ構成)
 #include "Engine/Engine/UI/UIWidgets.h"       // M75f: kSlider*
 #include "Engine/Platform/Input.h"            // M75f: UiDemoScriptInput
+#include "Engine/Engine/Asset/AssetDatabase.h" // M111g: --ui-text-demo のフォントの GUID
 #include "Engine/Engine/Scene/Scene.h"
 
 namespace mye {
@@ -561,6 +562,146 @@ void UiDemoScriptInput(uint64_t tick, InputSnapshot& lane0)
     if (vk != 0) {
         lane0.keys[vk >> 3] |= static_cast<uint8_t>(1u << (vk & 7));
     }
+}
+
+} // namespace mye
+
+namespace mye {
+
+// ---- M111g: 文字のショーケース (--ui-text-demo) ----
+// golden `ui_text` の被写体。タイトル画面の 1 枚として見られる絵にする: 暗いグラデーションの背景、大見出し、
+// 既定フォント / 既定フォント + UITextStyle / フォントアセットの 3 枚の見本札、倍率の階段 (fontScale 1〜12)、折返し。
+// ★フォントアセットは assets\ui\fonts\ のテストフォント (OFL)。golden は --font-embedded で撮るので、
+//   既定フォントは内蔵 8x8、フォントアセットを指定した要素だけが M PLUS 1p で描かれる (どの機械でも同じ絵)。
+// ★積み増しはこの関数の末尾へ (前へ挿すと entity.index = 描画順の同値キーが動く)
+void BuildUiTextShowcaseScene(EngineContext& ctx)
+{
+    Scene& s = *ctx.scene;
+    s.SetName("ui_text_showcase");
+
+    GameObject cam = s.CreateGameObject("Main Camera");
+    cam.SetLocalPosition(0.0f, 2.0f, -8.0f);
+    cam.AddComponent<CameraComponent>()->isPrimary = 1;
+
+    // テストフォントの GUID。.meta をコミットしてあるので機械に依らず同じ値 (無ければパス由来で作る)
+    AssetID testFont;
+    {
+        const std::wstring path = ctx.assetsRoot + L"\\ui\\fonts\\MPLUS1p-Regular.ttf";
+        testFont.value = ctx.assetDb ? ctx.assetDb->GuidForPath(path, true) : AssetDatabase::EnsureMeta(path);
+    }
+
+    // 左上基準の矩形 (anchor == pivot == 左上)。RectTransform を先に足す (後だとポインタが無効になる)
+    const auto place = [&](GameObject& go, float x, float y, float w, float h) {
+        auto* rt = go.AddComponent<RectTransformComponent>();
+        rt->anchorMin = { 0.0f, 0.0f };
+        rt->anchorMax = { 0.0f, 0.0f };
+        rt->pivot = { 0.0f, 0.0f };
+        rt->anchoredPosition = { x, y };
+        rt->sizeDelta = { w, h };
+    };
+    const auto panel = [&](const char* name, float x, float y, float w, float h,
+                           DirectX::XMFLOAT4 color, int order) {
+        GameObject go = s.CreateGameObject(name);
+        place(go, x, y, w, h);
+        auto* el = go.AddComponent<UIElementComponent>();
+        el->kind = 0;
+        el->color = color;
+        el->order = order;
+        return go;
+    };
+    // 文字。font が 0 かつ styled=false なら旧経路 (UITextStyle 無し)。styled なら共通組版 + SDF
+    const auto text = [&](const char* name, float x, float y, float w, float h, const char* str,
+                          float fontScale, DirectX::XMFLOAT4 color, int align, bool wrap, bool styled,
+                          AssetID font, int kind = 1) {
+        GameObject go = s.CreateGameObject(name);
+        place(go, x, y, w, h);
+        {
+            auto* el = go.AddComponent<UIElementComponent>();
+            el->kind = kind;
+            el->color = color;
+            el->fontScale = fontScale;
+            el->order = 20;
+            el->align = align;
+            el->wrap = wrap ? 1 : 0;
+            std::snprintf(el->text, sizeof(el->text), "%s", str);
+        }
+        if (styled) {
+            go.AddComponent<UITextStyleComponent>()->font = font; // el のポインタはここで捨てる
+        }
+        return go;
+    };
+    const AssetID none = {};
+
+    // ---- 背景: 縦のグラデーション (18 帯) と、見出し下の細い光の線 ----
+    panel("Background", 0.0f, 0.0f, 1920.0f, 1080.0f, { 0.02f, 0.03f, 0.07f, 1.0f }, -1000);
+    for (int i = 0; i < 18; ++i) {
+        const float t = static_cast<float>(i) / 17.0f;
+        char name[32];
+        std::snprintf(name, sizeof(name), "Gradient%02d", i);
+        panel(name, 0.0f, 60.0f * static_cast<float>(i), 1920.0f, 60.0f,
+              { 0.075f - 0.055f * t, 0.105f - 0.075f * t, 0.215f - 0.150f * t, 1.0f }, -999);
+    }
+    panel("Rule", 120.0f, 306.0f, 1680.0f, 3.0f, { 0.38f, 0.62f, 1.0f, 0.85f }, -900);
+
+    // ---- 大見出し (SDF の大きな文字) と、右上の 12 倍の見本 ----
+    text("Title", 108.0f, 52.0f, 1200.0f, 140.0f, "ひかりの塔", 11.0f, { 0.97f, 0.98f, 1.0f, 1.0f }, 0, false, true,
+         testFont);
+    text("Subtitle", 116.0f, 190.0f, 1300.0f, 44.0f, "SDF text  /  font asset  /  any scale", 3.2f,
+         { 0.50f, 0.74f, 1.0f, 1.0f }, 0, false, true, testFont);
+    text("Scale12", 1420.0f, 36.0f, 420.0f, 140.0f, "Ag", 12.0f, { 1.0f, 0.80f, 0.30f, 1.0f }, 0, false, true,
+         testFont);
+    text("Scale12Caption", 1428.0f, 184.0f, 420.0f, 30.0f, "fontScale 12", 2.4f, { 0.75f, 0.80f, 0.92f, 1.0f }, 0,
+         false, true, testFont);
+
+    // ---- タイトル画面のボタン (kind 2 のラベルも書式付き) ----
+    {
+        GameObject start = text("StartButton", 120.0f, 244.0f, 250.0f, 52.0f, "START", 3.4f, { 0.17f, 0.40f, 0.86f, 1.0f },
+                                4, false, true, testFont, 2);
+        (void)start;
+        GameObject options = text("OptionsButton", 390.0f, 244.0f, 250.0f, 52.0f, "OPTIONS", 3.4f,
+                                  { 0.20f, 0.24f, 0.36f, 1.0f }, 4, false, true, testFont, 2);
+        (void)options;
+    }
+
+    // ---- 見本札 3 枚: 既定フォント (旧経路) / 既定フォント + UITextStyle / フォントアセット + UITextStyle ----
+    const char* const cardHeads[3] = { "Default font", "Default + UITextStyle", "Font asset + UITextStyle" };
+    const char* const kBody = "The quick brown fox jumps over the lazy dog 0123456789";
+    for (int i = 0; i < 3; ++i) {
+        const float x = 120.0f + 570.0f * static_cast<float>(i);
+        char name[32];
+        std::snprintf(name, sizeof(name), "CardEdge%d", i);
+        panel(name, x - 2.0f, 338.0f, 544.0f, 300.0f, { 0.32f, 0.50f, 0.85f, 0.65f }, 0);
+        std::snprintf(name, sizeof(name), "Card%d", i);
+        panel(name, x, 340.0f, 540.0f, 296.0f, { 0.07f, 0.09f, 0.17f, 0.96f }, 1);
+        std::snprintf(name, sizeof(name), "CardHead%d", i);
+        text(name, x + 24.0f, 356.0f, 492.0f, 36.0f, cardHeads[i], 2.6f, { 1.0f, 0.82f, 0.46f, 1.0f }, 0, false,
+             true, testFont);
+        std::snprintf(name, sizeof(name), "CardBody%d", i);
+        text(name, x + 24.0f, 408.0f, 492.0f, 140.0f, kBody, 3.6f, { 0.93f, 0.95f, 1.0f, 1.0f }, 0, true, i != 0,
+             i == 2 ? testFont : none);
+    }
+    text("CardJapanese", 120.0f + 570.0f * 2.0f + 24.0f, 560.0f, 492.0f, 60.0f, "日本語もそのまま描けます", 3.2f,
+         { 0.62f, 0.92f, 0.72f, 1.0f }, 0, true, true, testFont);
+
+    // ---- 倍率の階段 (左) と、折返し (右) ----
+    struct Step { const char* label; float scale; float y; float h; };
+    const Step steps[4] = { { "fontScale 1   The quick brown fox", 1.0f, 676.0f, 14.0f },
+                            { "fontScale 2   The quick brown fox", 2.0f, 700.0f, 26.0f },
+                            { "fontScale 4   The quick brown fox", 4.0f, 740.0f, 46.0f },
+                            { "fontScale 6   The quick", 6.0f, 800.0f, 66.0f } };
+    for (int i = 0; i < 4; ++i) {
+        char name[32];
+        std::snprintf(name, sizeof(name), "Step%d", i);
+        text(name, 120.0f, steps[i].y, 840.0f, steps[i].h, steps[i].label, steps[i].scale,
+             { 0.94f, 0.96f, 1.0f, 1.0f }, 0, false, true, testFont);
+    }
+    panel("WrapEdge", 1018.0f, 676.0f, 784.0f, 300.0f, { 0.32f, 0.50f, 0.85f, 0.65f }, 0);
+    panel("WrapCard", 1020.0f, 678.0f, 780.0f, 296.0f, { 0.07f, 0.09f, 0.17f, 0.96f }, 1);
+    text("WrapText", 1048.0f, 700.0f, 724.0f, 250.0f,
+         "文字単位で折り返します。レイアウトの計測と描画が同じ組版関数を通るので、箱と文字はずれません。",
+         3.4f, { 0.93f, 0.95f, 1.0f, 1.0f }, 0, true, true, testFont);
+    text("Footer", 120.0f, 1010.0f, 1200.0f, 36.0f, "UITextStyle  ·  SDF atlas  ·  one shaper for layout and drawing",
+         2.4f, { 0.55f, 0.62f, 0.78f, 1.0f }, 0, false, true, testFont);
 }
 
 } // namespace mye

@@ -98,6 +98,7 @@
 #include "Engine/Engine/Scene/TransformSystem.h"
 #include "Engine/Engine/UI/UILayout.h" // ワールド追従 UI の射影コンテキスト
 #include "Engine/Engine/UI/UIProjectSettings.h" // M75c: 既定キャンバスの基準解像度
+#include "Engine/Engine/UI/UIFontLibrary.h"     // M111g: フォントアセットの fingerprint
 #include "Engine/Engine/UI/UITextMetrics.h"     // M75d: フォント計測表
 #include "Engine/Engine/UI/UIRenderer.h"
 #include "Engine/Engine/Vfx/VfxRenderer.h"
@@ -831,7 +832,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             // (M75d。表なし = 0 同士は一致扱い)。照合は NetSession 側
             id.referenceW = uilayout::DefaultCanvasDesc().referenceW;
             id.referenceH = uilayout::DefaultCanvasDesc().referenceH;
-            id.fontMetricsHash = uitext::ActiveFontMetrics().Hash();
+            id.fontMetricsHash = uitext::NetFontFingerprint();
         }
         // 開始点のワールドハッシュ。tick 末にハッシュを撮るのと同じ点 (OnStart +
         // ApplyStructuralChanges の直後) で撮る

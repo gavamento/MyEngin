@@ -38,6 +38,7 @@ enum class AssetType : int32_t {
     Tilemap,      // .tilemap.json (M94j。タイルのセル配列。Tilemap コンポーネントが参照)
     SpriteShape,  // .spriteshape.json (M94s。縁スプライトと塗り)
     Feel,         // .feel.json (M94d。ヒットストップ・揺れ・振動・画面効果のプリセット)
+    Font,         // .ttf .ttc (M111g。UITextStyle.font。CFF の .otf は stb_truetype が読めないので対象外)
 };
 
 // アセット 1 件のサイドカー情報 (<asset>.meta に JSON で保存)。

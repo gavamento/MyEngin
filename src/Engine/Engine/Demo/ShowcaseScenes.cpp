@@ -58,6 +58,8 @@ const ShowcaseDef kShowcases[] = {
       &BuildPlain<&BuildAcousticShowcaseScene>, false }, // M65b
     { L"--ui-demo", false, L"cache\\ui_showcase.scene.json", nullptr, &BuildPlain<&BuildUiShowcaseScene>,
       false }, // M75c
+    { L"--ui-text-demo", false, L"cache\\ui_text_showcase.scene.json", nullptr,
+      &BuildPlain<&BuildUiTextShowcaseScene>, false }, // M111g
     { L"--modal-demo", false, L"cache\\modal_showcase.scene.json", nullptr,
       &BuildPlain<&BuildModalShowcaseScene>, false }, // M76f
     { L"--fracture-demo", false, L"cache\\fracture_showcase.scene.json", nullptr,

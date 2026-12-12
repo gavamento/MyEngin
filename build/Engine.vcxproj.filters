@@ -1155,6 +1155,9 @@
     <ClCompile Include="..\src\Engine\Engine\UI\FontSelfTest.cpp">
       <Filter>Engine\UI</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\Engine\Engine\UI\UIFontLibrary.cpp">
+      <Filter>Engine\UI</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\Engine\Engine\UI\UIFontMetricsCook.cpp">
       <Filter>Engine\UI</Filter>
     </ClCompile>
@@ -1183,6 +1186,12 @@
       <Filter>Engine\UI</Filter>
     </ClCompile>
     <ClCompile Include="..\src\Engine\Engine\UI\UITextMetrics.cpp">
+      <Filter>Engine\UI</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Engine\Engine\UI\UITextSelfTest.cpp">
+      <Filter>Engine\UI</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Engine\Engine\UI\UITextShape.cpp">
       <Filter>Engine\UI</Filter>
     </ClCompile>
     <ClCompile Include="..\src\Engine\Engine\UI\UIWidgetFactory.cpp">
@@ -1471,6 +1480,9 @@
       <Filter>Renderer\Text</Filter>
     </ClCompile>
     <ClCompile Include="..\src\Engine\Renderer\Text\FontFiles.cpp">
+      <Filter>Renderer\Text</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Engine\Renderer\Text\SdfFontAtlas.cpp">
       <Filter>Renderer\Text</Filter>
     </ClCompile>
     <ClCompile Include="..\src\Engine\Renderer\Texture\ImageDiff.cpp">
@@ -2436,6 +2448,9 @@
     <ClInclude Include="..\src\Engine\Engine\UI\UIBoard.h">
       <Filter>Engine\UI</Filter>
     </ClInclude>
+    <ClInclude Include="..\src\Engine\Engine\UI\UIFontLibrary.h">
+      <Filter>Engine\UI</Filter>
+    </ClInclude>
     <ClInclude Include="..\src\Engine\Engine\UI\UIFontMetricsCook.h">
       <Filter>Engine\UI</Filter>
     </ClInclude>
@@ -2470,6 +2485,9 @@
       <Filter>Engine\UI</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Engine\UI\UITextMetrics.h">
+      <Filter>Engine\UI</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Engine\Engine\UI\UITextShape.h">
       <Filter>Engine\UI</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Engine\UI\UIWidgetFactory.h">
@@ -2821,6 +2839,9 @@
       <Filter>Renderer\Text</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Renderer\Text\FontGeometry.h">
+      <Filter>Renderer\Text</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Engine\Renderer\Text\SdfFontAtlas.h">
       <Filter>Renderer\Text</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Renderer\Texture\ImageDiff.h">

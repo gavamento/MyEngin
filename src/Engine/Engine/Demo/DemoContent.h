@@ -116,6 +116,10 @@ void RegisterAcousticShowcaseContent(EngineContext& ctx);
 // 材質を使わない (UI だけ) ので Register* は無い。Layout / ウィジェットの積み増しは関数の末尾へ足す
 void BuildUiShowcaseScene(EngineContext& ctx);
 
+// M111g: 文字のショーケース (--ui-text-demo)。golden `ui_text` の被写体。フォントアセット (assets\ui\fonts\ の
+// テストフォント) と UITextStyle (共通組版 + SDF)、倍率 1〜12、折返し。replay には載せない (表示だけ)
+void BuildUiTextShowcaseScene(EngineContext& ctx);
+
 // M75f: 上のショーケースのウィジェットを押す決定論の入力台本 (--ui-demo-input、replay 8 ペア目の記録側)。
 // tick だけの純関数。レーン 0 のゲーム面を 1920x1080 に固定し、マウスの位置・左ボタン・キー
 // (UINav* / Submit) を置き換える (ライブのキーボードは捨てる)。

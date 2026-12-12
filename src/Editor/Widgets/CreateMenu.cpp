@@ -318,6 +318,8 @@ GameObject CreateUIButton(EngineContext& ctx, const char* name)
     el->color = { 0.22f, 0.27f, 0.38f, 1.0f };
     el->focusable = 1; // 生成したボタンは既定でパッドナビ候補
     std::snprintf(el->text, sizeof(el->text), "Button");
+    // M111g: 文字の書式 (SDF の共通組版)。UIElement のポインタを使い終えてから足す (アーキタイプ移動で無効になる)
+    obj.AddComponent<UITextStyleComponent>();
     return obj;
 }
 
@@ -328,6 +330,7 @@ GameObject CreateUIText(EngineContext& ctx, const char* name)
     auto* el = obj.AddComponent<UIElementComponent>();
     el->kind = 1;
     std::snprintf(el->text, sizeof(el->text), "Text");
+    obj.AddComponent<UITextStyleComponent>(); // M111g: 上と同じ (フォントは既定 = 空)
     return obj;
 }
 

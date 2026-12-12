@@ -2734,6 +2734,34 @@ struct RenderGroupComponent {
     static inline ComponentTypeId sTypeId = kInvalidComponentType;
 };
 
+// ---- UI の文字の書式 (M111g、TypeId=103) ----
+// UIElement の kind 1 (テキスト) / kind 2 (ボタンのラベル) に足す。**持つ要素だけ**が新しい経路
+// (共通の組版 + SDF) を通り、持たない要素は従来の描画のまま 1 ビットも変わらない。
+// 既定値は「付けただけでは文字の位置・大きさが旧経路と同じ」(効果なし・字間行間 0・Auto Size なし・はみ出し)。
+// 描画専用データ (kComponentNoHash + kComponentUiAux)。ただしレイアウトの preferred を通じて
+// sim が読む (uitext::Measure) ので、UIElement と同じ「authored な NoHash 入力」のクラス。
+// font 以外の欄は sub-08 以降 (太字・字間・行間・縁取り・影 / Auto Size・Overflow / リッチテキスト) が効かせる
+struct UITextStyleComponent {
+    AssetID font = {};                                     // フォントアセット (.ttf/.ttc)。0 = 既定フォント
+    DirectX::XMFLOAT4 outlineColor = { 0.0f, 0.0f, 0.0f, 1.0f };
+    DirectX::XMFLOAT4 shadowColor = { 0.0f, 0.0f, 0.0f, 0.6f };
+    DirectX::XMFLOAT2 shadowOffset = { 1.5f, 1.5f };      // キャンバス単位、y 下向き
+    float characterSpacing = 0.0f;                         // 行高の 1/100 単位 (TMP の em/100 相当)
+    float lineSpacing = 0.0f;                              // 同
+    float outlineWidth = 1.0f;                             // キャンバス単位
+    float shadowSoftness = 0.3f;                           // 0..1
+    float fontScaleMin = 0.5f;                             // Auto Size の範囲 (UIElement.fontScale と同じ単位)
+    float fontScaleMax = 4.0f;
+    int32_t overflow = 0;                                  // 0 はみ出し / 1 切り詰め / 2 末尾「…」
+    bool bold = false;
+    bool outline = false;
+    bool shadow = false;
+    bool autoSize = false;
+    bool richText = true;                                  // 新しい型なので既存の文字には影響しない
+    uint8_t reserved[7] = {};                              // 暗黙の詰め物を作らない (SimSnapshot は列の生バイト)
+    static inline ComponentTypeId sTypeId = kInvalidComponentType;
+};
+
 class World;
 
 // エンティティが有効か。ActiveComponent が無ければ有効 / enabled==false なら無効。

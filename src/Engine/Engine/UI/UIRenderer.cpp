@@ -8,6 +8,7 @@
 
 #include "Engine/Core/Asset/AssetGuidResolver.h"
 #include "Engine/Core/Asset/ImportMetaResolver.h"
+#include "Engine/Core/Diagnostics/Log.h"
 #include "Engine/Core/Ecs/Components.h"
 #include "Engine/Core/Ecs/World.h"
 #include "Engine/Engine/UI/UIGeometry.h"
@@ -15,6 +16,7 @@
 #include "Engine/Engine/UI/UILayoutGroup.h" // M75e: LayoutScratch
 #include "Engine/Engine/UI/UITextLayout.h"
 #include "Engine/Engine/UI/UITextMetrics.h" // M75d: 行高の一致を固定するだけ
+#include "Engine/Engine/UI/UITextShape.h"   // M111g: UITextStyle 付きの文字の組版
 #include "Engine/Engine/UI/UIWidgets.h"     // M75f: Selectable の色 / 画像と Toggle のチェックマーク
 #include "Engine/Renderer/Device/GpuResources.h"
 #include "Engine/Renderer/Device/GraphicsDevice.h"
@@ -46,6 +48,10 @@ bool SameScissor(const D3D11_RECT& a, const D3D11_RECT& b)
     return a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom;
 }
 
+// M111g: 1 回の Render で SDF を焼いてよい字数。焼きは漢字 1 字で数 ms かかるので、初出の多いフレームでも
+// 引っかからないよう区切り、残りは次のフレームへ送る (その間その文字は描かない)
+constexpr int kSdfBakePerFrame = 24;
+
 } // namespace
 
 bool UIRenderer::Init(GraphicsDevice& device, ShaderManager& shaders,
@@ -53,6 +59,7 @@ bool UIRenderer::Init(GraphicsDevice& device, ShaderManager& shaders,
 {
     ID3D11Device* dev = device.Device();
     shader_ = shaders.Load("ui");
+    shaderSdf_ = shaders.Load("ui_sdf"); // M111g: UITextStyle の SDF 文字
 
     D3D11_BUFFER_DESC cbd = {};
     cbd.ByteWidth = sizeof(XMFLOAT4); // (invW, invH, pad, pad)
@@ -123,6 +130,11 @@ void UIRenderer::Shutdown()
     depthOff_.Reset();
     raster_.Reset();
     font_.Shutdown();
+    defaultSdf_.Shutdown();
+    defaultSdfTried_ = false;
+    defaultFace_.Reset();
+    defaultFaceTried_ = false;
+    assetSdf_.clear();
     verts_.clear();
     batches_.clear();
     ready_ = false;
@@ -150,10 +162,11 @@ void UIRenderer::PushQuad(ID3D11ShaderResourceView* srv, bool linear, float x, f
                           float h, float u0, float v0, float u1, float v1, const XMFLOAT4& col)
 {
     if (batches_.empty() || batches_.back().srv != srv || batches_.back().linear != linear
-        || !SameScissor(batches_.back().scissor, curScissor_)) {
+        || batches_.back().sdf != curSdf_ || !SameScissor(batches_.back().scissor, curScissor_)) {
         Batch b;
         b.srv = srv;
         b.linear = linear;
+        b.sdf = curSdf_;
         b.scissor = curScissor_;
         b.start = static_cast<uint32_t>(verts_.size());
         b.count = 0;
@@ -239,6 +252,100 @@ void UIRenderer::PushTextInRect(const char* s, float rx, float ry, float rw, flo
     }
 }
 
+const uitext::FontFace* UIRenderer::DefaultFace()
+{
+    if (!font_.IsTtf()) {
+        return nullptr; // 内蔵 8x8。送り幅は表 / 固定メトリクス (固定 0.8 行 = 8x8 の 8 px と同じ)
+    }
+    if (!defaultFaceTried_) {
+        defaultFaceTried_ = true;
+        const std::vector<uint8_t>& bytes = font_.TtfData();
+        defaultFace_.LoadBorrowed(bytes.data(), bytes.size());
+    }
+    return defaultFace_.Ready() ? &defaultFace_ : nullptr;
+}
+
+SdfFontAtlas* UIRenderer::SdfFor(GraphicsDevice& device, AssetID font)
+{
+    if (const uitext::FontFace* face = uitext::Fonts().Get(font)) {
+        std::unique_ptr<SdfFontAtlas>& slot = assetSdf_[font.value];
+        if (!slot) {
+            slot = std::make_unique<SdfFontAtlas>();
+            if (!slot->Init(device, face->Data(), face->Size())) {
+                MYE_LOG_WARN("[sdf] font asset %llu: the SDF atlas could not be created - using the "
+                             "default font", static_cast<unsigned long long>(font.value));
+            }
+        }
+        if (slot->IsReady()) {
+            return slot.get();
+        }
+        // 作れなかったフォントは既定へ倒す (下へ)
+    }
+    if (!font_.IsTtf()) {
+        return nullptr;
+    }
+    if (!defaultSdfTried_) {
+        defaultSdfTried_ = true;
+        const std::vector<uint8_t>& bytes = font_.TtfData();
+        if (!defaultSdf_.Init(device, bytes.data(), bytes.size())) {
+            MYE_LOG_WARN("[sdf] the default font's SDF atlas could not be created");
+        }
+    }
+    return defaultSdf_.IsReady() ? &defaultSdf_ : nullptr;
+}
+
+void UIRenderer::PushStyledText(GraphicsDevice& device, const char* text,
+                                const UITextStyleComponent& style, float rectW, float rectH,
+                                float originX, float originY, float fontScale, float canvasScale,
+                                const XMFLOAT4& col, int align, bool wrap)
+{
+    if (!text) {
+        return;
+    }
+    // 組版は sim の Measure と同じ関数・同じ数値 (キャンバス単位)。結果を実 px へ一様に拡大するだけ
+    uitext::ShapeForRender(text, fontScale, style, wrap, rectW, rectH, align, DefaultFace(), shaped_);
+    const float textScale = fontScale * canvasScale; // 行高 = 10 × textScale px
+    SdfFontAtlas* sdf = SdfFor(device, style.font);
+    if (sdf == nullptr) {
+        // 内蔵 8x8: ビットマップ・点サンプリングのまま (旧経路の PushTextLine と同じ寸法の式)
+        if (!font_.IsReady() || !font_.SRV()) {
+            return;
+        }
+        const float k = font_.GlyphScale(textScale);
+        const float ascent = font_.AscentPx();
+        const FontGlyphInfo* fallback = font_.Find(static_cast<uint32_t>('?'));
+        for (const uitext::ShapedGlyph& g : shaped_.glyphs) {
+            const FontGlyphInfo* gp = font_.Find(g.cp);
+            if (!gp) {
+                gp = fallback;
+            }
+            if (!gp || gp->w <= 0.0f || gp->h <= 0.0f) {
+                continue;
+            }
+            PushQuad(font_.SRV(), false, originX + g.x * canvasScale + gp->xoff * k,
+                     originY + g.y * canvasScale + (ascent + gp->yoff) * k, gp->w * k, gp->h * k,
+                     gp->u0, gp->v0, gp->u1, gp->v1, col);
+        }
+        return;
+    }
+    const float k = sdf->GlyphScale(textScale); // 焼き px → 実 px
+    const float ascent = sdf->AscentPx();
+    const float inv = 1.0f / static_cast<float>(sdf->Size());
+    curSdf_ = true;
+    for (const uitext::ShapedGlyph& g : shaped_.glyphs) {
+        const SdfGlyphInfo* gi = sdf->Find(g.cp); // 未焼成 (予算待ち) は描かない。フォントに無い文字は '?'
+        if (!gi || gi->w <= 0 || gi->h <= 0) {
+            continue;
+        }
+        PushQuad(sdf->SRV(), true, originX + g.x * canvasScale + gi->xoff * k,
+                 originY + g.y * canvasScale + (ascent + gi->yoff) * k, static_cast<float>(gi->w) * k,
+                 static_cast<float>(gi->h) * k, static_cast<float>(gi->x) * inv,
+                 static_cast<float>(gi->y) * inv, static_cast<float>(gi->x + gi->w) * inv,
+                 static_cast<float>(gi->y + gi->h) * inv, col);
+    }
+    curSdf_ = false;
+}
+
 void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& shaders,
                         RenderResources& resources, ID3D11RenderTargetView* rtv, int width,
                         int height, const UIInteractionState* ui,
@@ -261,6 +368,7 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
         EntityID e;
         EntityID canvas; // 属する Canvas (kNullEntity = 既定キャンバス)
         const UIElementComponent* el;
+        const UITextStyleComponent* style; // M111g: 文字の書式。null = 旧経路 (kind 1/2 だけ引く)
     };
     std::vector<Item> items;
     const ComponentTypeId req[] = { UIElementComponent::sTypeId };
@@ -279,8 +387,10 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
             }
             const auto* el = static_cast<const UIElementComponent*>(arch.GetPtr(ci, row));
             const EntityID canvasE = uilayout::FindCanvas(world, e);
+            const UITextStyleComponent* style =
+                (el->kind == 1 || el->kind == 2) ? world.GetComponent<UITextStyleComponent>(e) : nullptr;
             items.push_back({ uilayout::CanvasSortOrder(world, canvasE), el->order + scope.orderBump, e,
-                              canvasE, el });
+                              canvasE, el, style });
         }
     });
     if (items.empty()) {
@@ -302,9 +412,28 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
     uiwidgets::CollectVisualOverrides(world, ui, overrides);
 
     // ---- フェーズ 1: 全テキストのグリフを焼成 (アトラス成長はここだけで起きる) ----
+    bakeBudget_ = kSdfBakePerFrame;
     for (const Item& it : items) {
-        if (it.el->kind == 1 || it.el->kind == 2) {
+        if (it.el->kind != 1 && it.el->kind != 2) {
+            continue;
+        }
+        if (it.style == nullptr) {
             font_.EnsureText(it.el->text);
+            continue;
+        }
+        // M111g: 書式付きは SDF (内蔵 8x8 のときは従来のアトラス)。Dropdown の差し替え文字も同じ文字列を使う
+        const char* text = it.el->text;
+        uiwidgets::VisualOverride visText;
+        if (!overrides.empty()) {
+            visText = uiwidgets::MergedOverrideFor(overrides, it.e);
+            if ((visText.flags & uiwidgets::kVisText) != 0) {
+                text = visText.text.c_str();
+            }
+        }
+        if (SdfFontAtlas* sdf = SdfFor(device, it.style->font)) {
+            sdf->EnsureText(text, bakeBudget_);
+        } else {
+            font_.EnsureText(text);
         }
     }
     for (const uiwidgets::VisualOverride& v : overrides) {
@@ -398,8 +527,13 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
         const char* text = ((vis.flags & uiwidgets::kVisText) != 0) ? vis.text.c_str() : el.text;
         if (el.kind == 1) {
             // テキスト (背景無し)。M51e: 矩形 (w,h) 内で整列 + 折返し (既定 0/0 = 左上)
-            PushTextInRect(text, rx, ry, rect.w, rect.h, textScale, color, el.align,
-                           el.wrap != 0);
+            if (it.style != nullptr) {
+                PushStyledText(device, text, *it.style, res.rect.w, res.rect.h, rx, ry,
+                               el.fontScale * res.scale, canvasScale, color, el.align, el.wrap != 0);
+            } else {
+                PushTextInRect(text, rx, ry, rect.w, rect.h, textScale, color, el.align,
+                               el.wrap != 0);
+            }
         } else if (el.kind == 2) {
             // ボタン: 背景 + hover/press ハイライト + 中央ラベル。
             // ★判定は tick 中に確定した状態を読むだけ (自前で矩形とマウスを比べない)
@@ -418,7 +552,12 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
             }
             PushQuad(whiteSrv_, false, rx, ry, rect.w, rect.h, 0, 0, 1, 1, bg);
             const XMFLOAT4 label = { 1, 1, 1, 1 };
-            PushTextInRect(text, rx, ry, rect.w, rect.h, textScale, label, 4, false);
+            if (it.style != nullptr) {
+                PushStyledText(device, text, *it.style, res.rect.w, res.rect.h, rx, ry,
+                               el.fontScale * res.scale, canvasScale, label, 4, false);
+            } else {
+                PushTextInRect(text, rx, ry, rect.w, rect.h, textScale, label, 4, false);
+            }
         } else {
             // パネル / 画像 (M35: 9-slice / fillAmount 対応)
             ID3D11ShaderResourceView* srv = whiteSrv_;
@@ -520,9 +659,11 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
     ID3D11Buffer* vb = vb_.Get();
     dc->IASetVertexBuffers(0, 1, &vb, &stride, &offset);
     dc->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    dc->IASetInputLayout(prog->inputLayout.Get());
-    dc->VSSetShader(prog->vs.Get(), nullptr, 0);
-    dc->PSSetShader(prog->ps.Get(), nullptr, 0);
+    ShaderProgram* progSdf = shaders.Get(shaderSdf_);
+    if (progSdf && !progSdf->valid) {
+        progSdf = nullptr; // ui_sdf が使えないときは SDF 文字を描かない (パネルと従来の文字は出る)
+    }
+    const ShaderProgram* bound = nullptr;
     ID3D11Buffer* cbs[1] = { cb_.Get() };
     dc->VSSetConstantBuffers(0, 1, cbs);
     dc->OMSetBlendState(blend_.Get(), nullptr, 0xFFFFFFFFu);
@@ -530,6 +671,16 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
     dc->RSSetState(raster_.Get());
 
     for (const Batch& b : batches_) {
+        const ShaderProgram* want = b.sdf ? progSdf : prog;
+        if (want == nullptr) {
+            continue;
+        }
+        if (want != bound) {
+            dc->IASetInputLayout(want->inputLayout.Get());
+            dc->VSSetShader(want->vs.Get(), nullptr, 0);
+            dc->PSSetShader(want->ps.Get(), nullptr, 0);
+            bound = want;
+        }
         ID3D11SamplerState* samps[1] = { b.linear ? samplerLinear_.Get() : sampler_.Get() };
         dc->PSSetSamplers(0, 1, samps);
         ID3D11ShaderResourceView* srvs[1] = { b.srv };

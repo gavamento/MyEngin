@@ -395,6 +395,9 @@ constexpr const char* kUISliderDirJa[] = { "左→右", "右→左", "下→上"
 // M75g: ScrollRect の動き方 (uiwidgets::kScroll* と同じ並び)
 constexpr const char* kUIScrollMovementLabels[] = { "Unrestricted", "Elastic", "Clamped" };
 constexpr const char* kUIScrollMovementJa[] = { "制限なし", "Elastic (端で戻る)", "Clamped (端で止まる)" };
+// M111g: UITextStyle.overflow (0 はみ出し / 1 切り詰め / 2 末尾「…」)
+constexpr const char* kUIOverflowLabels[] = { "Overflow", "Truncate", "Ellipsis" };
+constexpr const char* kUIOverflowJa[] = { "はみ出し", "切り詰め", "末尾「…」" };
 constexpr const char* kUIPresetColJa[] = { "左", "中央", "右", "伸縮" };
 constexpr const char* kUIPresetRowJa[] = { "上", "中央", "下", "伸縮" };
 // RayTracing.inScene / receiver (kRtScopeInherit / On / Off の並び)
@@ -448,6 +451,7 @@ constexpr EnumFieldLabels kEnumFields[] = {
     { "UIScrollbar", "direction", kUISliderDirLabels, 4, kUISliderDirJa },
     { "UIScrollRect", "movementType", kUIScrollMovementLabels, 3, kUIScrollMovementJa },
     { "UIElement", "wrap", kOffOnLabels, 2, kOffOnJa },
+    { "UITextStyle", "overflow", kUIOverflowLabels, 3, kUIOverflowJa }, // M111g
     { "ConstantForce", "relative", kForceSpaceLabels, 2, kForceSpaceJa },
     { "SpriteRenderer", "billboardMode", kBillboardLabels, 3, kBillboardJa },
     { "TextMesh", "billboardMode", kBillboardLabels, 3, kBillboardJa },
@@ -3288,6 +3292,9 @@ void InspectorWindow::DrawAssetRef(EngineContext& ctx, const FieldDesc& field, v
     } else if (fname == "fxstack") {
         // M78c: プロジェクトポスト/コンピュートスタック (*.fxstack.json はディスクにしか無い)
         diskType = AssetType::FxStack;
+    } else if (fname == "font") {
+        // M111g: UITextStyle.font (.ttf / .ttc はディスクにしか無い。どのライブラリにも載らない)
+        diskType = AssetType::Font;
     } else if (fname == "tilemap") {
         // M94j: Tilemap.tilemap (.tilemap.json)。"map" を含む他の語には当たらないが、念のため "tex" 等より先に見る
         if (TilemapLibrary* maps = tilemap::Library()) {
@@ -3420,6 +3427,11 @@ void InspectorWindow::DrawAssetRef(EngineContext& ctx, const FieldDesc& field, v
             if (isTextureRef && AssetDatabase::ClassifyPath(dropPath) == AssetType::Texture) {
                 const AssetID aid = ctx.resources->textures.RequestLoadFileAsync(dropPath);
                 assign(aid);
+            } else if (fname == "font" && AssetDatabase::ClassifyPath(dropPath) == AssetType::Font) {
+                // M111g: フォントのドロップは GUID を確定して割り当てる
+                const uint64_t guid = ctx.assetDb ? ctx.assetDb->GuidForPath(dropPath, true)
+                                                  : AssetDatabase::EnsureMeta(dropPath);
+                assign(AssetID{ guid });
             } else if (fname == "tilemap" && AssetDatabase::ClassifyPath(dropPath) == AssetType::Tilemap) {
                 // M94j: .tilemap.json のドロップは GUID を確定して割り当てる
                 if (TilemapLibrary* maps = tilemap::Library()) {

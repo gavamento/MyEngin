@@ -8,12 +8,18 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 
+#include <memory>
+
 #include "Engine/Core/Ecs/EntityID.h"
+#include "Engine/Engine/UI/UIFontLibrary.h"
+#include "Engine/Engine/UI/UITextShape.h"
 #include "Engine/Renderer/Text/FontAtlas.h"
+#include "Engine/Renderer/Text/SdfFontAtlas.h"
 
 namespace mye {
 
 class World;
+struct UITextStyleComponent;
 struct UIInteractionState; // M70c: hover/press/focus の正本 (Scene が持つ sim 状態)
 class GraphicsDevice;
 class ShaderManager;
@@ -64,6 +70,7 @@ private:
     struct Batch {
         ID3D11ShaderResourceView* srv = nullptr;
         bool linear = false; // フォント (TTF) と .meta で linear を選んだ画像は LINEAR、他の画像/8x8 は POINT
+        bool sdf = false;    // M111g: SDF 文字 (ui_sdf.hlsl)。それ以外は ui.hlsl
         D3D11_RECT scissor = {}; // クリップ (M51e)。全要素で設定 (クリップ無しは RT 全域)
         uint32_t start = 0;
         uint32_t count = 0;
@@ -77,6 +84,17 @@ private:
     // 矩形内に整列 (9-grid) + 折返しでテキストを積む (M51e。テキスト/ボタンラベル共通経路)
     void PushTextInRect(const char* s, float rx, float ry, float rw, float rh, float scale,
                         const DirectX::XMFLOAT4& col, int align, bool wrap);
+
+    // M111g: UITextStyle 付きの文字。共通の組版 (uitext::ShapeForRender) → SDF の四角形 (既定フォントが
+    // 内蔵 8x8 のときは従来のビットマップ・点サンプリング)。
+    // rectW/H と fontScale はキャンバス単位 (sim と同じ数値で折る)、origin は実 px、canvasScale が最後の一様倍率
+    void PushStyledText(GraphicsDevice& device, const char* text, const UITextStyleComponent& style,
+                        float rectW, float rectH, float originX, float originY, float fontScale,
+                        float canvasScale, const DirectX::XMFLOAT4& col, int align, bool wrap);
+    // style.font の SDF アトラス。内蔵 8x8 (既定フォントが TTF でない) のときは nullptr。初回に作る
+    SdfFontAtlas* SdfFor(GraphicsDevice& device, AssetID font);
+    // 既定フォントの実体 (TTF のとき)。内蔵 8x8 は nullptr
+    const uitext::FontFace* DefaultFace();
 
     // UI の画像を補間あり (LINEAR + ミップ) で描くか。.meta の filter が 1 (linear) の画像だけ true。
     // auto (0) と point (2) は従来どおり POINT (ドット絵やくっきり見せたい枠はにじませない)。
@@ -97,6 +115,16 @@ private:
     Microsoft::WRL::ComPtr<ID3D11DepthStencilState> depthOff_;
     Microsoft::WRL::ComPtr<ID3D11RasterizerState> raster_; // ScissorEnable=TRUE (M51e)
     FontAtlas font_;
+    // M111g: SDF 文字。既定フォント用 (TTF のとき初回に作る) とフォントアセットごと
+    AssetID shaderSdf_ = {};
+    SdfFontAtlas defaultSdf_;
+    bool defaultSdfTried_ = false;
+    uitext::FontFace defaultFace_;
+    bool defaultFaceTried_ = false;
+    std::unordered_map<uint64_t, std::unique_ptr<SdfFontAtlas>> assetSdf_; // 引くだけ (走査しない)
+    uitext::ShapedText shaped_; // PushStyledText の作業領域
+    int bakeBudget_ = 0;        // このフレームに SDF を焼いてよい残り字数
+    bool curSdf_ = false;       // PushQuad が積む四角形が SDF 文字か
 
     // フレームごとの作業領域 (Render 内で構築)
     std::vector<UIVertex> verts_;

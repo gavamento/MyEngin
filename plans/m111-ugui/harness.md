@@ -35,8 +35,8 @@
 | sub-03 | OK | 1 | b203180b | Rect Tool + RectToTransform |
 | sub-04 | OK | 2 | c88ecc2e | アンカー可視化とドラッグ + プリセット Shift/Alt + Native Size |
 | sub-05 | OK | 2 | 48af3728 | ナビゲーション可視化 |
-| sub-06 | OK | 1 | (M111f) | GameView 解像度プリセット |
-| sub-07 | 未着手 | 0 | | フォントアセット + UITextStyle + 共通組版 + SDF + テストフォント + fingerprint |
+| sub-06 | OK | 1 | 6e45c86f | GameView 解像度プリセット |
+| sub-07 | 実装中 | 0 | | フォントアセット + UITextStyle + 共通組版 + SDF + テストフォント + fingerprint |
 | sub-08 | 未着手 | 0 | | 太字・字間・行間・縁取り・影 |
 | sub-09 | 未着手 | 0 | | Auto Size + Overflow |
 | sub-10 | 未着手 | 0 | | リッチテキスト |

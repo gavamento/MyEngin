@@ -1,0 +1,114 @@
+//====================================================================================
+//                          UITextShape.h
+//  MyEngine/ 秋田蓮音                                                      12/13/2026
+//                                          sim の計測と描画が共有する 1 本の組版関数
+//====================================================================================
+#pragma once
+// UITextStyle を持つ要素の組版 (M111g)。**sim (Layout Group の preferred) と描画 (UIRenderer の SDF 経路) が
+// 同じ Shape() を同じ送り幅で呼ぶ**ので、箱と文字がずれない (spec D14)。D3D 非依存・scalar・整数の送り幅。
+//
+// 改行規則は uitext::Measure / textlayout::LayoutText と同じ: '\n' で常に改行 / wrap && 幅 > 0 なら幅を
+// 超える文字の直前で折る (行頭の 1 文字は必ず置く) / 制御文字 (<0x20) は幅 0 / 末尾の空行は数えない。
+// ★送り幅は整数 (行高 1000 分率 × 倍率 1000 分率) を行ごとに足してから、1 回だけ float へ落とす。
+//   加算順に依らず Debug / Release / CI で同じビットになる。超越関数は使わない。
+// ★単位はキャンバス単位 (行高 = kLineH × fontScale)。描画は結果を実 px へ一様に拡大するだけで、
+//   折返しの判定をやり直さない (sim と同じ数値の上で折る)。
+#include <cstdint>
+#include <vector>
+
+#include "Engine/Core/Ecs/Components.h"
+#include "Engine/Engine/UI/UIFontLibrary.h"
+#include "Engine/Engine/UI/UITextMetrics.h"
+
+namespace mye {
+namespace uitext {
+
+// 送り幅の出どころ。table と face のどちらも無ければ固定メトリクス。
+// 1 つの Shape() の間は同じ値を返す純粋な参照 (virtual を使わない)
+struct AdvanceSource {
+    const FontMetrics* table = nullptr; // 既定フォントの cook 済みの表 (空でも可)
+    const FontFace* face = nullptr;     // フォントアセット / 実フォントからの導出
+
+    uint16_t Advance(uint32_t cp) const
+    {
+        if (face != nullptr) {
+            return face->Advance(cp);
+        }
+        return table != nullptr ? table->AdvanceOf(cp) : kFixedAdvance;
+    }
+};
+
+// sim が使う出どころ: フォントアセットがあれば導出表、無ければ (または読めなければ) 既定フォントの表
+AdvanceSource SimAdvanceSource(AssetID font);
+// 描画が使う出どころ。defaultFace = 既定フォントの実体 (内蔵 8x8 のときは nullptr)。
+// フォントアセットは sim と同じ。既定フォントは、表があれば表 (= sim と同じ)、無ければ実フォントからの導出
+AdvanceSource RenderAdvanceSource(AssetID font, const FontFace* defaultFace);
+
+// 書式の区間。byteBegin から次の区間の byteBegin まで (最後は文字列の終わりまで)。
+// このサブでは区間は 1 つだけ (既定値)。リッチテキスト (<color> <b> <size>) が区間を足す
+struct TextRun {
+    uint32_t byteBegin = 0;
+    uint32_t scaleMilli = 1000; // 倍率 (1000 = 1.0)。送り幅に整数で掛ける
+    bool bold = false;
+    bool hasColor = false;      // false = 要素の色
+    uint32_t colorRgba = 0;     // 0xRRGGBBAA。hasColor のときだけ意味がある
+};
+
+struct ShapeInput {
+    const char* utf8 = nullptr;
+    const TextRun* runs = nullptr; // nullptr / runCount 0 = 全体が既定の 1 区間
+    int32_t runCount = 0;
+    float fontScale = 1.0f;        // 行高 = kLineH × fontScale (キャンバス単位)
+    bool wrap = false;
+    float rectW = 0.0f;            // 折返し幅と整列の箱 (キャンバス単位)
+    float rectH = 0.0f;
+    int32_t align = 0;             // 9-grid 0..8 (UIElement.align)
+};
+
+struct ShapedGlyph {
+    uint32_t cp = 0;     // 元のコードポイント (フォントに無ければ描画側が '?' を使う)
+    float x = 0.0f;      // 箱の左上からのペン位置 (整列込み)
+    float y = 0.0f;      // 行の上端 (整列込み)
+    int32_t line = 0;
+    int32_t run = 0;     // runs の添字
+};
+
+struct ShapedLine {
+    int32_t firstGlyph = 0;
+    int32_t glyphCount = 0;
+    float width = 0.0f;  // 行の幅
+    float x = 0.0f;      // 整列オフセット
+    float y = 0.0f;      // 行の上端 (整列込み)
+};
+
+struct ShapedText {
+    std::vector<ShapedGlyph> glyphs; // 行順・行内は文字順 (制御文字は含まない)
+    std::vector<ShapedLine> lines;
+    TextSize size;                   // Measure と同じ (最長行の幅 / 行数 × 行高 / 行数)
+
+    void Clear()
+    {
+        glyphs.clear();
+        lines.clear();
+        size = TextSize{};
+    }
+};
+
+// 組版する。out は上書き (中身は再利用する)
+void Shape(const ShapeInput& in, const AdvanceSource& advance, ShapedText& out);
+
+// UITextStyle 付きの要素の計測 (Layout Group の preferred が呼ぶ)。
+// wrap = false か maxW <= 0 なら折り返さない長さ。送り幅は SimAdvanceSource(style.font)
+TextSize Measure(const char* utf8, float fontScale, const UITextStyleComponent& style, bool wrap, float maxW);
+
+// UITextStyle 付きの要素の描画用の組版。Measure と同じ Shape() を同じ書式で呼ぶ (送り幅だけ描画の出どころ)
+void ShapeStyled(const char* utf8, float fontScale, const UITextStyleComponent& style, bool wrap,
+                 float rectW, float rectH, int32_t align, const AdvanceSource& advance, ShapedText& out);
+
+// 描画 (UIRenderer) が呼ぶ口。ShapeStyled を RenderAdvanceSource(style.font, defaultFace) で呼ぶだけ
+// (セルフテストが「Measure と同じ答えか」を D3D 抜きで確かめられる境目)
+void ShapeForRender(const char* utf8, float fontScale, const UITextStyleComponent& style, bool wrap,
+                    float rectW, float rectH, int32_t align, const FontFace* defaultFace, ShapedText& out);
+
+} // namespace uitext
+} // namespace mye

@@ -2172,6 +2172,28 @@ void RegisterBuiltinComponents()
     RegisterComponent<RenderGroupComponent>("RenderGroup", {
         MYE_JP("グループ", ::mye::FieldDesc{ .name = "mask", .type = ::mye::FieldType::UInt32, .offset = static_cast<uint32_t>(offsetof(RenderGroupComponent, mask)), .minVal = 0.0f, .maxVal = 255.0f, .tooltip = "render groups 1 to 8 (bit 0 = group 1). Used only to choose where a Look override applies; it never changes the simulation" }),
     }, kComponentNoHash);
+
+    // M111g: UI の文字の書式 (TypeId=103、末尾 append)。描画専用の **kComponentNoHash**。UI 専用物の判定に
+    // 載せる **kComponentUiAux** が必須 (無いと IsUiOnlyEntity が偽になり、UI がワールド追従に落ちて消える)
+    static_assert(sizeof(UITextStyleComponent) == 88, "UITextStyleComponent: no implicit padding");
+    RegisterComponent<UITextStyleComponent>("UITextStyle", {
+        MYE_JP("フォント", MYE_FIELD_TIP(UITextStyleComponent, font, AssetRef, "font asset (.ttf / .ttc). Empty = the project's default font")),
+        MYE_JP("太字", MYE_FIELD(UITextStyleComponent, bold, Bool)),
+        MYE_JP("字間", MYE_FIELD_TIP(UITextStyleComponent, characterSpacing, Float, "extra space after each character, in 1/100 of the line height")),
+        MYE_JP("行間", MYE_FIELD_TIP(UITextStyleComponent, lineSpacing, Float, "extra space between lines, in 1/100 of the line height")),
+        MYE_JP("縁取り", MYE_FIELD(UITextStyleComponent, outline, Bool)),
+        MYE_JP("縁取りの色", MYE_FIELD(UITextStyleComponent, outlineColor, Color)),
+        MYE_JP("縁取りの幅", MYE_FIELD_TIP(UITextStyleComponent, outlineWidth, Float, "canvas units")),
+        MYE_JP("影", MYE_FIELD(UITextStyleComponent, shadow, Bool)),
+        MYE_JP("影の色", MYE_FIELD(UITextStyleComponent, shadowColor, Color)),
+        MYE_JP("影のずれ", MYE_FIELD_TIP(UITextStyleComponent, shadowOffset, Float2, "canvas units, y points down")),
+        MYE_JP("影のぼかし", MYE_FIELD_RANGE(UITextStyleComponent, shadowSoftness, Float, 0.0f, 1.0f)),
+        MYE_JP("自動サイズ", MYE_FIELD(UITextStyleComponent, autoSize, Bool)),
+        MYE_JP("自動サイズの最小", MYE_FIELD_TIP(UITextStyleComponent, fontScaleMin, Float, "same unit as UIElement.fontScale")),
+        MYE_JP("自動サイズの最大", MYE_FIELD_TIP(UITextStyleComponent, fontScaleMax, Float, "same unit as UIElement.fontScale")),
+        MYE_JP("はみ出し", MYE_FIELD_TIP(UITextStyleComponent, overflow, Int32, "0 = overflow 1 = truncate 2 = ellipsis")),
+        MYE_JP("リッチテキスト", MYE_FIELD_TIP(UITextStyleComponent, richText, Bool, "interpret <color> <b> <size> tags")),
+    }, kComponentNoHash | kComponentUiAux);
 }
 
 } // namespace mye

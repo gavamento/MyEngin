@@ -42,6 +42,9 @@ public:
     void Shutdown();
     bool IsReady() const { return ready_; }
     bool IsTtf() const { return ttfMode_; }
+    // TTF モードのとき、読んだフォントの全バイト (SDF アトラス / 導出送り幅が同じフォントを読むための共有。
+    // IsTtf() が false の間は意味を持たない)。寿命は Shutdown / 再 Init まで
+    const std::vector<uint8_t>& TtfData() const { return fontData_; }
 
     // 文字列の全コードポイントを焼成する (未焼成のみ)。満杯ならアトラスを倍化して全再焼成。
     void EnsureText(const char* utf8);

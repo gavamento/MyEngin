@@ -105,11 +105,15 @@ bool RunAssetDatabaseSelfTest()
           ".spriteshape.json is classified as the sprite shape type");
     check(AssetDatabase::ClassifyPath(L"x\\HeavyHit.feel.json") == AssetType::Feel,
           ".feel.json is classified as the feel preset type (M94d)");
+    check(AssetDatabase::ClassifyPath(L"x\\Face.ttf") == AssetType::Font
+              && AssetDatabase::ClassifyPath(L"x\\Face.TTC") == AssetType::Font
+              && AssetDatabase::ClassifyPath(L"x\\Face.otf") == AssetType::Unknown,
+          ".ttf / .ttc are classified as the font type (CFF .otf is not, M111g)");
     for (AssetType t : { AssetType::Actor, AssetType::Prefab, AssetType::Sound, AssetType::Mixer,
                          AssetType::Schema, AssetType::PhysMat, AssetType::Fracture, AssetType::NavMesh,
                          AssetType::NavFilter, AssetType::BehaviorTree, AssetType::Blackboard,
                          AssetType::SpriteAnim, AssetType::Shape2D, AssetType::TilePalette,
-                         AssetType::Tilemap, AssetType::SpriteShape, AssetType::Feel }) {
+                         AssetType::Tilemap, AssetType::SpriteShape, AssetType::Feel, AssetType::Font }) {
         check(AssetDatabase::ParseTypeName(AssetDatabase::TypeName(t)) == t,
               "asset type name round-trips through .meta");
     }

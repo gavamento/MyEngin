@@ -12,6 +12,7 @@
 #include "Engine/Core/Ecs/World.h"
 #include "Engine/Engine/UI/UIWidgets.h" // M75f: LayoutDrivenBits の Slider 駆動
 #include "Engine/Engine/UI/UITextMetrics.h"
+#include "Engine/Engine/UI/UITextShape.h" // M111g: UITextStyle 付きの要素の計測
 
 namespace mye {
 namespace uilayout {
@@ -561,7 +562,12 @@ LayoutSizes InputAxis(World& world, EntityID e, int axis, float width, LayoutScr
     }
     if (const auto* el = world.GetComponent<UIElementComponent>(e); el && el->kind == 1) {
         // Unity の Text: min 0 / flexible 未指定。幅は折り返さない長さ、高さは今の幅で折り返した行数
-        const uitext::TextSize ts = (axis == 0)
+        // M111g: UITextStyle を持つ要素は描画と同じ組版関数 (UITextShape) で測る。持たない要素は従来のまま
+        const UITextStyleComponent* style = world.GetComponent<UITextStyleComponent>(e);
+        const uitext::TextSize ts = (style != nullptr)
+            ? ((axis == 0) ? uitext::Measure(el->text, el->fontScale, *style, false, 0.0f)
+                           : uitext::Measure(el->text, el->fontScale, *style, el->wrap != 0, width))
+            : (axis == 0)
             ? uitext::Measure(el->text, el->fontScale, false, 0.0f, uitext::ActiveFontMetrics())
             : uitext::Measure(el->text, el->fontScale, el->wrap != 0, width,
                               uitext::ActiveFontMetrics());
