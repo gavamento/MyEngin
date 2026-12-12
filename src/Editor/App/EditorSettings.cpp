@@ -46,6 +46,7 @@ void EditorSettings::Load(const std::wstring& dir)
         particleCpuSimd = root.value("particleCpuSimd", particleCpuSimd);
         feelMuteCamera = root.value("feelMuteCamera", feelMuteCamera);
         lookInSceneView = root.value("lookInSceneView", lookInSceneView);
+        sceneViewShowUi = root.value("sceneViewShowUi", sceneViewShowUi);
         if (root.contains("feelPins") && root["feelPins"].is_array()) {
             feelPins.clear();
             for (const nlohmann::json& item : root["feelPins"]) {
@@ -169,6 +170,7 @@ void EditorSettings::Save() const
     root["particleCpuSimd"] = particleCpuSimd;
     root["feelMuteCamera"] = feelMuteCamera;
     root["lookInSceneView"] = lookInSceneView;
+    root["sceneViewShowUi"] = sceneViewShowUi;
     {
         nlohmann::json pins = nlohmann::json::array();
         for (const FeelPin& pin : feelPins) {

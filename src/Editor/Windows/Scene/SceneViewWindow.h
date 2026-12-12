@@ -14,9 +14,14 @@
 #include "Engine/Renderer/Passes/EditorLinePass.h"
 #include "Engine/Renderer/Passes/GhostMeshPass.h" // M72i: 分岐のゴーストのメッシュ
 #include "Engine/Renderer/Passes/PickingPass.h"
+#include "Engine/Renderer/Passes/UiBoardPass.h" // M111: UI 板
 #include "Engine/Renderer/Device/RenderTexture.h"
 
 namespace mye {
+
+namespace uilayout {
+struct UIWorldContext;
+}
 
 struct Selection;
 class World;
@@ -49,6 +54,24 @@ public:
     // M109: ルックを表示 (EditorSettings::lookInSceneView) が ON のときの重ね。EditorApp が毎フレーム渡す。
     // null = 従来どおり。Lit 以外の表示モードでは描画側へ渡さない。試し (isTrial) のときは左上に「試し中」の印を出す
     void SetLook(const LookOverride* look) { look_ = look; }
+
+    // M111: UI 板の入力。EditorApp が OnRenderViews の前に毎フレーム渡す。
+    //   show = EditorSettings::sceneViewShowUi。gameW/H = GameView が最後に描いた RT の寸法 (0 = 未描画 → 基準解像度)。
+    //   worldCtx = GameView の最後のワールド追従 UI の射影 (null なら追従要素は板に出ない)
+    struct UiBoardInput {
+        bool show = true;
+        int gameW = 0;
+        int gameH = 0;
+        const uilayout::UIWorldContext* worldCtx = nullptr;
+    };
+    void SetUiBoardInput(const UiBoardInput& in) { uiBoardIn_ = in; }
+    // 直近の OnRenderViews で板を描いたか。描いたなら板のキャンバス寸法 (= ワールド寸法)
+    bool UiBoardDrawn() const { return uiBoardDrawn_; }
+    int UiBoardCanvasW() const { return uiBoardCanvasW_; }
+    int UiBoardCanvasH() const { return uiBoardCanvasH_; }
+    // --scene-view-ui: 2D モードにして板全体が収まる位置へカメラを置き、Scene タブを前面に出す。
+    // 人がカメラを触る (ホイール・右/中ボタン・F) までは、毎フレーム板全体が収まる位置へ合わせ直す
+    void ShowUiBoardView();
 
     // ビュー中心をピッキングして選択する (自動テスト用 — --pick-test)。ヒットで true
     bool PickAtCenter(EngineContext& ctx, Selection& selection);
@@ -321,8 +344,20 @@ private:
     int ghostsOmitted_ = 0;
     int ghostsUndrawable_ = 0;
     TilePaletteWindow* tilePalette_ = nullptr; // M94l: 所有は EditorApp
+    // ---- UI 板 (M111) ----
+    // 板用 RT の確保と合成は UiBoardPass。ここは寸法の決定と描く順序だけ持つ
+    UiBoardInput uiBoardIn_;
+    bool uiBoardDrawn_ = false;
+    bool uiBoardUpscaled_ = false;   // 板 RT が 2 倍の最中か (ヒステリシスの状態)
+    int uiBoardCanvasW_ = 0;
+    int uiBoardCanvasH_ = 0;
+    bool uiBoardFit_ = false;        // ShowUiBoardView: 人がカメラを触るまで、板全体が収まる位置へ毎フレーム合わせる
+    int frontTabFrames_ = 0;         // >0 の間、毎フレーム Scene タブを前面へ要求する (ShowUiBoardView)
+    void RenderUiBoard(EngineContext& ctx);
+    UiBoardPass uiBoard_;    // 遅延 Init。ghostMesh_ の後・lines_ の前に合成する
     PickingPass picking_;    // クリック選択 (遅延 Init)
     EditorLinePass lines_;   // グリッド/ワイヤ/アウトライン (遅延 Init)
+    EditorLinePass gridLines_;   // M111: グリッド専用 (UI 板より先に描く)
     GhostMeshPass ghostMesh_; // M72i: 分岐のゴーストの半透明メッシュ (遅延 Init)。線より先に描く
 };
 

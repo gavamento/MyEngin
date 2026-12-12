@@ -29,6 +29,9 @@
 #include "Engine/Engine/Audio/Playback/AudioSourceSystem.h"
 #include "Engine/Engine/Audio/Playback/SoundAsset.h"
 #include "Engine/Engine/Scene/GameObject.h"
+#include "Engine/Engine/UI/UIBoard.h" // M111: UI 板の寸法・far
+#include "Engine/Engine/UI/UILayout.h"
+#include "Engine/Engine/UI/UIRenderer.h"
 #include "Engine/Engine/Animation/Parts.h"
 #include "Engine/Engine/Animation/SkinningSystem.h" // 選択枠・Focus: スキンの今の姿勢 (SampleSkinnedLocals)
 #include "Engine/Renderer/Mesh/SkinBounds.h"        // 同上 (ComputeSkinnedPoseAabb)
@@ -72,6 +75,56 @@ constexpr float kCamZ2d = -50.0f;         // 2D モードのカメラ z (+Z を�
 constexpr int kCamPreviewW = 320;
 constexpr int kCamPreviewH = 180;
 constexpr float kCamPreviewAspect = static_cast<float>(kCamPreviewW) / kCamPreviewH;
+
+// --scene-view-ui が Scene タブを前面へ要求するフレーム数。ドッキングの初期配置 (Game が前面) が
+// 最初の数フレームで確定するので、1 回の要求では上書きされうる
+constexpr int kFrontTabFrames = 8;
+
+// 板の枠線 (白 α 0.35 程度)。0xRRGGBBAA
+constexpr uint32_t kUiBoardFrameRgba = 0xFFFFFF59u;
+
+// World に UIElement が 1 つでもあるか (板を描く条件)
+bool HasUiElements(World& world)
+{
+    bool any = false;
+    const ComponentTypeId req[] = { UIElementComponent::sTypeId };
+    world.ForEachArchetype(req, [&](Archetype& arch) {
+        if (arch.Count() > 0) {
+            any = true;
+        }
+    });
+    return any;
+}
+
+// 板の 1 キャンバス単位が画面で何画素か (板の 4 隅と中心のうち最大。カメラの背面の点は数えない)。
+// 板が全く見えなければ 0。RT を 2 倍にするかの判定だけに使うので、遠近の大小は最大で近似する
+float BoardPixelsPerUnit(const XMFLOAT4X4& view, const XMFLOAT4X4& proj, int rtW, int rtH, int canvasW,
+                         int canvasH)
+{
+    const XMMATRIX viewProj = XMLoadFloat4x4(&view) * XMLoadFloat4x4(&proj);
+    const auto toScreen = [&](float x, float y, XMFLOAT2& out) {
+        const XMVECTOR c = XMVector4Transform(XMVectorSet(x, y, 0.0f, 1.0f), viewProj);
+        const float w = XMVectorGetW(c);
+        if (!(w > kNearZ)) {
+            return false;
+        }
+        out.x = (XMVectorGetX(c) / w * 0.5f + 0.5f) * static_cast<float>(rtW);
+        out.y = (0.5f - XMVectorGetY(c) / w * 0.5f) * static_cast<float>(rtH);
+        return true;
+    };
+    const float cw = static_cast<float>(canvasW);
+    const float ch = static_cast<float>(canvasH);
+    const XMFLOAT2 samples[5] = { { 0.0f, 0.0f }, { cw, 0.0f }, { cw, ch }, { 0.0f, ch }, { cw * 0.5f, ch * 0.5f } };
+    float best = 0.0f;
+    for (const XMFLOAT2& s : samples) {
+        XMFLOAT2 p0, px, py;
+        if (!toScreen(s.x, s.y, p0) || !toScreen(s.x + 1.0f, s.y, px) || !toScreen(s.x, s.y + 1.0f, py)) {
+            continue;
+        }
+        best = std::max(best, std::max(std::hypot(px.x - p0.x, px.y - p0.y), std::hypot(py.x - p0.x, py.y - p0.y)));
+    }
+    return best;
+}
 
 void CamBasis(float pitchDeg, float yawDeg, XMVECTOR& fwd, XMVECTOR& right, XMVECTOR& up)
 {
@@ -203,7 +256,51 @@ void SceneViewWindow::ReleaseGpu()
     previewValid_ = false;
     picking_.Shutdown();
     lines_.Shutdown();
+    gridLines_.Shutdown();
     ghostMesh_.Shutdown();
+    uiBoard_.Shutdown();
+}
+
+void SceneViewWindow::ShowUiBoardView()
+{
+    mode2d = true;
+    uiBoardFit_ = true;
+    frontTabFrames_ = kFrontTabFrames;
+}
+
+// 板用 RT に UI を GameView と同じ引数で描き、シーンビューの RT へ世界の四角形として貼る。
+// RT の寸法は板のキャンバスの 1 倍、画面で 1 キャンバス単位が kUpscalePixelsPerUnit 画素を超えたら 2 倍 (kDownscalePixelsPerUnit 未満で戻す)
+void SceneViewWindow::RenderUiBoard(EngineContext& ctx)
+{
+    if (!uiBoard_.IsReady()) {
+        uiBoard_.Init(*ctx.device, *ctx.shaders);
+    }
+    if (!uiBoard_.IsReady()) {
+        return;
+    }
+    uilayout::CanvasInfo canvas;
+    canvas.w = uiBoardCanvasW_;
+    canvas.h = uiBoardCanvasH_;
+    // 2 倍へは 1.5 超で上げ、1 倍へは 1.3 未満で戻す (間では前回の状態を保つ)
+    const float pxPerUnit = BoardPixelsPerUnit(lastView_, lastProj_, rt_.Width(), rt_.Height(), canvas.w, canvas.h);
+    if (pxPerUnit > uiboard::kUpscalePixelsPerUnit) {
+        uiBoardUpscaled_ = true;
+    } else if (pxPerUnit < uiboard::kDownscalePixelsPerUnit) {
+        uiBoardUpscaled_ = false;
+    }
+    const bool upscale = uiBoardUpscaled_;
+    int boardW = 0;
+    int boardH = 0;
+    uiboard::BoardRtSize(canvas, upscale, boardW, boardH);
+    auto* const boardRtv = uiBoard_.BeginBoard(*ctx.device, boardW, boardH);
+    if (boardRtv == nullptr) {
+        return;
+    }
+    ctx.uiRenderer->Render(ctx.scene->GetWorld(), *ctx.device, *ctx.shaders, *ctx.resources, boardRtv, boardW,
+                           boardH, &ctx.scene->UI(), uiBoardIn_.worldCtx);
+    uiBoard_.EndBoard(*ctx.device);
+    uiBoard_.Composite(*ctx.device, *ctx.shaders, rt_.RTV(), rt_.DSV(), rt_.Width(), rt_.Height(), lastView_,
+                       lastProj_, canvas.w, canvas.h);
 }
 
 void SceneViewWindow::OnRenderViews(EngineContext& ctx, Selection& selection)
@@ -225,28 +322,61 @@ void SceneViewWindow::OnRenderViews(EngineContext& ctx, Selection& selection)
     }
 
     SyncMode2d();
+
+    // ---- M111: UI 板を描くか。描くフレームだけ far を延ばす (板は 1 キャンバス単位 = 1 ワールド単位で
+    //   1920 単位あり、kFarZ のままでは斜めから見ると切れる)。描かないフレームは今と同じ定数 ----
+    uiBoardDrawn_ = false;
+    uilayout::CanvasInfo boardCanvas;
+    if (uiBoardIn_.show && ctx.uiRenderer != nullptr && ctx.uiRenderer->IsReady() && HasUiElements(ctx.scene->GetWorld())) {
+        boardCanvas = uiboard::BoardCanvas(uiBoardIn_.gameW, uiBoardIn_.gameH);
+        uiBoardDrawn_ = true; // 実際に貼れたかは RenderUiBoard (失敗しても far は延ばしたまま = 害はない)
+        uiBoardCanvasW_ = boardCanvas.w;
+        uiBoardCanvasH_ = boardCanvas.h;
+    }
+    const float aspect =
+        (rt_.Height() > 0) ? static_cast<float>(rt_.Width()) / static_cast<float>(rt_.Height()) : 1.0f;
+    if (!mode2d) {
+        uiBoardFit_ = false;
+    }
+    if (uiBoardDrawn_ && uiBoardFit_) {
+        // 板全体が余白つきで収まる半高と中心 (ShowUiBoardView)。ドックの配置が落ち着くまで画面の縦横比が
+        // 変わるので、人がカメラを触るまで毎フレーム合わせ直す。上端はツールバーが重なるので少し下げる
+        constexpr float kFitMargin = 1.2f;
+        constexpr float kToolbarShift = 0.04f; // 画面の高さに対する、板を下へずらす割合
+        const float halfH = 0.5f * static_cast<float>(boardCanvas.h);
+        const float halfW = 0.5f * static_cast<float>(boardCanvas.w);
+        orthoSize2d_ = std::clamp(kFitMargin * std::max(halfH, halfW / aspect), kMinOrthoSize2d, kMaxOrthoSize2d);
+        camPos_.x = halfW;
+        camPos_.y = halfH + kToolbarShift * 2.0f * orthoSize2d_;
+    }
     const XMMATRIX camWorld =
         XMMatrixRotationRollPitchYaw(camPitch_ * kDeg2Rad, camYaw_ * kDeg2Rad, 0.0f)
         * XMMatrixTranslation(camPos_.x, camPos_.y, camPos_.z);
+    float farZ = kFarZ;
+    if (uiBoardDrawn_) {
+        XMVECTOR fwdV, rightV, upV;
+        CamBasis(camPitch_, camYaw_, fwdV, rightV, upV);
+        XMFLOAT3 fwd;
+        XMStoreFloat3(&fwd, fwdV);
+        farZ = uiboard::BoardFarZ(camPos_, fwd, ViewIsOrtho(), boardCanvas.w, boardCanvas.h, kFarZ);
+    }
 
     CameraOverride cam;
     XMStoreFloat4x4(&cam.view, XMMatrixInverse(nullptr, camWorld));
     cam.position = camPos_;
     cam.fovYDeg = kEditorFovDeg;
     cam.nearZ = kNearZ; // 下の lastProj_ と同じ定数から引く (既定値への暗黙依存を切る)
-    cam.farZ = kFarZ;
+    cam.farZ = farZ;
     cam.debugViewMode = viewMode_; // M40b: Lit/Unlit/Wireframe (SceneView のみ)
 
     // ギズモがレンダ画像とピクセル一致するよう、描画と同じ view/proj を保存する
     lastView_ = cam.view;
-    const float aspect =
-        (rt_.Height() > 0) ? static_cast<float>(rt_.Width()) / static_cast<float>(rt_.Height()) : 1.0f;
     const XMMATRIX proj = mode2d
-        ? XMMatrixOrthographicLH(2.0f * orthoSize2d_ * aspect, 2.0f * orthoSize2d_, kNearZ, kFarZ)
+        ? XMMatrixOrthographicLH(2.0f * orthoSize2d_ * aspect, 2.0f * orthoSize2d_, kNearZ, farZ)
         : orthographic_
         ? XMMatrixOrthographicLH(static_cast<float>(rt_.Width()) * 0.02f,
-                                 static_cast<float>(rt_.Height()) * 0.02f, kNearZ, kFarZ)
-        : XMMatrixPerspectiveFovLH(XMConvertToRadians(kEditorFovDeg), aspect, kNearZ, kFarZ);
+                                 static_cast<float>(rt_.Height()) * 0.02f, kNearZ, farZ)
+        : XMMatrixPerspectiveFovLH(XMConvertToRadians(kEditorFovDeg), aspect, kNearZ, farZ);
     XMStoreFloat4x4(&lastProj_, proj);
     // M55b: 射影の組み立てはここ 1 箇所で行い、描画側 (RenderSystem) には組み直させない。
     // 描画側が fovYDeg から透視を組み直すと、Ortho トグルがオーバーレイ/ギズモ/ピッキングに
@@ -274,15 +404,27 @@ void SceneViewWindow::OnRenderViews(EngineContext& ctx, Selection& selection)
     if (!lines_.IsReady()) {
         lines_.Init(*ctx.device, *ctx.shaders);
     }
+    if (!gridLines_.IsReady()) {
+        gridLines_.Init(*ctx.device, *ctx.shaders);
+    }
     if (!ghostMesh_.IsReady()) {
         ghostMesh_.Init(*ctx.device, *ctx.shaders);
     }
     lines_.Begin();
+    gridLines_.Begin();
     ghostMesh_.Begin();
     BuildOverlays(ctx, selection);
     // M72i: ゴーストのメッシュは線より先 (半透明の上にワイヤとトレイルが乗る)
     ghostMesh_.Render(*ctx.device, *ctx.shaders, rt_.RTV(), rt_.DSV(), rt_.Width(), rt_.Height(),
                       lastView_, lastProj_);
+    // M111: グリッドは板より先 (板の不透明な部分でグリッドが透けないように)。
+    gridLines_.Render(*ctx.device, *ctx.shaders, rt_.RTV(), rt_.DSV(), rt_.Width(), rt_.Height(),
+                      lastView_, lastProj_);
+    // M111: UI 板は線より先。深度を書かないので、板の奥の物の線も深度テストを通る。
+    // 選択アウトライン・ギズモ (最前面の線) と板の外枠は、板の上に乗るよう後から描く
+    if (uiBoardDrawn_) {
+        RenderUiBoard(ctx);
+    }
     lines_.Render(*ctx.device, *ctx.shaders, rt_.RTV(), rt_.DSV(), rt_.Width(), rt_.Height(),
                   lastView_, lastProj_);
 
@@ -530,10 +672,21 @@ void SceneViewWindow::BuildOverlays(EngineContext& ctx, Selection& selection)
         const float spacing = std::pow(10.0f, std::floor(std::log10(orthoSize2d_ * 0.2f)));
         const float aspect = (desiredH_ > 0) ? static_cast<float>(desiredW_) / static_cast<float>(desiredH_) : 1.0f;
         const float halfW = orthoSize2d_ * aspect;
-        lines_.AddGridXY(camPos_.x - halfW, camPos_.x + halfW, camPos_.y - orthoSize2d_,
+        gridLines_.AddGridXY(camPos_.x - halfW, camPos_.x + halfW, camPos_.y - orthoSize2d_,
                          camPos_.y + orthoSize2d_, spacing, 0x5A5A64FFu, 0xC04848FFu, 0x48C048FFu);
     } else if (showGrid_) {
-        lines_.AddGrid(20, 1.0f, 0x5A5A64FFu, 0xC04848FFu, 0x4868C0FFu);
+        gridLines_.AddGrid(20, 1.0f, 0x5A5A64FFu, 0xC04848FFu, 0x4868C0FFu);
+    }
+
+    if (uiBoardDrawn_) {
+        // UI 板の外枠 (既定キャンバスの 4 辺)。Canvas を持つ要素の矩形は全部この板に重なるので描かない
+        const float w = static_cast<float>(uiBoardCanvasW_);
+        const float h = static_cast<float>(uiBoardCanvasH_);
+        const XMFLOAT3 c[4] = { uiboard::CanvasToWorld(0.0f, 0.0f, uiBoardCanvasH_), uiboard::CanvasToWorld(w, 0.0f, uiBoardCanvasH_),
+                                uiboard::CanvasToWorld(w, h, uiBoardCanvasH_), uiboard::CanvasToWorld(0.0f, h, uiBoardCanvasH_) };
+        for (int i = 0; i < 4; ++i) {
+            lines_.AddLine(c[i], c[(i + 1) % 4], kUiBoardFrameRgba);
+        }
     }
 
     if (showGizmos_) {
@@ -1893,6 +2046,14 @@ void SceneViewWindow::DrawToolbar(EditorSettings& settings)
     ImGui::SameLine();
     ImGui::Checkbox(Tr(StrId::SceneView_Ghosts), &showGhosts_); // M72e
     ImGui::SameLine();
+    // M111: UI 板の表示。個人の見え方の好みなので保存する (シーンには書かない)
+    if (ImGui::Checkbox(Tr(StrId::SceneView_Ui), &settings.sceneViewShowUi)) {
+        settings.Save();
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", Tr(StrId::SceneView_UiTip));
+    }
+    ImGui::SameLine();
     // 物理デバッグ可視化 (M59e)。**Play 中しか線は出ない** — 積むのは tick 側なので
     // (編集中は物理が走らず接触も速度も無い)。有効中はトグル色で気付けるようにする
     {
@@ -2848,6 +3009,12 @@ void SceneViewWindow::HandleCamera(EngineContext& ctx, Selection& selection, Und
 {
     const ImGuiIO& io = ImGui::GetIO();
 
+    // --scene-view-ui の板に合わせた位置どりは、人がカメラを触ったら手放す
+    if (uiBoardFit_ && (io.MouseWheel != 0.0f || ImGui::IsMouseDown(ImGuiMouseButton_Right)
+                        || ImGui::IsMouseDown(ImGuiMouseButton_Middle) || ImGui::IsKeyPressed(ImGuiKey_F, false))) {
+        uiBoardFit_ = false;
+    }
+
     // F: 選択をフレーミング
     if (ImGui::IsKeyPressed(ImGuiKey_F, false)) {
         FocusOnSelection(ctx, selection);
@@ -3380,6 +3547,10 @@ void SceneViewWindow::OnImGui(EngineContext& ctx, Selection& selection, UndoStac
     if (!open) {
         closeGizmo();
         return;
+    }
+    if (frontTabFrames_ > 0) {
+        --frontTabFrames_;
+        ImGui::SetNextWindowFocus(); // --scene-view-ui: Game が既定で前面のドック束から Scene タブを選ぶ
     }
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     const bool visible = ImGui::Begin(Tr(StrId::Win_Scene), &open);

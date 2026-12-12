@@ -13,6 +13,7 @@
 #include "Engine/Core/Diagnostics/Log.h"
 #include "Engine/Core/Ecs/World.h"
 #include "Engine/Engine/Scene/TransformSystem.h" // ワールド追従 UI の検証 (WorldMatrix 生成)
+#include "Engine/Engine/UI/UIBoard.h"           // M111
 #include "Engine/Engine/UI/UIGeometry.h"
 #include "Engine/Engine/UI/UIInteraction.h"
 #include "Engine/Engine/UI/UILayout.h"
@@ -2493,6 +2494,70 @@ bool RunUISelfTest()
                       && a.charCount == 0 && idle.mouseButtons == 0,
                   "widgets: the --ui-demo input script is a pure function of the tick");
         }
+    }
+
+    // M111: シーンビューの UI 板 (UIBoard.h) の純関数。座標変換・RT 寸法・far
+    {
+        const uilayout::CanvasDesc& refDesc = uilayout::DefaultCanvasDesc();
+
+        // UI 座標 (左上原点) ⇔ ワールド (左下原点)。左下の角 = ワールド原点、右上の角 = (canvasW, canvasH)
+        const int cw = 1920;
+        const int ch = 1440;
+        const DirectX::XMFLOAT3 bl = uiboard::CanvasToWorld(0.0f, static_cast<float>(ch), ch);
+        const DirectX::XMFLOAT3 tr = uiboard::CanvasToWorld(static_cast<float>(cw), 0.0f, ch);
+        check(bl.x == 0.0f && bl.y == 0.0f && bl.z == 0.0f && tr.x == static_cast<float>(cw)
+                  && tr.y == static_cast<float>(ch) && tr.z == 0.0f,
+              "board: UI (0, canvasH) is the world origin and UI (canvasW, 0) is (canvasW, canvasH, 0)");
+        float backX = 0.0f;
+        float backY = 0.0f;
+        const DirectX::XMFLOAT3 mid = uiboard::CanvasToWorld(300.5f, 200.25f, ch);
+        uiboard::WorldToCanvas(mid.x, mid.y, ch, backX, backY);
+        check(backX == 300.5f && backY == 200.25f, "board: WorldToCanvas inverts CanvasToWorld");
+
+        // キャンバス寸法: GameView 未描画 (0) は基準解像度、描画済みはその縦横比
+        const uilayout::CanvasInfo none = uiboard::BoardCanvas(0, 0);
+        check(none.w == refDesc.referenceW && none.h == refDesc.referenceH,
+              "board: no Game view yet -> reference resolution canvas");
+        if (refDesc.referenceW == 1920 && refDesc.referenceH == 1080) {
+            const uilayout::CanvasInfo wide = uiboard::BoardCanvas(1600, 900);
+            const uilayout::CanvasInfo fourThree = uiboard::BoardCanvas(1440, 1080);
+            const uilayout::CanvasInfo extreme = uiboard::BoardCanvas(2000, 100);
+            check(wide.w == 1920 && wide.h == 1080, "board: 16:9 Game view -> 1920x1080 canvas");
+            check(fourThree.w == 1920 && fourThree.h == 1440, "board: 4:3 Game view -> 1920x1440 canvas (Expand)");
+            check(extreme.w == 1920 && extreme.h == 1080, "board: an extreme aspect that would exceed the RT limit -> reference canvas");
+        }
+
+        // 板用 RT: 1 倍 / 2 倍の RT の CanvasSize が板のキャンバスと一致する (UIRenderer が同じキャンバスで描く)
+        const int gameSizes[][2] = { { 1600, 900 }, { 1440, 1080 }, { 1000, 777 }, { 900, 900 },
+                                     { 2520, 1080 }, { 600, 1000 }, { 3440, 1440 } };
+        bool rtMatches = true;
+        bool rtWithinLimit = true;
+        for (const auto& g : gameSizes) {
+            const uilayout::CanvasInfo canvas = uiboard::BoardCanvas(g[0], g[1]);
+            for (int up = 0; up < 2; ++up) {
+                int rw = 0;
+                int rh = 0;
+                uiboard::BoardRtSize(canvas, up != 0, rw, rh);
+                const uilayout::CanvasInfo back = uilayout::CanvasSize(rw, rh);
+                rtMatches = rtMatches && back.w == canvas.w && back.h == canvas.h;
+                rtWithinLimit = rtWithinLimit && std::max(rw, rh) <= uiboard::kMaxRtSide;
+            }
+        }
+        check(rtMatches, "board: CanvasSize(board RT) equals the board canvas for 1x and 2x RTs");
+        check(rtWithinLimit, "board: the board RT long side stays within the limit (a 2x RT falls back to 1x)");
+
+        // far: 板を描かないフレームは baseFar のまま (呼ばない) / 描くフレームだけ延びる / 2D の正面は延びない
+        const DirectX::XMFLOAT3 fwd = { 0.0f, 0.0f, 1.0f };
+        const float far3d = uiboard::BoardFarZ({ 960.0f, 540.0f, -940.0f }, fwd, false, 1920, 1080, 1000.0f);
+        const float oblique = uiboard::BoardFarZ({ -800.0f, 300.0f, -800.0f }, fwd, false, 1920, 1080, 1000.0f);
+        const float far2d = uiboard::BoardFarZ({ 960.0f, 540.0f, -50.0f }, fwd, true, 1920, 1080, 1000.0f);
+        const float near3d = uiboard::BoardFarZ({ 0.0f, 0.0f, -5.0f }, fwd, false, 100, 100, 1000.0f);
+        // 斜めのカメラ (-800, 300, -800) から最遠の角 (1920, 1080, 0) までの距離 × 1.05
+        const float expectedOblique = std::sqrt(2720.0f * 2720.0f + 780.0f * 780.0f + 800.0f * 800.0f) * uiboard::kFarMargin;
+        check(far3d > 1000.0f && oblique > far3d && std::fabs(oblique - expectedOblique) < 0.5f,
+              "board: perspective far extends to the farthest corner x 1.05");
+        check(far2d == 1000.0f && near3d == 1000.0f,
+              "board: the 2D front view and a board that fits within the base far keep the base far");
     }
 
     // M75g: スクロールとドロップダウンは別ファイル (この関数が長くなりすぎたため)。失敗は 1 件として数える

@@ -94,6 +94,7 @@ public:
     float perfRate = 0.0f;         // --perf-rate N (>0 でデモエミッタの放出数を上書き — 性能計測用)
     int perfMax = 0;               // --perf-max N
     bool startDeferred = false;    // --deferred (起動時から Deferred パス — 検証用)
+    bool sceneViewUi = false;      // --scene-view-ui (M111: Scene タブを前面・2D モード・UI 板の全体が収まる位置)
     bool openAnimPreview = false;  // --anim-preview NAME (M89n: NAME を選んでプレビュー窓を開く)
     int32_t animPreviewTick = -1;  // --anim-preview-tick N (M89n: 再生を止めてこの tick を表示。-1 = 再生)
     std::string selectName;        // --select NAME (起動時に名前でエンティティを選択 — ギズモ検証用)

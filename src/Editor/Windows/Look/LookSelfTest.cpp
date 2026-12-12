@@ -435,6 +435,15 @@ bool RunLookSelfTest()
         EditorSettings oldFile;
         oldFile.Load(settingsDir.wstring());
         check(!oldFile.lookInSceneView && oldFile.snapScale == 0.25f, "settings: an older file without the key keeps the default off");
+
+        // M111: シーンビューの UI 板の表示 (既定 ON。OFF にしたら保存して次の起動でも OFF)
+        check(oldFile.sceneViewShowUi, "settings: an older file without sceneViewShowUi keeps the board shown");
+        oldFile.sceneViewShowUi = false;
+        oldFile.Save();
+        EditorSettings boardOff;
+        boardOff.Load(settingsDir.wstring());
+        check(!boardOff.sceneViewShowUi && boardOff.snapScale == 0.25f,
+              "settings: sceneViewShowUi = off survives a save / load round trip");
     }
 
     // ============ 9b) 対象カメラの切替・消失で、変更のある試しを黙って捨てない ============

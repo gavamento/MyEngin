@@ -398,6 +398,7 @@
     <ClCompile Include="..\src\Engine\Renderer\Passes\SsrPass.cpp" />
     <ClCompile Include="..\src\Engine\Renderer\Passes\TaaPass.cpp" />
     <ClCompile Include="..\src\Engine\Renderer\Passes\TerrainPass.cpp" />
+    <ClCompile Include="..\src\Engine\Renderer\Passes\UiBoardPass.cpp" />
     <ClCompile Include="..\src\Engine\Renderer\Passes\WaterPass.cpp" />
     <ClCompile Include="..\src\Engine\Renderer\Passes\WaterSurfaceSelfTest.cpp" />
     <ClCompile Include="..\src\Engine\Renderer\Pipeline\DeferredPath.cpp" />
@@ -748,6 +749,7 @@
     <ClInclude Include="..\src\Engine\Engine\Tilemap\TilemapSelfTest.h" />
     <ClInclude Include="..\src\Engine\Engine\Tilemap\TilemapSystem.h" />
     <ClInclude Include="..\src\Engine\Engine\UI\FontSelfTest.h" />
+    <ClInclude Include="..\src\Engine\Engine\UI\UIBoard.h" />
     <ClInclude Include="..\src\Engine\Engine\UI\UIFontMetricsCook.h" />
     <ClInclude Include="..\src\Engine\Engine\UI\UIGeometry.h" />
     <ClInclude Include="..\src\Engine\Engine\UI\UIInteraction.h" />
@@ -834,6 +836,7 @@
     <ClInclude Include="..\src\Engine\Renderer\Passes\SsrPass.h" />
     <ClInclude Include="..\src\Engine\Renderer\Passes\TaaPass.h" />
     <ClInclude Include="..\src\Engine\Renderer\Passes\TerrainPass.h" />
+    <ClInclude Include="..\src\Engine\Renderer\Passes\UiBoardPass.h" />
     <ClInclude Include="..\src\Engine\Renderer\Passes\WaterPass.h" />
     <ClInclude Include="..\src\Engine\Renderer\Passes\WaterSurfaceSelfTest.h" />
     <ClInclude Include="..\src\Engine\Renderer\Pipeline\DeferredPath.h" />

@@ -78,6 +78,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     bool autoPlay = false;
     bool openTimeline = false; // M72c
     bool openAnimPreview = false; // M89n
+    bool sceneViewUi = false;     // --scene-view-ui (M111)
     int32_t animPreviewTick = -1; // M89n
     float perfRate = 0.0f;
     const mye::ShowcaseDef* showcase = nullptr; // --*-demo (ShowcaseScenes.h。複数なら表の上の行)
@@ -152,6 +153,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
             // (C1061) に達しているので、--cook-font-metrics と同じく連鎖の**手前**で拾って
             // continue する (else-if を増やさない)
             // --anim-preview NAME / --anim-preview-tick N (M89n): NAME を選んで骨アニメのプレビュー窓を開く。連鎖の手前で拾う
+            // --scene-view-ui (M111): Scene タブを前面・2D モードで UI 板の全体を収める。連鎖の手前で拾う
+            if (arg == L"--scene-view-ui") {
+                sceneViewUi = true;
+                continue;
+            }
             if (arg == L"--anim-preview" && i + 1 < argc) {
                 openAnimPreview = true;
                 selectName = mye::WideToUtf8(argv[++i]);
@@ -636,6 +642,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     app.autoPlay = autoPlay;
     app.openTimeline = openTimeline;
     app.openAnimPreview = openAnimPreview;
+    app.sceneViewUi = sceneViewUi;
     app.animPreviewTick = animPreviewTick;
     app.openNet = config.netRole != 0;
     app.serverClient = config.netRole == mye::EngineConfig::kNetRoleClient;

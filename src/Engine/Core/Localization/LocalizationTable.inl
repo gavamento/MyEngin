@@ -767,6 +767,9 @@ MYE_STR(SceneView_Mode2DTip,  "2D mode: orthographic XY front view. Wheel = zoom
 MYE_STR(SceneView_Grid,       "Grid",       "グリッド")
 MYE_STR(SceneView_Gizmos,     "Gizmos",     "ギズモ")
 MYE_STR(SceneView_Ghosts,     "Ghosts",     "ゴースト")
+MYE_STR(SceneView_Ui,         "UI",         "UI")
+MYE_STR(SceneView_UiTip,      "Shows the in-game UI as a board in the XY plane (bottom-left = world origin, 1 canvas unit = 1 world unit). The board's aspect follows the Game view.",
+                              "ゲーム内 UI を XY 平面の板として表示します (左下 = ワールド原点、1 キャンバス単位 = 1 ワールド単位)。板の縦横比は Game ビューに合わせます。")
 MYE_STR(SceneView_Lit,        "Lit",        "陰影あり")
 MYE_STR(SceneView_Unlit,      "Unlit",      "陰影なし")
 MYE_STR(SceneView_Wire,       "Wire",       "ワイヤー")

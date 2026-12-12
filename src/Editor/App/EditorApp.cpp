@@ -259,6 +259,9 @@ void EditorApp::OnStart(EngineContext& ctx)
     if (openTimeline) {
         timeline_.open = true; // プローブの分岐レーンを --screenshot で撮れるように (M72c)
     }
+    if (sceneViewUi) {
+        sceneView_.ShowUiBoardView(); // 2D・板全体・Scene タブ前面 (--ui-demo と併用して UI 板を撮る)
+    }
     if (openAnimPreview) {
         animPreview_.open = true; // 選択は --anim-preview の NAME を selectName として上で済んでいる
         if (animPreviewTick >= 0) {
@@ -598,6 +601,15 @@ void EditorApp::OnRenderViews(EngineContext& ctx)
         } else {
             ctx.renderSystem->waterPreviewSeconds = 0.0f;
         }
+    }
+    {
+        // M111: シーンビューの UI 板。キャンバスの縦横比は GameView が最後に描いた RT に合わせる
+        // (このフレームの GameView はこの後に描くので 1 フレーム遅れる)
+        SceneViewWindow::UiBoardInput boardIn;
+        boardIn.show = settings_.sceneViewShowUi;
+        boardIn.worldCtx = gameView_.LastUiWorldContext();
+        gameView_.LastRenderSize(boardIn.gameW, boardIn.gameH);
+        sceneView_.SetUiBoardInput(boardIn);
     }
     if (actorEdit_) {
         // ミニシーン編集モード (M48k): SceneView だけアセットのミニシーンを描く。

@@ -1377,6 +1377,9 @@
     <ClCompile Include="..\src\Engine\Renderer\Passes\TerrainPass.cpp">
       <Filter>Renderer\Passes</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\Engine\Renderer\Passes\UiBoardPass.cpp">
+      <Filter>Renderer\Passes</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\Engine\Renderer\Passes\WaterPass.cpp">
       <Filter>Renderer\Passes</Filter>
     </ClCompile>
@@ -2427,6 +2430,9 @@
     <ClInclude Include="..\src\Engine\Engine\UI\FontSelfTest.h">
       <Filter>Engine\UI</Filter>
     </ClInclude>
+    <ClInclude Include="..\src\Engine\Engine\UI\UIBoard.h">
+      <Filter>Engine\UI</Filter>
+    </ClInclude>
     <ClInclude Include="..\src\Engine\Engine\UI\UIFontMetricsCook.h">
       <Filter>Engine\UI</Filter>
     </ClInclude>
@@ -2683,6 +2689,9 @@
       <Filter>Renderer\Passes</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Renderer\Passes\TerrainPass.h">
+      <Filter>Renderer\Passes</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Engine\Renderer\Passes\UiBoardPass.h">
       <Filter>Renderer\Passes</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Renderer\Passes\WaterPass.h">

@@ -57,6 +57,16 @@ public:
     // 直近の OnImGui で描いたゲーム画像の矩形 (メインウィンドウのクライアント px、2026-09-14)。
     // IEngineApp::GameMouseArea の中身。見えていない (閉じた / タブの裏) ときは w = h = 0
     InputRect GameArea() const { return gameArea_; }
+    // 最後に描いたゲーム画像 (RT) の寸法。シーンビューの UI 板がキャンバスの縦横比を揃えるのに使う。
+    // 一度も描いていない (デバイス復旧で手放した後を含む) と false
+    bool LastRenderSize(int& outW, int& outH) const
+    {
+        outW = rt_.Width();
+        outH = rt_.Height();
+        return rt_.IsValid();
+    }
+    // 最後に描いたフレームのワールド追従 UI の射影 (UI 板が GameView と同じ位置へ載せる)。描いていなければ null
+    const uilayout::UIWorldContext* LastUiWorldContext() const { return uiWcValid_ ? &uiWc_ : nullptr; }
 
 private:
     InputRect gameArea_;
