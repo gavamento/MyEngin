@@ -56,6 +56,17 @@ struct EditorSettings {
     bool sceneViewShowUi = true;
     // 板の上へ UI のフォーカス移動 (上下左右の行き先) を矢印で出す。Inspector の Selectable とシーンビューのツールバーが同じ値を切り替える
     bool uiNavVisualize = false;
+    // ---- Game ビューの解像度 (M111) ----
+    // 選択中のプリセット。組み込みは "free" / "ratio:16:9" / "res:1920x1080"、ユーザー定義は "user:<名前>"。
+    // 見つからない id は Free として扱う (ユーザー定義を消した後など)
+    std::string gameViewPreset = "free";
+    struct GameViewUserPreset {
+        std::string name;
+        bool fixedResolution = false; // false = 比率 (w:h)、true = 固定解像度 (w x h)
+        int w = 16;
+        int h = 9;
+    };
+    std::vector<GameViewUserPreset> gameViewUserPresets;
     // 手触りモニタの調整欄へ留めたフィールド。Inspector の欄を右クリックして足す。どの値を手元で触りたいかは
     // 人ごとなのでここ。scene はシーン (または編集中のアクター) のパス、fileId はその中のエンティティ。
     // 名前で持つのは、GameLogic.dll の再ビルドで TypeId やフィールドの並びが変わっても留めたままにするため

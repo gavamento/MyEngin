@@ -53,6 +53,133 @@ InputRect GameMouseAreaFor(const InputRect& imageRect, bool compare, bool divide
     return imageRect;
 }
 
+namespace {
+
+GameViewPreset MakeBuiltin(GameViewPresetKind kind, int w, int h)
+{
+    GameViewPreset preset;
+    preset.kind = kind;
+    preset.w = w;
+    preset.h = h;
+    char buf[48];
+    snprintf(buf, sizeof(buf), kind == GameViewPresetKind::Ratio ? "ratio:%d:%d" : "res:%dx%d", w, h);
+    preset.id = buf;
+    return preset;
+}
+
+// コンボに出す名前。比率は "16:9"、固定は "1920x1080"、縦持ちには注記を付ける
+std::string PresetLabel(const GameViewPreset& preset)
+{
+    if (preset.kind == GameViewPresetKind::Free) {
+        return Tr(StrId::GameView_ResFree);
+    }
+    if (preset.user) {
+        return preset.id.substr(5); // "user:" の後ろ = 名前
+    }
+    char buf[96];
+    snprintf(buf, sizeof(buf), preset.kind == GameViewPresetKind::Ratio ? "%d:%d" : "%dx%d", preset.w, preset.h);
+    std::string label = buf;
+    if (preset.h > preset.w) {
+        label += " ";
+        label += Tr(StrId::GameView_ResPortrait);
+    }
+    return label;
+}
+
+} // namespace
+
+const std::vector<GameViewPreset>& GameViewBuiltinPresets()
+{
+    static const std::vector<GameViewPreset> kPresets = {
+        MakeBuiltin(GameViewPresetKind::Ratio, 16, 9),     MakeBuiltin(GameViewPresetKind::Ratio, 16, 10),
+        MakeBuiltin(GameViewPresetKind::Ratio, 4, 3),      MakeBuiltin(GameViewPresetKind::Ratio, 1, 1),
+        MakeBuiltin(GameViewPresetKind::Ratio, 21, 9),     MakeBuiltin(GameViewPresetKind::Ratio, 9, 16),
+        MakeBuiltin(GameViewPresetKind::Fixed, 1280, 720), MakeBuiltin(GameViewPresetKind::Fixed, 1920, 1080),
+        MakeBuiltin(GameViewPresetKind::Fixed, 2560, 1440), MakeBuiltin(GameViewPresetKind::Fixed, 3840, 2160),
+        MakeBuiltin(GameViewPresetKind::Fixed, 2560, 1080), MakeBuiltin(GameViewPresetKind::Fixed, 1080, 1920),
+        MakeBuiltin(GameViewPresetKind::Fixed, 1170, 2532),
+    };
+    return kPresets;
+}
+
+GameViewPreset GameViewFreePreset()
+{
+    GameViewPreset preset;
+    preset.id = "free";
+    return preset;
+}
+
+GameViewPreset GameViewUserPresetToPreset(const EditorSettings::GameViewUserPreset& user)
+{
+    GameViewPreset preset;
+    preset.id = "user:" + user.name;
+    preset.kind = user.fixedResolution ? GameViewPresetKind::Fixed : GameViewPresetKind::Ratio;
+    preset.w = user.w;
+    preset.h = user.h;
+    preset.user = true;
+    return preset;
+}
+
+GameViewPreset ResolveGameViewPreset(const EditorSettings& settings, const std::string& id)
+{
+    for (const GameViewPreset& preset : GameViewBuiltinPresets()) {
+        if (preset.id == id) {
+            return preset;
+        }
+    }
+    for (const EditorSettings::GameViewUserPreset& user : settings.gameViewUserPresets) {
+        GameViewPreset preset = GameViewUserPresetToPreset(user);
+        if (preset.id == id) {
+            return preset;
+        }
+    }
+    return GameViewFreePreset();
+}
+
+bool CanAddGameViewUserPreset(const EditorSettings& settings, const std::string& name, int w, int h)
+{
+    if (name.empty() || w < 1 || w > kGameViewMaxDimension || h < 1 || h > kGameViewMaxDimension) {
+        return false;
+    }
+    for (const EditorSettings::GameViewUserPreset& user : settings.gameViewUserPresets) {
+        if (user.name == name) {
+            return false;
+        }
+    }
+    return true;
+}
+
+GameViewLayout ComputeGameViewLayout(const GameViewPreset& preset, float availW, float availH)
+{
+    GameViewLayout layout;
+    layout.imageW = availW;
+    layout.imageH = availH;
+    if (preset.kind == GameViewPresetKind::Fixed && preset.w > 0 && preset.h > 0) {
+        // 拡大はしない: パネルより小さければ等倍、大きければ縦横比を保って収める。
+        // 表示寸法は整数画素へ切り捨てる (GameArea が整数なので、描く矩形とマウスの矩形を一致させる)
+        const float fitX = availW / static_cast<float>(preset.w);
+        const float fitY = availH / static_cast<float>(preset.h);
+        const float shrink = std::clamp((std::min)(fitX, fitY), 0.0f, 1.0f);
+        layout.shrink = shrink;
+        layout.imageW = shrink >= 1.0f ? static_cast<float>(preset.w) : std::floor(static_cast<float>(preset.w) * shrink);
+        layout.imageH = shrink >= 1.0f ? static_cast<float>(preset.h) : std::floor(static_cast<float>(preset.h) * shrink);
+        layout.renderW = preset.w;
+        layout.renderH = preset.h;
+        return layout;
+    }
+    if (preset.kind == GameViewPresetKind::Ratio && preset.w > 0 && preset.h > 0 && availW > 1 && availH > 1) {
+        const float ratio = static_cast<float>(preset.w) / static_cast<float>(preset.h);
+        if (availW / availH > ratio) {
+            layout.imageW = availH * ratio; // 横に余白
+        } else {
+            layout.imageH = availW / ratio; // 縦に余白
+        }
+    }
+    layout.renderW = static_cast<int>((std::max)(layout.imageW, 16.0f));
+    layout.renderH = static_cast<int>((std::max)(layout.imageH, 16.0f));
+    return layout;
+}
+
 void GameViewWindow::OnRenderViews(EngineContext& ctx)
 {
     // 見えていない (閉じた / タブの裏) なら描かない。SceneView と同じ規則
@@ -137,37 +264,141 @@ void GameViewWindow::OnImGui(EngineContext& ctx, const Selection& selection)
     shownLastFrame_ = true;
 
     // ---- ツールバー (アスペクト比 / 統計オーバーレイ) ----
-    static const char* kAspects[] = { "Free", "16:9", "4:3", "1:1" };
-    ImGui::SetNextItemWidth(90);
-    ImGui::Combo("##aspect", &aspectMode_, kAspects, IM_ARRAYSIZE(kAspects));
+    // settings_ が無い (テストなど) ときは Free のまま。選択を変えたら保存する
+    EditorSettings fallbackSettings;
+    EditorSettings& settings = settings_ ? *settings_ : fallbackSettings;
+    const GameViewPreset preset = ResolveGameViewPreset(settings, settings.gameViewPreset);
+    bool openAddPopup = false;
+    ImGui::SetNextItemWidth(150);
+    if (ImGui::BeginCombo("##aspect", PresetLabel(preset).c_str(), ImGuiComboFlags_HeightLargest)) {
+        const auto selectable = [&](const GameViewPreset& item) {
+            if (ImGui::Selectable(PresetLabel(item).c_str(), item.id == preset.id)) {
+                settings.gameViewPreset = item.id;
+                if (settings_) {
+                    settings_->Save();
+                }
+            }
+        };
+        selectable(GameViewFreePreset());
+        ImGui::SeparatorText(Tr(StrId::GameView_ResRatios));
+        for (const GameViewPreset& item : GameViewBuiltinPresets()) {
+            if (item.kind == GameViewPresetKind::Ratio) {
+                selectable(item);
+            }
+        }
+        ImGui::SeparatorText(Tr(StrId::GameView_ResFixed));
+        for (const GameViewPreset& item : GameViewBuiltinPresets()) {
+            if (item.kind == GameViewPresetKind::Fixed) {
+                selectable(item);
+            }
+        }
+        ImGui::SeparatorText(Tr(StrId::GameView_ResUser));
+        for (const EditorSettings::GameViewUserPreset& user : settings.gameViewUserPresets) {
+            GameViewPreset item = GameViewUserPresetToPreset(user);
+            ImGui::PushID(item.id.c_str());
+            // 名前の後ろへ寸法を添える (種類は区切りではなく見た目で分からないため)
+            char dims[48];
+            snprintf(dims, sizeof(dims), item.kind == GameViewPresetKind::Ratio ? "  (%d:%d)" : "  (%dx%d)", item.w, item.h);
+            if (ImGui::Selectable((user.name + dims).c_str(), item.id == preset.id)) {
+                settings.gameViewPreset = item.id;
+                if (settings_) {
+                    settings_->Save();
+                }
+            }
+            ImGui::PopID();
+        }
+        if (settings_ && ImGui::Selectable(Tr(StrId::GameView_ResAdd))) {
+            openAddPopup = true; // OpenPopup はコンボを閉じた後 (コンボのポップアップの子になると一緒に閉じる)
+        }
+        ImGui::EndCombo();
+    }
+    if (openAddPopup) {
+        addName_[0] = '\0';
+        ImGui::OpenPopup("##gameViewAddRes");
+    }
+    if (preset.user && settings_) {
+        ImGui::SameLine();
+        if (ImGui::Button(Tr(StrId::Common_Delete))) {
+            auto& list = settings_->gameViewUserPresets;
+            list.erase(std::remove_if(list.begin(), list.end(),
+                                      [&](const EditorSettings::GameViewUserPreset& user) {
+                                          return "user:" + user.name == preset.id;
+                                      }),
+                       list.end());
+            settings_->gameViewPreset = "free";
+            settings_->Save();
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", Tr(StrId::GameView_ResDeleteTip));
+        }
+    }
+    if (ImGui::BeginPopup("##gameViewAddRes")) {
+        ImGui::TextUnformatted(Tr(StrId::GameView_ResAddTitle));
+        if (ImGui::IsWindowAppearing()) {
+            ImGui::SetKeyboardFocusHere();
+        }
+        ImGui::InputText(Tr(StrId::GameView_ResName), addName_, sizeof(addName_));
+        const char* kinds[] = { Tr(StrId::GameView_ResKindRatio), Tr(StrId::GameView_ResKindFixed) };
+        int kindIndex = addFixed_ ? 1 : 0;
+        if (ImGui::Combo(Tr(StrId::GameView_ResKind), &kindIndex, kinds, 2)) {
+            addFixed_ = kindIndex == 1;
+        }
+        ImGui::InputInt(Tr(StrId::GameView_ResWidth), &addW_, 0);
+        ImGui::InputInt(Tr(StrId::GameView_ResHeight), &addH_, 0);
+        addW_ = std::clamp(addW_, 1, kGameViewMaxDimension);
+        addH_ = std::clamp(addH_, 1, kGameViewMaxDimension);
+        const bool canAdd = CanAddGameViewUserPreset(settings, addName_, addW_, addH_);
+        if (!canAdd && addName_[0] != '\0') {
+            ImGui::TextColored(themeColor::Warning, "%s", Tr(StrId::GameView_ResNameInUse));
+        }
+        ImGui::BeginDisabled(!canAdd);
+        if (ImGui::Button(Tr(StrId::Common_Ok))) {
+            EditorSettings::GameViewUserPreset user;
+            user.name = addName_;
+            user.fixedResolution = addFixed_;
+            user.w = addW_;
+            user.h = addH_;
+            settings.gameViewUserPresets.push_back(user);
+            settings.gameViewPreset = GameViewUserPresetToPreset(user).id;
+            if (settings_) {
+                settings_->Save();
+            }
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button(Tr(StrId::Common_Cancel))) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
     ImGui::SameLine();
     ImGui::Checkbox(Tr(StrId::GameView_Stats), &showStats_);
+    const float toolbarY = ImGui::GetItemRectMin().y;
     ImGui::Separator();
 
     const ImVec2 avail = ImGui::GetContentRegionAvail();
-    // 目標アスペクトに合わせてレターボックス (Free は avail 全体)
-    float ratio = 0.0f;
-    switch (aspectMode_) {
-    case 1: ratio = 16.0f / 9.0f; break;
-    case 2: ratio = 4.0f / 3.0f; break;
-    case 3: ratio = 1.0f; break;
-    default: break;
+    const GameViewLayout viewLayout = ComputeGameViewLayout(preset, avail.x, avail.y);
+    // 縮小表示の倍率 (等倍では出さない)。ツールバーの右端
+    if (viewLayout.shrink < 1.0f && preset.kind == GameViewPresetKind::Fixed) {
+        char scaleText[64];
+        snprintf(scaleText, sizeof(scaleText), "%s %.2fx", Tr(StrId::GameView_ResShrunk), viewLayout.shrink);
+        const float textW = ImGui::CalcTextSize(scaleText).x;
+        ImGui::GetWindowDrawList()->AddText(
+            ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - textW - 10.0f, toolbarY + 2.0f),
+            ImGui::ColorConvertFloat4ToU32(themeColor::Warning), scaleText);
     }
-    ImVec2 imgSize = avail;
-    if (ratio > 0.0f && avail.x > 1 && avail.y > 1) {
-        if (avail.x / avail.y > ratio) {
-            imgSize = ImVec2(avail.y * ratio, avail.y); // 横に余白
-        } else {
-            imgSize = ImVec2(avail.x, avail.x / ratio); // 縦に余白
-        }
-    }
-    desiredW_ = static_cast<int>(std::max(imgSize.x, 16.0f));
-    desiredH_ = static_cast<int>(std::max(imgSize.y, 16.0f));
+    ImVec2 imgSize(viewLayout.imageW, viewLayout.imageH);
+    desiredW_ = viewLayout.renderW;
+    desiredH_ = viewLayout.renderH;
 
     if (rt_.IsValid()) {
-        // レターボックス: 余白分だけカーソルを中央寄せ
+        // レターボックス: 余白分だけカーソルを中央寄せ。固定解像度は整数画素へ揃える (等倍でぼかさない)
         const ImVec2 cursor = ImGui::GetCursorScreenPos();
-        const ImVec2 off((avail.x - imgSize.x) * 0.5f, (avail.y - imgSize.y) * 0.5f);
+        ImVec2 off((avail.x - imgSize.x) * 0.5f, (avail.y - imgSize.y) * 0.5f);
+        if (preset.kind == GameViewPresetKind::Fixed) {
+            off = ImVec2(std::floor(off.x), std::floor(off.y));
+        }
         ImGui::SetCursorScreenPos(ImVec2(cursor.x + off.x, cursor.y + off.y));
         const ImVec2 imgPos = ImGui::GetCursorScreenPos();
         // ★画像の上のクリックは見えないボタンが受ける。ImGui::Image は操作を受けないアイテムなので、

@@ -323,6 +323,23 @@ MYE_STR(Console_AutoScroll,   "Auto-scroll", "自動スクロール")
 
 // ---- ゲームビュー (M47b) ----
 MYE_STR(GameView_Stats,       "Stats", "統計")
+// ---- ゲームビューの解像度 (M111) ----
+MYE_STR(GameView_ResFree,       "Free",                 "フリー")
+MYE_STR(GameView_ResRatios,     "Aspect ratio",         "比率")
+MYE_STR(GameView_ResFixed,      "Fixed resolution",     "固定解像度")
+MYE_STR(GameView_ResUser,       "Custom",               "ユーザー定義")
+MYE_STR(GameView_ResPortrait,   "(portrait)",           "(縦持ち)")
+MYE_STR(GameView_ResAdd,        "Add...",               "追加...")
+MYE_STR(GameView_ResAddTitle,   "Add a resolution",     "解像度を追加")
+MYE_STR(GameView_ResName,       "Name",                 "名前")
+MYE_STR(GameView_ResKind,       "Kind",                 "種類")
+MYE_STR(GameView_ResKindRatio,  "Aspect ratio",         "比率")
+MYE_STR(GameView_ResKindFixed,  "Fixed resolution",     "固定解像度")
+MYE_STR(GameView_ResWidth,      "Width",                "幅")
+MYE_STR(GameView_ResHeight,     "Height",               "高さ")
+MYE_STR(GameView_ResNameInUse,  "The name is empty or already used.", "名前が空か、既に使われています")
+MYE_STR(GameView_ResShrunk,     "Scaled down",          "縮小")
+MYE_STR(GameView_ResDeleteTip,  "Delete the selected custom resolution.", "選択中のユーザー定義を削除します")
 
 // ---- 検索 (M47b) ----
 MYE_STR(Search_Entities,      "Entities", "エンティティ")
