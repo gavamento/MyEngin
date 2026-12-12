@@ -3598,6 +3598,7 @@ void SceneViewWindow::OnImGui(EngineContext& ctx, Selection& selection, UndoStac
     shownLastFrame_ = false; // 下で Begin が「見えている」を返したときだけ立てる
     if (!open) {
         closeGizmo();
+        rectTool_.Finish(ctx, selection, undo);
         return;
     }
     if (frontTabFrames_ > 0) {
@@ -3609,6 +3610,7 @@ void SceneViewWindow::OnImGui(EngineContext& ctx, Selection& selection, UndoStac
     ImGui::PopStyleVar();
     if (!visible) {
         closeGizmo();
+        rectTool_.Finish(ctx, selection, undo);
         ImGui::End();
         return;
     }
@@ -3674,6 +3676,21 @@ void SceneViewWindow::OnImGui(EngineContext& ctx, Selection& selection, UndoStac
     bool shape2dClicked = false;
     bool line2dClicked = false;
     bool spriteShapeClicked = false;
+    bool rectToolConsumed = false;
+    bool rectToolRan = false;
+    const UiRectTool::View rectView = MakeRectToolView(imgPos, avail);
+    {
+        const GameObject uiPrimary = selection.primary != 0 ? ctx.scene->FindByFileId(selection.primary) : GameObject{};
+        const bool rectToolWanted = uiPrimary && uiBoardDrawn_ && rt_.IsValid() && !terrainBrush_ && !tilePaintConsumed
+            && IsScreenUiNode(ctx.scene->GetWorld(), uiPrimary.Id());
+        if (rectToolWanted) {
+            // M111c: 板の上の UI ノードは ImGuizmo の代わりに Rect Tool で動かす
+            rectToolConsumed = rectTool_.Update(ctx, selection, undo, settings, rectView);
+            rectToolRan = true;
+        } else {
+            rectTool_.Finish(ctx, selection, undo);
+        }
+    }
     if (selection.primary != 0 && !terrainBrush_ && !tilePaintConsumed) {
         const GameObject primaryObj = ctx.scene->FindByFileId(selection.primary);
         if (primaryObj && IsScreenUiNode(ctx.scene->GetWorld(), primaryObj.Id())) {
@@ -3699,7 +3716,7 @@ void SceneViewWindow::OnImGui(EngineContext& ctx, Selection& selection, UndoStac
     // ---- ビルボードアイコン (M40b): カメラ/ライト/エミッタ位置に FA アイコンを重ねる。
     //      GPU パス不要 (ImGui drawlist に world→screen 投影) + クリックで選択 ----
     const ImGuiIO& io = ImGui::GetIO();
-    bool iconClicked = brushConsumed || tilePaintConsumed || patrolClicked || shape2dClicked || line2dClicked || spriteShapeClicked; // ブラシが左ボタンを掴んでいる間・巡回点をクリックした間は選択させない
+    bool iconClicked = brushConsumed || tilePaintConsumed || patrolClicked || shape2dClicked || line2dClicked || spriteShapeClicked || rectToolConsumed; // ブラシが左ボタンを掴んでいる間・巡回点をクリックした間は選択させない
     if (showGizmos_ && rt_.IsValid()) {
         World& world = ctx.scene->GetWorld();
         const XMMATRIX vp =
@@ -3769,12 +3786,17 @@ void SceneViewWindow::OnImGui(EngineContext& ctx, Selection& selection, UndoStac
 
     if (rt_.IsValid()) {
         DrawChangeMarks(imgPos, avail); // M104r: 未確認の印・ゴーストの名前
-        DrawUiSelectionFrames(ctx, selection, imgPos, avail);
+        DrawUiSelectionFrames(ctx, selection, imgPos, avail, rectToolRan && rectTool_.PrimaryFrameDotted());
+        if (rectToolRan) {
+            rectTool_.Draw(rectView);
+        }
     }
 
-    // クリックでピッキング選択 (ギズモ上・オービット操作中・アイコンヒット時は除外)
+    // クリックでピッキング選択 (ギズモ上・オービット操作中・アイコンヒット時は除外)。
+    // Rect Tool が矩形の中の押下を保留したあと動かさずに離した場合は、その離した瞬間をクリックとして扱う
+    const bool deferredClick = rectTool_.TakeDeferredClick();
     const bool overGizmo = ImGuizmo::IsOver() || ImGuizmo::IsUsing();
-    if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !overGizmo
+    if (ImGui::IsWindowHovered() && (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || deferredClick) && !overGizmo
         && !io.KeyAlt && !iconClicked && rt_.IsValid()) {
         const int px = static_cast<int>(io.MousePos.x - imgPos.x);
         const int py = static_cast<int>(io.MousePos.y - imgPos.y);
@@ -3939,8 +3961,22 @@ bool SceneViewWindow::PickUiBoard(EngineContext& ctx, const ImVec2& imgPos, cons
     return true;
 }
 
+UiRectTool::View SceneViewWindow::MakeRectToolView(const ImVec2& imgPos, const ImVec2& size) const
+{
+    UiRectTool::View v;
+    v.imgPos = imgPos;
+    v.size = size;
+    v.viewMatrix = lastView_;
+    v.projMatrix = lastProj_;
+    v.canvasW = uiBoardCanvasW_;
+    v.canvasH = uiBoardCanvasH_;
+    v.worldCtx = uiBoardIn_.worldCtx;
+    v.windowHovered = ImGui::IsWindowHovered();
+    return v;
+}
+
 void SceneViewWindow::DrawUiSelectionFrames(EngineContext& ctx, const Selection& selection, const ImVec2& imgPos,
-                                            const ImVec2& size)
+                                            const ImVec2& size, bool skipPrimaryFrame)
 {
     if (!uiBoardDrawn_ || selection.ids.empty() || size.x <= 0.0f || size.y <= 0.0f) {
         return;
@@ -3953,7 +3989,7 @@ void SceneViewWindow::DrawUiSelectionFrames(EngineContext& ctx, const Selection&
     for (int pass = 0; pass < 2; ++pass) {
         for (const uint64_t fid : selection.ids) {
             const bool isPrimary = (fid == selection.primary);
-            if (isPrimary != (pass == 1)) {
+            if (isPrimary != (pass == 1) || (isPrimary && skipPrimaryFrame)) {
                 continue;
             }
             const GameObject go = ctx.scene->FindByFileId(fid);

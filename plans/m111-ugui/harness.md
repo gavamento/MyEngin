@@ -31,8 +31,8 @@
 | サブ | 状態 | 往復 | コミット | メモ |
 |---|---|---|---|---|
 | sub-01 | OK | 2 | f57a5945 | シーンビューの UI 板 |
-| sub-02 | OK | 1 | (M111b) | 板の枠・クリック選択・巡回・F・ImGuizmo 抑止 |
-| sub-03 | 未着手 | 0 | | Rect Tool + RectToTransform |
+| sub-02 | OK | 1 | b1fa3bfe | 板の枠・クリック選択・巡回・F・ImGuizmo 抑止 |
+| sub-03 | OK | 1 | (M111c) | Rect Tool + RectToTransform |
 | sub-04 | 未着手 | 0 | | アンカー可視化とドラッグ + プリセット Shift/Alt + Native Size |
 | sub-05 | 未着手 | 0 | | ナビゲーション可視化 |
 | sub-06 | 未着手 | 0 | | GameView 解像度プリセット |

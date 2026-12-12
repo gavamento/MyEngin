@@ -147,9 +147,10 @@ A,B+18+19
 - リサイズ: 回転していれば要素のローカル軸で。Shift = 縦横比を保つ (角のハンドルのとき)、Alt = pivot を固定点に両側へ。幅・高さは 0 未満にならない (0 で止める)。
 - 回転: pivot 中心、`RectTransform.rotation` (度、正 = 時計回り) を書く。Ctrl で 15 度刻み。
 - pivot のドラッグ: 矩形を保ったまま pivot と anchoredPosition を逆算 (Unity の pivot モード)。
-- 移動: Ctrl で 1 キャンバス単位刻みに丸める (既存のスナップ設定がシーンビューにあればそれに従う、無ければ 1)。
+- 移動: Ctrl で **1 キャンバス単位**刻みに丸める (ワールド用の `snapTranslate` (m 単位、既定 0.5) は使わない。sub-03 round 1 で訂正)。回転の刻みは `snapRotateDeg` (既定 15)。
+- Alt + 押下がハンドル (角・辺・回転の帯・pivot) の上なら、3D の Alt オービットより Rect Tool を優先する (Alt を押しながら押せば対称リサイズになる、Unity と同じ手順)。ハンドルの外での Alt + 押下は、今どおりオービット。
 - Undo: 押下で `BeginRecord("Rect Tool") + CaptureBefore`、離しで `CaptureAfter + EndRecord` (`SceneViewWindow.cpp:2709-2769` の Gizmo と同型)。Escape でドラッグを取り消し (`CancelRecord` で元に戻す)。
-- 駆動される軸 (`uilayout::LayoutDrivenBits`、`UILayoutGroup.h:116-124`: Layout Group / Content Size Fitter / Slider / ScrollRect / Dropdown の一覧): その軸のハンドルを出さない。位置も駆動されていれば移動も無し。Canvas を持つ要素はハンドル無し (常にキャンバス全面)。ハンドルが無いときは枠を点線にし、ホバーでツールチップ「レイアウトが決めています」(Tr)。
+- 駆動される軸 (`uilayout::LayoutDrivenBits`、`UILayoutGroup.h:116-124`: Layout Group / Content Size Fitter / Slider / ScrollRect / Dropdown の一覧): その軸のリサイズのハンドルを出さない。**位置が駆動される要素 (Layout Group の子・Slider / Scrollbar / ScrollRect の配下) はハンドルを一切出さない** (リサイズ・回転・pivot も出さない。固定点が決まらず、レイアウトと取り合うため。回転・pivot は Inspector で変える。sub-03 round 1 で訂正)。Canvas を持つ要素はハンドル無し (常にキャンバス全面)。ハンドルが無いときは枠を点線 (画面 px で固定の周期。小さい要素でも点線と分かること) にし、ホバーでツールチップ「レイアウトが決めています」(Tr)。
 - Play 中の編集は Inspector と同じ経路 (Undo を通る)。
 
 #### A3. アンカー (sub-04)
@@ -393,3 +394,4 @@ A (sub-01〜06) と B〜19 (sub-07〜14) は独立。司会は番号順に直列
 - 2026-12-13 sub-01 round 1 (coder SELF_EVAL Q1/Q4): (1) sub-01 受け入れ条件 5 の「4:3 で 1440x1080」は planner の誤記。Expand (s = min) では 4:3 のキャンバスは 1920x1440 — spec 5. の 5 と sub-01 を訂正。(2) 4.1 A1 に「グリッドは板の下」を追加 (coder の Q4。グリッドが不透明な UI の上に線で乗ると、板が GameView と同じ見た目にならない = 4.3 の要求に反するため)。sub-01 に受け入れ条件 9 を追加。(3) R1 (2 倍 RT のクリップ) を sub-01 の受け入れ条件 10 として明示 (round 1 で未確認だったため)。
 - 2026-12-13 sub-01 round 2 (coder SELF_EVAL の質問): 板用 RT の長辺の上限を 4096 → **8192** に変更 (2 倍・等倍とも)。理由: 4096 だと、GameView が 16:9 より少しでも横長 (既定の 1600x900 の窓で板のキャンバスは 2069x1080 を実測) になると 2 倍が使えない。拡大して UI を編集するという主な使い方で、常に等倍 (ぼやけ) になる。8192 は D3D11 の 2D テクスチャの上限 16384 の内側。VRAM は 4138x2160 RGBA8 + ミップで約 48 MB (エディタのみ、板を描くときだけ) で許容。却下: 整数でない倍率 (キャンバスと RT の比が整数でなくなり、round 2 で確かめたクリップと 9-slice の位置の保証が崩れる)、現状維持 (主な使い方で効かない)。適用は sub-02 の冒頭 (sub-01 は OK、定数 1 つの変更)。ヒステリシス (1.5 / 1.3) を spec 4.1 に明記。
 - 2026-12-13 sub-02 round 1 (coder の差分): ImGuizmo を出さない「UI ノード」の定義を、OR から AND (「UI コンポーネントを持つ」かつ「IsUiOnlyEntity」) に訂正した。OR では Transform だけの空オブジェクトも IsUiOnlyEntity が真になり、W/E/R が消えてしまう (sub-02 の記述は planner の誤り)。あわせて、板のクリックで UI が勝つときに部位ボリューム (Parts) との深度は比べない、を記録した。D8 の対象はメッシュだけ。部位ボリュームが板の手前にある配置は稀なので後回しにする。
+- 2026-12-13 sub-03 round 1 (coder の Q1 / Q2 と差分): (1) 位置が駆動される要素はハンドルを一切出さない (coder の単純化を受け入れた。Unity の Layout Group も位置とサイズを駆動するので、そこを手で動かしても次のレイアウトで戻る)。(2) Ctrl の移動の刻みは 1 キャンバス単位に固定する。spec の「既存のスナップ設定に従う」はワールドの m 単位の設定 (0.5) を UI に当てはめることになり、意味が合わない (planner の誤り)。(3) Alt + 押下がハンドルの上なら Rect Tool を優先する。押した瞬間の Alt を無視すると対称リサイズが Unity の手順でできないため。(4) 点線は画面 px で固定の周期にする。(2)〜(4) は sub-04 の冒頭 (やること 0.) で適用する。

@@ -2671,6 +2671,9 @@ bool RunUISelfTest()
     if (!RunUIScrollSelfTest()) {
         ++failCount;
     }
+    if (!RunUIRectEditSelfTest()) {
+        ++failCount;
+    }
 
     if (failCount == 0) {
         MYE_LOG_INFO("==== UI self test: ALL PASS ====");

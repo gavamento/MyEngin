@@ -9,6 +9,7 @@
 
 #include "Editor/ChangeTracking/RemovedEntityGhosts.h" // M104r: 削除されたエンティティのゴースト (GPU の型は持たない)
 #include "Editor/Widgets/EditorWidgets.h" // M47b追補: ToolbarFlow (ツールバー折り返し)
+#include "Editor/Windows/Scene/UiRectTool.h" // M111c: UI 板の上の Rect Tool
 #include "Engine/Engine/Asset/TerrainEdit.h" // M58f: 地形ブラシ
 #include "Engine/Engine/Loop/EngineLoop.h"
 #include "Engine/Renderer/Passes/EditorLinePass.h"
@@ -243,8 +244,11 @@ private:
     bool HandleTilePaint(EngineContext& ctx, const ImVec2& imgPos, const ImVec2& size);
     void FocusOnSelection(EngineContext& ctx, Selection& selection);
     // M111: 選択中の UI ノードの枠を板の上に ImGui の前景で描く (主選択 = 太線)
+    // skipPrimaryFrame = 主選択の実線の枠は描かない (Rect Tool が点線で描く)
     void DrawUiSelectionFrames(EngineContext& ctx, const Selection& selection, const ImVec2& imgPos,
-                               const ImVec2& size);
+                               const ImVec2& size, bool skipPrimaryFrame);
+    // M111c: Rect Tool への入力 (描いた view / proj、板のキャンバス寸法)
+    UiRectTool::View MakeRectToolView(const ImVec2& imgPos, const ImVec2& size) const;
     // M111: カーソルのレイと板 (z = 0) の交点に当たる UI 要素を手前から cands へ。当たりがあれば true。
     // outBoardDepth = 交点の NDC 深度 (メッシュのピックとの手前比較用)
     bool PickUiBoard(EngineContext& ctx, const ImVec2& imgPos, const ImVec2& size, std::vector<EntityID>& cands,
@@ -361,6 +365,7 @@ private:
     bool uiBoardFit_ = false;        // ShowUiBoardView: 人がカメラを触るまで、板全体が収まる位置へ毎フレーム合わせる
     ImVec2 lastPickClick_ = ImVec2(0.0f, 0.0f); // 直前の左クリックの画面位置 (重なりの巡回に使う)
     bool lastPickClickValid_ = false;
+    UiRectTool rectTool_;            // M111c: 主選択が画面 UI ノードのときのハンドルとドラッグ
     int frontTabFrames_ = 0;         // >0 の間、毎フレーム Scene タブを前面へ要求する (ShowUiBoardView)
     void RenderUiBoard(EngineContext& ctx);
     UiBoardPass uiBoard_;    // 遅延 Init。ghostMesh_ の後・lines_ の前に合成する

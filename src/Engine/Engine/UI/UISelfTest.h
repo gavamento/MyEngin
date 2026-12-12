@@ -9,4 +9,7 @@ bool RunUISelfTest();
 // M75g: Scrollbar / ScrollRect / Dropdown (UIScrollSelfTest.cpp)。RunUISelfTest の末尾から呼ぶ
 bool RunUIScrollSelfTest();
 
+// M111c: RectToTransform と Rect Tool のドラッグ計算 (UIRectEditSelfTest.cpp)。RunUISelfTest の末尾から呼ぶ
+bool RunUIRectEditSelfTest();
+
 } // namespace mye

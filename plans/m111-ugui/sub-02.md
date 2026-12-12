@@ -1,7 +1,7 @@
 # sub-02: 板の枠・クリック選択・巡回・F・ImGuizmo 抑止
 
 - 依存: sub-01
-- 状態: OK (commit は司会が記入)
+- 状態: OK (commit b1fa3bfe)
 - 往復: 1
 
 ## やること
