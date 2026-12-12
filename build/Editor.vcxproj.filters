@@ -669,6 +669,9 @@
     <ClCompile Include="..\src\Editor\Windows\Scene\TileAssetInspector.cpp">
       <Filter>Windows\Scene</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\Editor\Windows\Scene\UiNavVisualizer.cpp">
+      <Filter>Windows\Scene</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\Editor\Windows\Scene\UiRectTool.cpp">
       <Filter>Windows\Scene</Filter>
     </ClCompile>
@@ -1264,6 +1267,9 @@
       <Filter>Windows\Scene</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Editor\Windows\Scene\TileAssetInspector.h">
+      <Filter>Windows\Scene</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Editor\Windows\Scene\UiNavVisualizer.h">
       <Filter>Windows\Scene</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Editor\Windows\Scene\UiRectTool.h">

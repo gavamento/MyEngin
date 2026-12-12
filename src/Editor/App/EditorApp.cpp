@@ -614,6 +614,7 @@ void EditorApp::OnRenderViews(EngineContext& ctx)
         sceneView_.SetUiBoardInput(boardIn);
         const uilayout::CanvasInfo boardCanvas = uiboard::BoardCanvas(boardIn.gameW, boardIn.gameH);
         inspector_.SetAuthoringCanvas(boardCanvas.w, boardCanvas.h);
+        inspector_.SetEditorSettings(&settings_);
     }
     if (actorEdit_) {
         // ミニシーン編集モード (M48k): SceneView だけアセットのミニシーンを描く。

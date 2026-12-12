@@ -15,6 +15,7 @@ namespace mye {
 
 namespace uilayout {
 struct UIWorldContext;
+class LayoutScratch;
 }
 class World;
 struct InputSnapshot;
@@ -90,6 +91,12 @@ EntityID HitTest(World& world, int canvasW, int canvasH, float x, float y);
 // エディタ専用 (sim から呼ばない)。worldCtx = 描いた絵と同じワールド追従 UI の射影 (null = sim 用の構築)
 void HitTestAll(World& world, int canvasW, int canvasH, float x, float y, std::vector<EntityID>& out,
                 const uilayout::UIWorldContext* worldCtx = nullptr);
+
+// e が FindNextFocus の候補集合に入るか (Active・フォーカス候補・hidden でない・モーダル範囲内・可視矩形が正)。
+// FindNextFocus の候補の述語そのもので、エディタのナビ可視化も呼ぶ (条件の写しを持たせない)。
+// wc / scratch は FindNextFocus と同じく BuildSimWorldContext の結果と走査 1 回ぶんのメモ (null 可)
+bool IsNavMember(World& world, int canvasW, int canvasH, const uilayout::UIWorldContext* wc,
+                 uilayout::LayoutScratch* scratch, EntityID e);
 
 // current から dir (uinav::NavDir) 方向の次のフォーカス候補。候補が無ければ current。
 // current が候補に無ければ「最初の候補」へ吸着する (フォーカス不在からの入りぐち)

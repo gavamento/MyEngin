@@ -444,6 +444,15 @@ bool RunLookSelfTest()
         boardOff.Load(settingsDir.wstring());
         check(!boardOff.sceneViewShowUi && boardOff.snapScale == 0.25f,
               "settings: sceneViewShowUi = off survives a save / load round trip");
+
+        // M111e: ナビゲーションの可視化 (既定 OFF。ON にしたら保存して次の起動でも ON)
+        check(!boardOff.uiNavVisualize, "settings: an older file without uiNavVisualize keeps the nav arrows off");
+        boardOff.uiNavVisualize = true;
+        boardOff.Save();
+        EditorSettings navOn;
+        navOn.Load(settingsDir.wstring());
+        check(navOn.uiNavVisualize && !navOn.sceneViewShowUi,
+              "settings: uiNavVisualize = on survives a save / load round trip");
     }
 
     // ============ 9b) 対象カメラの切替・消失で、変更のある試しを黙って捨てない ============

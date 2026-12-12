@@ -13,6 +13,7 @@
 #include "Editor/Scene/Selection.h"
 #include "Editor/Tools/PatrolRouteEdit.h"
 #include "Editor/Windows/Scene/Shape2DEditor.h"
+#include "Editor/Windows/Scene/UiNavVisualizer.h"
 #include "Editor/Windows/Tilemap/TilePaletteWindow.h"
 #include "Editor/Windows/AI/BtDisplayNames.h"
 #include "Editor/Undo/UndoStack.h"
@@ -2106,6 +2107,14 @@ void SceneViewWindow::DrawToolbar(EditorSettings& settings)
         ImGui::SetTooltip("%s", Tr(StrId::SceneView_UiTip));
     }
     ImGui::SameLine();
+    // UI のフォーカス移動の矢印 (Inspector の UISelectable の切替と同じ値)
+    if (ImGui::Checkbox(Tr(StrId::SceneView_UiNav), &settings.uiNavVisualize)) {
+        settings.Save();
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", Tr(StrId::SceneView_UiNavTip));
+    }
+    ImGui::SameLine();
     // 物理デバッグ可視化 (M59e)。**Play 中しか線は出ない** — 積むのは tick 側なので
     // (編集中は物理が走らず接触も速度も無い)。有効中はトグル色で気付けるようにする
     {
@@ -3790,6 +3799,13 @@ void SceneViewWindow::OnImGui(EngineContext& ctx, Selection& selection, UndoStac
     if (rt_.IsValid()) {
         DrawChangeMarks(imgPos, avail); // M104r: 未確認の印・ゴーストの名前
         DrawUiSelectionFrames(ctx, selection, imgPos, avail, rectToolRan && rectTool_.PrimaryFrameDotted());
+        // ナビの矢印は Rect Tool より先 (ハンドルや三角が矢印の下に埋まらない)
+        if (settings.uiNavVisualize && uiBoardDrawn_) {
+            World& navWorld = ctx.scene->GetWorld();
+            std::vector<uinavview::NavLink> navLinks;
+            uinavview::CollectLinks(navWorld, uiBoardCanvasW_, uiBoardCanvasH_, navLinks);
+            uinavview::Draw(navWorld, rectView, navLinks);
+        }
         if (rectToolRan) {
             rectTool_.Draw(rectView);
         }

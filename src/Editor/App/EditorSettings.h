@@ -54,6 +54,8 @@ struct EditorSettings {
     // ---- シーンビューの UI 板 (M111) ----
     // ゲーム内 UI を板としてシーンビューに出す。見え方の好みなのでここ (シーンには書かない)
     bool sceneViewShowUi = true;
+    // 板の上へ UI のフォーカス移動 (上下左右の行き先) を矢印で出す。Inspector の Selectable とシーンビューのツールバーが同じ値を切り替える
+    bool uiNavVisualize = false;
     // 手触りモニタの調整欄へ留めたフィールド。Inspector の欄を右クリックして足す。どの値を手元で触りたいかは
     // 人ごとなのでここ。scene はシーン (または編集中のアクター) のパス、fileId はその中のエンティティ。
     // 名前で持つのは、GameLogic.dll の再ビルドで TypeId やフィールドの並びが変わっても留めたままにするため

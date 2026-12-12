@@ -1,7 +1,7 @@
 # sub-04: アンカーの可視化とドラッグ + プリセットの Shift/Alt + Set Native Size
 
 - 依存: sub-03
-- 状態: OK (commit は司会が記入)
+- 状態: OK (commit c88ecc2e)
 - 往復: 2
 
 ## やること

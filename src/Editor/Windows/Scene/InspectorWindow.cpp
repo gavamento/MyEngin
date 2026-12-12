@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "Editor/Asset/AssetOps.h"
+#include "Editor/App/EditorSettings.h"
 #include "Editor/Scene/CameraPilot.h"
 #include "Editor/Scene/ComponentClipboard.h"
 #include "Editor/Scene/ComponentDependencies.h"
@@ -1492,6 +1493,15 @@ void InspectorWindow::DrawComponentFields(EngineContext& ctx, Selection& selecti
         }
         if ((driven & uilayout::kDrivenByDropdown) != 0) {
             ImGui::TextDisabled("%s", Tr(StrId::Insp_UIDrivenDropdown)); // M75g
+        }
+    }
+    // M111e: フォーカス移動の矢印の切替 (シーンビューのツールバーと同じ値)
+    if (std::strcmp(desc.name, "UISelectable") == 0 && editorSettings_ != nullptr) {
+        if (ImGui::Checkbox(Tr(StrId::Insp_UiNavVisualize), &editorSettings_->uiNavVisualize)) {
+            editorSettings_->Save();
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", Tr(StrId::Insp_UiNavVisualizeTip));
         }
     }
     // M111d: 画像の寸法に合わせる。★構造変更を起こし得るので、このブロックは関数の最後に置く

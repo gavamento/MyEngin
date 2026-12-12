@@ -240,6 +240,7 @@
     <ClCompile Include="..\src\Editor\Windows\Scene\Shape2DEditor.cpp" />
     <ClCompile Include="..\src\Editor\Windows\Scene\SpriteShapeEditor.cpp" />
     <ClCompile Include="..\src\Editor\Windows\Scene\TileAssetInspector.cpp" />
+    <ClCompile Include="..\src\Editor\Windows\Scene\UiNavVisualizer.cpp" />
     <ClCompile Include="..\src\Editor\Windows\Scene\UiRectTool.cpp" />
     <ClCompile Include="..\src\Editor\Windows\Scene\UiRectToolGeometry.cpp" />
     <ClCompile Include="..\src\Editor\Windows\Sprite\SpriteEditModel.cpp" />
@@ -439,6 +440,7 @@
     <ClInclude Include="..\src\Editor\Windows\Scene\Shape2DEditor.h" />
     <ClInclude Include="..\src\Editor\Windows\Scene\SpriteShapeEditor.h" />
     <ClInclude Include="..\src\Editor\Windows\Scene\TileAssetInspector.h" />
+    <ClInclude Include="..\src\Editor\Windows\Scene\UiNavVisualizer.h" />
     <ClInclude Include="..\src\Editor\Windows\Scene\UiRectTool.h" />
     <ClInclude Include="..\src\Editor\Windows\Scene\UiRectToolGeometry.h" />
     <ClInclude Include="..\src\Editor\Windows\Sprite\SpriteEditModel.h" />

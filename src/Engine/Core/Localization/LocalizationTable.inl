@@ -770,7 +770,10 @@ MYE_STR(SceneView_Ghosts,     "Ghosts",     "ゴースト")
 MYE_STR(SceneView_Ui,         "UI",         "UI")
 MYE_STR(SceneView_UiTip,      "Shows the in-game UI as a board in the XY plane (bottom-left = world origin, 1 canvas unit = 1 world unit). The board's aspect follows the Game view.",
                               "ゲーム内 UI を XY 平面の板として表示します (左下 = ワールド原点、1 キャンバス単位 = 1 ワールド単位)。板の縦横比は Game ビューに合わせます。")
-MYE_STR(SceneView_UiRectDriven, "Driven by the layout",  "レイアウトが決めています")
+MYE_STR(SceneView_UiNav,      "Nav",        "ナビ")
+MYE_STR(SceneView_UiNavTip,   "Draws arrows on the UI board showing where each arrow key moves the focus (the same answer the game gives).",
+                              "UI 板の上に、上下左右キーでフォーカスが移る先を矢印で描きます (ゲームの実際の移り先と同じ答え)。")
+MYE_STR(SceneView_UiRectDriven,"Driven by the layout",  "レイアウトが決めています")
 MYE_STR(SceneView_Lit,        "Lit",        "陰影あり")
 MYE_STR(SceneView_Unlit,      "Unlit",      "陰影なし")
 MYE_STR(SceneView_Wire,       "Wire",       "ワイヤー")
@@ -2037,6 +2040,9 @@ MYE_STR(Insp_NativeSize,          "Set Native Size",          "ネイティブ�
 MYE_STR(Insp_NativeSizeNoTexture, "No texture to take the size from", "サイズを取る画像がありません")
 MYE_STR(Insp_NativeSizePending,   "The texture is still loading",     "画像を読み込み中です")
 MYE_STR(Insp_NativeSizeDriven,    "The size is set by the layout",    "サイズはレイアウトが決めています")
+MYE_STR(Insp_UiNavVisualize,      "Visualize navigation",     "ナビゲーションを表示")
+MYE_STR(Insp_UiNavVisualizeTip,   "Draws an arrow in the Scene view from every focusable UI element to where each arrow key moves the focus. Same switch as the Scene view's Nav toggle.",
+                                  "上下左右キーでフォーカスが移る先を、フォーカスできる全 UI 要素からシーンビューに矢印で描きます。シーンビューの Nav と同じ切り替えです。")
 // M75e: 自動レイアウトに上書きされている RectTransform の欄
 MYE_STR(Insp_UIDrivenGroupPos,    "Position is set by the parent Layout Group",
                                   "位置は親の Layout Group が決めています")

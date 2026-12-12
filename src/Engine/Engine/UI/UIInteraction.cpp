@@ -178,6 +178,23 @@ void HitTestAll(World& world, int canvasW, int canvasH, float pointX, float poin
     }
 }
 
+bool IsNavMember(World& world, int canvasW, int canvasH, const uilayout::UIWorldContext* wc,
+                 uilayout::LayoutScratch* scratch, EntityID e)
+{
+    // 候補の判定は uiwidgets::IsFocusCandidate の 1 本 (旧来の要素は UIElement.focusable、
+    // ウィジェットの根は「操作可能 && navigationMode != None」、M75f)
+    if (!IsEntityActive(world, e) || !uiwidgets::IsFocusCandidate(world, e)) {
+        return false;
+    }
+    // M75g: 閉じた一覧 / 使われていない項目には飛ばない。Dropdown が開いている間は一覧の中だけ
+    if (uiwidgets::IsUiHidden(world, e) || !uiwidgets::IsInModalScope(world, e)) {
+        return false;
+    }
+    // 祖先クリップで完全に隠れた要素は候補から外す (スクロール範囲外の項目へ飛ばない)
+    const auto vis = uilayout::ResolveVisibleRect(world, e, canvasW, canvasH, wc, scratch);
+    return vis.w > 0.0f && vis.h > 0.0f;
+}
+
 EntityID FindNextFocus(World& world, int canvasW, int canvasH, EntityID current, int dir)
 {
     std::vector<uinav::NavRect> rects;
@@ -188,19 +205,9 @@ EntityID FindNextFocus(World& world, int canvasW, int canvasH, EntityID current,
     const uilayout::UIWorldContext* wc =
         uilayout::BuildSimWorldContext(world, canvasW, canvasH, wcData) ? &wcData : nullptr;
     uilayout::LayoutScratch scratch;
-    // 候補の判定は uiwidgets::IsFocusCandidate の 1 本 (旧来の要素は UIElement.focusable、
-    // ウィジェットの根は「操作可能 && navigationMode != None」、M75f)
+    // 候補の判定は IsNavMember の 1 本 (エディタのナビ可視化も同じ関数を通る)
     const auto consider = [&](EntityID e) {
-        if (!IsEntityActive(world, e) || !uiwidgets::IsFocusCandidate(world, e)) {
-            return;
-        }
-        // M75g: 閉じた一覧 / 使われていない項目には飛ばない。Dropdown が開いている間は一覧の中だけ
-        if (uiwidgets::IsUiHidden(world, e) || !uiwidgets::IsInModalScope(world, e)) {
-            return;
-        }
-        // 祖先クリップで完全に隠れた要素は候補から外す (スクロール範囲外の項目へ飛ばない)
-        const auto vis = uilayout::ResolveVisibleRect(world, e, canvasW, canvasH, wc, &scratch);
-        if (vis.w <= 0.0f || vis.h <= 0.0f) {
+        if (!IsNavMember(world, canvasW, canvasH, wc, &scratch, e)) {
             return;
         }
         const auto rect = uilayout::ResolveRect(world, e, canvasW, canvasH, wc, &scratch);
