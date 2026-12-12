@@ -1,7 +1,7 @@
 # sub-03: Rect Tool (移動・リサイズ・回転・pivot) + `RectToTransform`
 
 - 依存: sub-02
-- 状態: OK (commit は司会が記入)
+- 状態: OK (commit b203180b)
 - 往復: 1
 
 ## やること

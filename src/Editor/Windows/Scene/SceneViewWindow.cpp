@@ -3154,7 +3154,8 @@ void SceneViewWindow::HandleCamera(EngineContext& ctx, Selection& selection, Und
     // ★操縦中も**エディタ視点**に効かせる (F のフレーミングも同じ) — 操縦中に視点を
     //   動かす手段が無いと、カメラを遠くへ飛ばした瞬間に何も見えなくなって詰む。
     //   オービットとフレーミングは「見る位置」しか変えないので対象を取り違えようが無い
-    if (!consumed && !mode2d && io.KeyAlt && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+    // ★Rect Tool がハンドルを掴んでいる間は回さない (Alt + ハンドルは対称リサイズ。ハンドルの外は今どおり回る)
+    if (!consumed && !mode2d && io.KeyAlt && ImGui::IsMouseDown(ImGuiMouseButton_Left) && !rectToolHoldsMouse_) {
         const float orbitDist = 12.0f;
         const XMVECTOR pivot = XMVectorAdd(XMLoadFloat3(&camPos_), XMVectorScale(fwd, orbitDist));
         camYaw_ += io.MouseDelta.x * 0.3f;
@@ -3678,6 +3679,7 @@ void SceneViewWindow::OnImGui(EngineContext& ctx, Selection& selection, UndoStac
     bool spriteShapeClicked = false;
     bool rectToolConsumed = false;
     bool rectToolRan = false;
+    rectToolHoldsMouse_ = false;
     const UiRectTool::View rectView = MakeRectToolView(imgPos, avail);
     {
         const GameObject uiPrimary = selection.primary != 0 ? ctx.scene->FindByFileId(selection.primary) : GameObject{};
@@ -3687,6 +3689,7 @@ void SceneViewWindow::OnImGui(EngineContext& ctx, Selection& selection, UndoStac
             // M111c: 板の上の UI ノードは ImGuizmo の代わりに Rect Tool で動かす
             rectToolConsumed = rectTool_.Update(ctx, selection, undo, settings, rectView);
             rectToolRan = true;
+            rectToolHoldsMouse_ = rectToolConsumed || rectTool_.Dragging();
         } else {
             rectTool_.Finish(ctx, selection, undo);
         }

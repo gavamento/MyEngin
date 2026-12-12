@@ -32,8 +32,8 @@
 |---|---|---|---|---|
 | sub-01 | OK | 2 | f57a5945 | シーンビューの UI 板 |
 | sub-02 | OK | 1 | b1fa3bfe | 板の枠・クリック選択・巡回・F・ImGuizmo 抑止 |
-| sub-03 | OK | 1 | (M111c) | Rect Tool + RectToTransform |
-| sub-04 | 未着手 | 0 | | アンカー可視化とドラッグ + プリセット Shift/Alt + Native Size |
+| sub-03 | OK | 1 | b203180b | Rect Tool + RectToTransform |
+| sub-04 | OK | 2 | (M111d) | アンカー可視化とドラッグ + プリセット Shift/Alt + Native Size |
 | sub-05 | 未着手 | 0 | | ナビゲーション可視化 |
 | sub-06 | 未着手 | 0 | | GameView 解像度プリセット |
 | sub-07 | 未着手 | 0 | | フォントアセット + UITextStyle + 共通組版 + SDF + テストフォント + fingerprint |

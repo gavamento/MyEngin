@@ -357,6 +357,205 @@ bool RunUIRectEditSelfTest()
               "rect edit: the new pivot sits under the mouse");
     }
 
+    const EntityID stretch = AddNode(w, "stretch", { 0.25f, 0.1f }, { 0.75f, 0.6f }, { 0.3f, 0.6f }, { 12.0f, -7.0f }, { -40.0f, 25.0f });
+
+    // (9) アンカープリセット 16 種 × 修飾 4 通り × 要素 3 種 (一致アンカー / 伸縮 / 回転)
+    {
+        const EntityID subjects[3] = { flat, stretch, spun };
+        const char* const subjectNames[3] = { "matched", "stretched", "rotated" };
+        const UIRect parentRect = { 0.0f, 0.0f, static_cast<float>(kScreenW), static_cast<float>(kScreenH) };
+        bool rectHolds = true;
+        bool pivotOk = true;
+        bool positionOk = true;
+        bool untouched = true;
+        float worst = 0.0f;
+        for (int s = 0; s < 3; ++s) {
+            const RectTransformComponent original = *w.GetComponent<RectTransformComponent>(subjects[s]);
+            const UIRect before = uilayout::RectFromTransform(original, parentRect, 1.0f);
+            for (int row = 0; row < 4; ++row) {
+                for (int col = 0; col < 4; ++col) {
+                    for (int mods = 0; mods < 4; ++mods) {
+                        const bool setPivot = (mods & 1) != 0;
+                        const bool setPosition = (mods & 2) != 0;
+                        RectTransformComponent rt = original;
+                        uilayout::ApplyAnchorPreset(rt, col, row, setPivot, setPosition, before, parentRect, 1.0f);
+                        const UIRect after = uilayout::RectFromTransform(rt, parentRect, 1.0f);
+                        const float axisMin[4] = { 0.0f, 0.5f, 1.0f, 0.0f };
+                        const float axisMax[4] = { 0.0f, 0.5f, 1.0f, 1.0f };
+                        const float axisPivot[4] = { 0.0f, 0.5f, 1.0f, 0.5f };
+                        untouched = untouched && rt.rotation == original.rotation && rt.scale.x == original.scale.x
+                            && rt.scale.y == original.scale.y && rt.basis == original.basis;
+                        if (setPosition) {
+                            // 固定軸は anchoredPosition 0 (大きさはそのまま)、伸縮軸は端の余白 0
+                            const bool xOk = (col == 3) ? (rt.sizeDelta.x == 0.0f && rt.anchoredPosition.x == 0.0f)
+                                                        : (rt.anchoredPosition.x == 0.0f && Near(after.w, before.w, 1e-3f));
+                            const bool yOk = (row == 3) ? (rt.sizeDelta.y == 0.0f && rt.anchoredPosition.y == 0.0f)
+                                                        : (rt.anchoredPosition.y == 0.0f && Near(after.h, before.h, 1e-3f));
+                            positionOk = positionOk && xOk && yOk;
+                        } else {
+                            const float err = std::max({ std::fabs(after.x - before.x), std::fabs(after.y - before.y),
+                                                         std::fabs(after.w - before.w), std::fabs(after.h - before.h) });
+                            worst = std::max(worst, err);
+                            rectHolds = rectHolds && err < 1e-3f;
+                        }
+                        if (setPivot) {
+                            pivotOk = pivotOk && rt.pivot.x == axisPivot[col] && rt.pivot.y == axisPivot[row];
+                        } else {
+                            pivotOk = pivotOk && rt.pivot.x == original.pivot.x && rt.pivot.y == original.pivot.y;
+                        }
+                        pivotOk = pivotOk && rt.anchorMin.x == axisMin[col] && rt.anchorMax.x == axisMax[col]
+                            && rt.anchorMin.y == axisMin[row] && rt.anchorMax.y == axisMax[row];
+                    }
+                }
+            }
+            MYE_LOG_INFO("    preset subject %s: checked 64 combinations", subjectNames[s]);
+        }
+        check(rectHolds, "anchor preset: without Alt the resolved rect is unchanged (16 presets x Shift x 3 subjects, 1e-3)");
+        check(pivotOk, "anchor preset: Shift sets the pivot to the preset point (0.5 on a stretched axis); otherwise it is kept");
+        check(positionOk, "anchor preset: Alt puts a fixed axis at anchoredPosition 0 and a stretched axis at zero margins");
+        check(untouched, "anchor preset: rotation, scale and basis are never touched");
+        MYE_LOG_INFO("    worst preset rect error = %g", worst);
+    }
+
+    // (9b) プリセットが保つ矩形は、作者が見ているキャンバス (板。GameView が 16:9 でないと 2069x1080 など) で解く。
+    //   その板のキャンバスで解いた矩形を渡せば、板の上の矩形は押す前後で変わらない (基準解像度で解くと伸縮要素が跳ぶ)
+    {
+        const int boardW = 2069;
+        const int boardH = 1080;
+        bool boardHolds = true;
+        float worstBoard = 0.0f;
+        const EntityID subjects[3] = { flat, stretch, spun };
+        for (int s = 0; s < 3; ++s) {
+            const RectTransformComponent original = *w.GetComponent<RectTransformComponent>(subjects[s]);
+            const uilayout::UIResolved res = uilayout::Resolve(w, subjects[s], boardW, boardH, nullptr);
+            uilayout::UIResolved parent;
+            if (!res.visible || !uilayout::ResolveParentFrame(w, subjects[s], boardW, boardH, nullptr, nullptr, parent)) {
+                boardHolds = false;
+                continue;
+            }
+            for (int row = 0; row < 4; ++row) {
+                for (int col = 0; col < 4; ++col) {
+                    RectTransformComponent rt = original;
+                    uilayout::ApplyAnchorPreset(rt, col, row, false, false, res.rect, parent.rect, res.scale);
+                    *w.GetComponent<RectTransformComponent>(subjects[s]) = rt;
+                    const uilayout::UIResolved after = uilayout::Resolve(w, subjects[s], boardW, boardH, nullptr);
+                    const float err = std::max({ std::fabs(after.rect.x - res.rect.x), std::fabs(after.rect.y - res.rect.y),
+                                                 std::fabs(after.rect.w - res.rect.w), std::fabs(after.rect.h - res.rect.h) });
+                    worstBoard = std::max(worstBoard, err);
+                    boardHolds = boardHolds && err < 1e-3f;
+                }
+            }
+            *w.GetComponent<RectTransformComponent>(subjects[s]) = original;
+        }
+        check(boardHolds, "anchor preset: solved on the board canvas (2069x1080), the resolved rect on that canvas is unchanged");
+        MYE_LOG_INFO("    worst preset rect error on the 2069x1080 board = %g", worstBoard);
+    }
+
+    // (10) アンカーの三角のドラッグ
+    {
+        const UIRect parentRect = { 0.0f, 0.0f, static_cast<float>(kScreenW), static_cast<float>(kScreenH) };
+        const auto start = [&](EntityID e, Handle h, DragStart& s) {
+            UIResolved pf;
+            MakeStart(w, e, Handle::Move, { 0.0f, 0.0f }, s, pf);
+            s.grab = { 0.0f, 0.0f };
+            const XMFLOAT2 at = uirectedit::AnchorPosition(s, h);
+            s.press = at;
+        };
+        const auto mouseAt = [&](float fx, float fy) { return XMFLOAT2{ parentRect.w * fx, parentRect.h * fy }; };
+        DragStart s;
+        start(stretch, Handle::AnchorTL, s);
+        const UIRect before = uilayout::RectFromTransform(s.rt, parentRect, 1.0f);
+        // 矩形を保つ: TL を (0.30, 0.20) へ
+        const uirectedit::AnchorDrag keep = uirectedit::DragAnchor(s, Handle::AnchorTL, mouseAt(0.30f, 0.20f), false, nullptr);
+        const UIRect keepRect = uilayout::RectFromTransform(keep.rt, parentRect, 1.0f);
+        check(Near(keep.rt.anchorMin.x, 0.30f, 1e-5f) && Near(keep.rt.anchorMin.y, 0.20f, 1e-5f) && keep.rt.anchorMax.x == 0.75f
+                  && keep.rt.anchorMax.y == 0.6f && Near(keepRect.x, before.x, 1e-3f) && Near(keepRect.y, before.y, 1e-3f)
+                  && Near(keepRect.w, before.w, 1e-3f) && Near(keepRect.h, before.h, 1e-3f),
+              "anchor drag: the top-left triangle moves anchorMin only and keeps the resolved rect");
+        check(Near(keep.shown.x, 0.30f, 1e-5f) && Near(keep.shown.y, 0.20f, 1e-5f), "anchor drag: the shown value is the grabbed anchor");
+        // Shift: 左辺 / 上辺が anchor と同じ距離だけ動き、右辺 / 下辺は動かない
+        const uirectedit::AnchorDrag shifted = uirectedit::DragAnchor(s, Handle::AnchorTL, mouseAt(0.30f, 0.20f), true, nullptr);
+        const UIRect shiftedRect = uilayout::RectFromTransform(shifted.rt, parentRect, 1.0f);
+        check(Near(shiftedRect.x, before.x + 0.05f * parentRect.w, 1e-2f) && Near(shiftedRect.y, before.y + 0.10f * parentRect.h, 1e-2f)
+                  && Near(shiftedRect.x + shiftedRect.w, before.x + before.w, 1e-2f)
+                  && Near(shiftedRect.y + shiftedRect.h, before.y + before.h, 1e-2f)
+                  && Near(shifted.rt.sizeDelta.x, s.rt.sizeDelta.x, 1e-2f) && Near(shifted.rt.sizeDelta.y, s.rt.sizeDelta.y, 1e-2f),
+              "anchor drag: Shift moves the rect's left / top edges with the anchor (margins kept, opposite edges fixed)");
+        // 範囲外・反対側を越える: 0..1 に収め、min は max を越えない
+        const uirectedit::AnchorDrag past = uirectedit::DragAnchor(s, Handle::AnchorTL, mouseAt(0.95f, -0.5f), false, nullptr);
+        check(past.rt.anchorMin.x == 0.75f && past.rt.anchorMin.y == 0.0f,
+              "anchor drag: the anchor stays in 0..1 and anchorMin never passes anchorMax");
+        // BR は max 側
+        DragStart sBr;
+        start(stretch, Handle::AnchorBR, sBr);
+        const uirectedit::AnchorDrag br = uirectedit::DragAnchor(sBr, Handle::AnchorBR, mouseAt(0.9f, 0.8f), false, nullptr);
+        check(br.rt.anchorMax.x == 0.9f && br.rt.anchorMax.y == 0.8f && br.rt.anchorMin.x == 0.25f && br.rt.anchorMin.y == 0.1f,
+              "anchor drag: the bottom-right triangle moves anchorMax only");
+        // スナップ: 0 / 0.5 / 1 の近く、Ctrl (nullptr) では吸着しない
+        uirectedit::AnchorSnap snap;
+        snap.xs = { 0.0f, 0.5f, 1.0f };
+        snap.ys = { 0.0f, 0.5f, 1.0f };
+        snap.tolX = 0.01f;
+        snap.tolY = 0.01f;
+        const uirectedit::AnchorDrag snapped = uirectedit::DragAnchor(sBr, Handle::AnchorBR, mouseAt(0.505f, 0.993f), false, &snap);
+        const uirectedit::AnchorDrag free = uirectedit::DragAnchor(sBr, Handle::AnchorBR, mouseAt(0.505f, 0.993f), false, nullptr);
+        check(snapped.rt.anchorMax.x == 0.5f && snapped.rt.anchorMax.y == 1.0f && Near(free.rt.anchorMax.x, 0.505f, 1e-5f)
+                  && Near(free.rt.anchorMax.y, 0.993f, 1e-5f),
+              "anchor drag: snaps to 0 / 0.5 / 1 within the tolerance, no snap without candidates (Ctrl)");
+        // 1 点に集まったアンカー (一致): 三角は個別に掴め、掴んだ成分だけが動いてアンカーが割れる。矩形は保つ
+        DragStart sFlat;
+        start(flat, Handle::AnchorBR, sFlat);
+        const UIRect flatBefore = uilayout::RectFromTransform(sFlat.rt, parentRect, 1.0f);
+        const uirectedit::AnchorDrag split = uirectedit::DragAnchor(sFlat, Handle::AnchorBR, mouseAt(0.5f, 0.5f), false, nullptr);
+        const UIRect splitRect = uilayout::RectFromTransform(split.rt, parentRect, 1.0f);
+        check(split.rt.anchorMin.x == sFlat.rt.anchorMin.x && split.rt.anchorMin.y == sFlat.rt.anchorMin.y && split.rt.anchorMax.x == 0.5f
+                  && split.rt.anchorMax.y == 0.5f && Near(splitRect.x, flatBefore.x, 1e-3f) && Near(splitRect.y, flatBefore.y, 1e-3f)
+                  && Near(splitRect.w, flatBefore.w, 1e-3f) && Near(splitRect.h, flatBefore.h, 1e-3f),
+              "anchor drag: a collapsed anchor splits when one triangle is pulled (only that triangle's components move, rect kept)");
+        // 反対側へ引いても min は動かない (max が min を下回らない)
+        const uirectedit::AnchorDrag backwards = uirectedit::DragAnchor(sFlat, Handle::AnchorBR, mouseAt(0.0f, 0.0f), false, nullptr);
+        check(backwards.rt.anchorMax.x == sFlat.rt.anchorMin.x && backwards.rt.anchorMax.y == sFlat.rt.anchorMin.y,
+              "anchor drag: pulling a collapsed triangle back past the point leaves it collapsed");
+        // 中心 (AnchorAll): 4 値をまとめて動かす。矩形は保つ。Shift で矩形ごと動く
+        start(flat, Handle::AnchorAll, sFlat);
+        const uirectedit::AnchorDrag together = uirectedit::DragAnchor(sFlat, Handle::AnchorAll, mouseAt(0.5f, 0.5f), false, nullptr);
+        const UIRect togetherRect = uilayout::RectFromTransform(together.rt, parentRect, 1.0f);
+        check(together.rt.anchorMin.x == 0.5f && together.rt.anchorMax.x == 0.5f && together.rt.anchorMin.y == 0.5f
+                  && together.rt.anchorMax.y == 0.5f && Near(togetherRect.x, flatBefore.x, 1e-3f) && Near(togetherRect.y, flatBefore.y, 1e-3f)
+                  && Near(togetherRect.w, flatBefore.w, 1e-3f),
+              "anchor drag: the center of collapsed anchors moves all four values together and keeps the rect");
+        const uirectedit::AnchorDrag together2 = uirectedit::DragAnchor(sFlat, Handle::AnchorAll, mouseAt(0.5f, 0.5f), true, nullptr);
+        const UIRect together2Rect = uilayout::RectFromTransform(together2.rt, parentRect, 1.0f);
+        check(Near(together2Rect.x, flatBefore.x + 0.5f * parentRect.w, 1e-2f) && Near(together2Rect.y, flatBefore.y + 0.5f * parentRect.h, 1e-2f)
+                  && Near(together2Rect.w, flatBefore.w, 1e-2f) && Near(together2.rt.anchoredPosition.x, sFlat.rt.anchoredPosition.x, 1e-2f),
+              "anchor drag: Shift with the center carries the whole rect along (anchoredPosition kept)");
+    }
+
+    // (11) Set Native Size
+    {
+        RectTransformComponent fixedRt;
+        fixedRt.anchorMin = { 0.5f, 0.5f };
+        fixedRt.anchorMax = { 0.5f, 0.5f };
+        fixedRt.anchoredPosition = { 10.0f, 20.0f };
+        fixedRt.pivot = { 0.5f, 0.5f };
+        uilayout::ApplyNativeSize(fixedRt, 256.0f, 128.0f);
+        check(fixedRt.sizeDelta.x == 256.0f && fixedRt.sizeDelta.y == 128.0f && fixedRt.anchoredPosition.x == 10.0f
+                  && fixedRt.pivot.x == 0.5f,
+              "native size: sizeDelta becomes the texture size, position and pivot stay");
+        RectTransformComponent stretchRt;
+        stretchRt.anchorMin = { 0.0f, 0.1f };
+        stretchRt.anchorMax = { 1.0f, 0.9f };
+        stretchRt.sizeDelta = { -20.0f, -30.0f };
+        stretchRt.anchoredPosition = { 5.0f, 6.0f };
+        uilayout::ApplyNativeSize(stretchRt, 256.0f, 128.0f);
+        check(stretchRt.anchorMax.x == 0.0f && stretchRt.anchorMax.y == 0.1f && stretchRt.anchorMin.x == 0.0f
+                  && stretchRt.sizeDelta.x == 256.0f && stretchRt.sizeDelta.y == 128.0f && stretchRt.anchoredPosition.y == 6.0f,
+              "native size: stretched anchors collapse to anchorMin");
+        const UIRect parentRect = { 0.0f, 0.0f, 1920.0f, 1080.0f };
+        const UIRect r = uilayout::RectFromTransform(stretchRt, parentRect, 1.0f);
+        check(Near(r.w, 256.0f, 1e-3f) && Near(r.h, 128.0f, 1e-3f), "native size: the resolved rect is exactly the texture size");
+    }
+
     if (failCount == 0) {
         MYE_LOG_INFO("==== UI rect edit self test: ALL PASS ====");
         return true;

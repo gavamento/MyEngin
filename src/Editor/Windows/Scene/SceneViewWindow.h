@@ -366,6 +366,7 @@ private:
     ImVec2 lastPickClick_ = ImVec2(0.0f, 0.0f); // 直前の左クリックの画面位置 (重なりの巡回に使う)
     bool lastPickClickValid_ = false;
     UiRectTool rectTool_;            // M111c: 主選択が画面 UI ノードのときのハンドルとドラッグ
+    bool rectToolHoldsMouse_ = false; // このフレーム Rect Tool が左ボタンを掴んでいる (Alt オービットを止める)
     int frontTabFrames_ = 0;         // >0 の間、毎フレーム Scene タブを前面へ要求する (ShowUiBoardView)
     void RenderUiBoard(EngineContext& ctx);
     UiBoardPass uiBoard_;    // 遅延 Init。ghostMesh_ の後・lines_ の前に合成する

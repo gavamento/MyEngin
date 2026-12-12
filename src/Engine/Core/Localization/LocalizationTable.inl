@@ -2030,6 +2030,13 @@ MYE_STR(Insp_PhysMatNote,     "Applied when assigned to a collider.",
 MYE_STR(Insp_PmOvFriction,    "Override Friction",   "摩擦を上書き")
 // M75a: RectTransform の解決済み矩形 (基準キャンバス上、キャンバス単位)。読み取り専用
 MYE_STR(Insp_UIResolvedRect,  "Rect: x %.1f  y %.1f  w %.1f  h %.1f", "矩形: x %.1f  y %.1f  w %.1f  h %.1f")
+// M111d: アンカープリセットの修飾キーの説明と Set Native Size
+MYE_STR(Insp_PresetHintShift,     "Shift: Also set pivot",    "Shift: ピボットも設定")
+MYE_STR(Insp_PresetHintAlt,       "Alt: Also set position",   "Alt: 位置も設定")
+MYE_STR(Insp_NativeSize,          "Set Native Size",          "ネイティブサイズ")
+MYE_STR(Insp_NativeSizeNoTexture, "No texture to take the size from", "サイズを取る画像がありません")
+MYE_STR(Insp_NativeSizePending,   "The texture is still loading",     "画像を読み込み中です")
+MYE_STR(Insp_NativeSizeDriven,    "The size is set by the layout",    "サイズはレイアウトが決めています")
 // M75e: 自動レイアウトに上書きされている RectTransform の欄
 MYE_STR(Insp_UIDrivenGroupPos,    "Position is set by the parent Layout Group",
                                   "位置は親の Layout Group が決めています")

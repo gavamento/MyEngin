@@ -379,6 +379,51 @@ RectSolve RectToTransform(const UIRect& rect, const UIRect& parentRect, DirectX:
     return out;
 }
 
+void ApplyAnchorPreset(RectTransformComponent& rt, int presetCol, int presetRow, bool setPivot, bool setPosition,
+                       const UIRect& resolvedRect, const UIRect& parentRect, float scale)
+{
+    // 列・行 → アンカーと pivot (y は下向き: 上 = 0)。伸縮 (3) はアンカーが 0..1、pivot は 0.5
+    const auto axisValue = [](int index) { return (index == 1) ? 0.5f : (index == 2) ? 1.0f : 0.0f; };
+    const float minX = axisValue(presetCol);
+    const float minY = axisValue(presetRow);
+    const DirectX::XMFLOAT2 anchorMin = { minX, minY };
+    const DirectX::XMFLOAT2 anchorMax = { (presetCol == 3) ? 1.0f : minX, (presetRow == 3) ? 1.0f : minY };
+    const DirectX::XMFLOAT2 pivot = setPivot
+        ? DirectX::XMFLOAT2{ (presetCol == 3) ? 0.5f : minX, (presetRow == 3) ? 0.5f : minY }
+        : rt.pivot;
+
+    const RectSolve solve = RectToTransform(resolvedRect, parentRect, anchorMin, anchorMax, pivot, scale);
+    // 逆算の桁落ちで値が揺れないよう、見た目に影響しない差 (1e-3 未満) は元の値を保つ
+    constexpr float kKeepEpsilon = 1e-3f;
+    const auto keep = [](float original, float computed) {
+        return (std::fabs(computed - original) < kKeepEpsilon) ? original : computed;
+    };
+    DirectX::XMFLOAT2 position = { keep(rt.anchoredPosition.x, solve.anchoredPosition.x),
+                                   keep(rt.anchoredPosition.y, solve.anchoredPosition.y) };
+    DirectX::XMFLOAT2 size = { keep(rt.sizeDelta.x, solve.sizeDelta.x), keep(rt.sizeDelta.y, solve.sizeDelta.y) };
+    if (setPosition) {
+        // 固定軸: pivot をアンカー点へ (大きさは解決済みの矩形のまま)。伸縮軸: 親の端いっぱい (余白 0)
+        position = { 0.0f, 0.0f };
+        if (presetCol == 3) {
+            size.x = 0.0f;
+        }
+        if (presetRow == 3) {
+            size.y = 0.0f;
+        }
+    }
+    rt.anchorMin = anchorMin;
+    rt.anchorMax = anchorMax;
+    rt.pivot = pivot;
+    rt.anchoredPosition = position;
+    rt.sizeDelta = size;
+}
+
+void ApplyNativeSize(RectTransformComponent& rt, float width, float height)
+{
+    rt.anchorMax = rt.anchorMin;
+    rt.sizeDelta = { width, height };
+}
+
 bool ResolveParentFrame(World& world, EntityID e, int screenW, int screenH, const UIWorldContext* wc,
                         LayoutScratch* scratch, UIResolved& out)
 {

@@ -142,6 +142,18 @@ struct RectSolve {
 RectSolve RectToTransform(const UIRect& rect, const UIRect& parentRect, DirectX::XMFLOAT2 anchorMin,
                           DirectX::XMFLOAT2 anchorMax, DirectX::XMFLOAT2 pivot, float scale);
 
+// アンカープリセット (Inspector の 4x4) を rt へ書く。col / row = 0:左・上 1:中央 2:右・下 3:伸縮。
+// 修飾なし = アンカーだけ変えて解決済み矩形 resolvedRect を保つ。setPivot = pivot もプリセットの点 (伸縮軸は 0.5)
+// にする (矩形は保つ)。setPosition = 位置もプリセットへ: 固定軸は anchoredPosition 0 (pivot がアンカー点)、
+// 伸縮軸は端の余白 0 (sizeDelta 0・anchoredPosition 0)。rotation / scale は触らない。
+// resolvedRect / parentRect は rt の持ち主の属するキャンバスの単位、scale は RectFromTransform と同じ距離スケール
+void ApplyAnchorPreset(RectTransformComponent& rt, int presetCol, int presetRow, bool setPivot, bool setPosition,
+                       const UIRect& resolvedRect, const UIRect& parentRect, float scale);
+
+// Set Native Size: anchorMax = anchorMin にして sizeDelta を画像の寸法 (1 px = 1 キャンバス単位) にする。
+// anchoredPosition と pivot はそのまま
+void ApplyNativeSize(RectTransformComponent& rt, float width, float height);
+
 // 2x3 アフィン (M75a: rotation / scale)。p' = (a*x + c*y + tx, b*x + d*y + ty)。
 // 描画は 4 頂点に掛け、ヒットテストは点を逆変換してローカル軸平行矩形で判定する。
 // ★rotation == 0 && scale == (1,1) の要素 (と祖先) は hasXform=false で通さない (恒等ゲート)

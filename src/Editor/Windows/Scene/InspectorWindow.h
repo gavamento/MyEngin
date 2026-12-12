@@ -120,11 +120,22 @@ public:
     void OnImGui(EngineContext& ctx, Selection& selection, UndoStack& undo,
                  AssetPreviewCache& preview, bool inPlayMode);
 
+    // 作者が見ているキャンバスの寸法 (板と同じ uiboard::BoardCanvas。EditorApp が毎フレーム渡す)。
+    // アンカープリセットが「見えている矩形を保つ」ための基準。0 以下は基準解像度
+    void SetAuthoringCanvas(int w, int h)
+    {
+        authoringCanvasW_ = w;
+        authoringCanvasH_ = h;
+    }
+
     // AI の変更の強調 (M104m2): フィールド・コンポーネントの印と Before のツールチップ。所有は EditorApp。null なら何も出さない
     void SetChangeOverlay(const SceneChangeOverlay* overlay) { changeMarks_.SetOverlay(overlay); }
     const InspectorChangeMarks& ChangeMarks() const { return changeMarks_; }
 
 private:
+    int authoringCanvasW_ = 0;
+    int authoringCanvasH_ = 0;
+
     // アセット選択時の表示 (M40c): 名前/種別/GUID + テクスチャは Import Settings 編集
     void DrawAssetInspector(EngineContext& ctx, Selection& selection, UndoStack& undo, AssetPreviewCache& preview);
 

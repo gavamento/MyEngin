@@ -1171,6 +1171,140 @@ void InspectorWindow::DrawComponentContextMenu(EngineContext& ctx, Selection& se
     ImGui::EndPopup();
 }
 
+namespace {
+
+// アンカープリセットを選択中の全 RectTransform に適用して Undo 1 件にする (M111d)。
+// 解決済み矩形と基準矩形は書き込みの前に全員分を求める (親子を同時に選んでも、先に書いた親が子の解決結果を変えない)。
+// Canvas を持つ要素・ワールド追従の根は基準矩形が無いので、アンカーだけを書く
+void ApplyAnchorPresetToSelection(EngineContext& ctx, Selection& selection, UndoStack& undo,
+                                  const std::vector<uint64_t>& fids, const std::vector<void*>& comps, int col,
+                                  int row, bool setPivot, bool setPosition, int canvasW, int canvasH)
+{
+    struct Input {
+        uilayout::UIRect rect;
+        uilayout::UIRect parent;
+        float scale = 1.0f;
+        bool ok = false;
+    };
+    World& world = ctx.scene->GetWorld();
+    // 保つ矩形は作者が見ているキャンバス (板と同じ) で解く。基準解像度で解くと、GameView が 16:9 でないとき伸縮要素が跳ぶ
+    const uilayout::CanvasDesc& def = uilayout::DefaultCanvasDesc();
+    const int screenW = canvasW > 0 ? canvasW : def.referenceW;
+    const int screenH = canvasH > 0 ? canvasH : def.referenceH;
+    std::vector<Input> inputs(comps.size());
+    for (size_t i = 0; i < comps.size() && i < fids.size(); ++i) {
+        const GameObject go = ctx.scene->FindByFileId(fids[i]);
+        if (!go) {
+            continue;
+        }
+        const uilayout::UIResolved res = uilayout::Resolve(world, go.Id(), screenW, screenH, nullptr);
+        uilayout::UIResolved parent;
+        if (res.visible
+            && uilayout::ResolveParentFrame(world, go.Id(), screenW, screenH, nullptr, nullptr, parent)) {
+            inputs[i] = { res.rect, parent.rect, res.scale, true };
+        }
+    }
+    undo.Record("Modify", *ctx.scene, selection, fids, UndoStack::StructuralChanges::None, [&] {
+        for (size_t i = 0; i < comps.size(); ++i) {
+            auto* rt = static_cast<RectTransformComponent*>(comps[i]);
+            if (inputs[i].ok) {
+                uilayout::ApplyAnchorPreset(*rt, col, row, setPivot, setPosition, inputs[i].rect, inputs[i].parent,
+                                            inputs[i].scale);
+                continue;
+            }
+            const auto axisValue = [](int index) { return (index == 1) ? 0.5f : (index == 2) ? 1.0f : 0.0f; };
+            rt->anchorMin = { axisValue(col), axisValue(row) };
+            rt->anchorMax = { (col == 3) ? 1.0f : axisValue(col), (row == 3) ? 1.0f : axisValue(row) };
+        }
+    });
+}
+
+// Set Native Size が使えない理由 (使えるなら nullptr)。使えるとき outWidth / outHeight に画像の寸法を返す
+const char* NativeSizeBlocker(EngineContext& ctx, EntityID e, const UIElementComponent& el, float& outWidth,
+                              float& outHeight)
+{
+    if (el.kind != 0 || el.texture.value == 0) {
+        return Tr(StrId::Insp_NativeSizeNoTexture);
+    }
+    if (ctx.resources == nullptr || ctx.resources->textures.IsPending(el.texture)) {
+        return Tr(StrId::Insp_NativeSizePending);
+    }
+    const Texture* tex = ctx.resources->textures.Get(el.texture);
+    if (tex == nullptr || tex->width <= 0 || tex->height <= 0) {
+        return Tr(StrId::Insp_NativeSizeNoTexture);
+    }
+    if (uilayout::LayoutDrivenBits(ctx.scene->GetWorld(), e) != 0) {
+        return Tr(StrId::Insp_NativeSizeDriven);
+    }
+    outWidth = static_cast<float>(tex->width);
+    outHeight = static_cast<float>(tex->height);
+    return nullptr;
+}
+
+// UIElement (kind 0) の「ネイティブサイズ」ボタン。選択中の UIElement のうち使えるものだけに適用して Undo 1 件。
+// 1 つも使えなければ無効表示で、ホバーに理由 (主選択の分) を出す。押した直後は構造変更 (RectTransform の追加) で
+// コンポーネントの実体が動くので、呼び出し側はこの後 row.comps を読まないこと
+void DrawNativeSizeButton(EngineContext& ctx, Selection& selection, UndoStack& undo,
+                          const std::vector<uint64_t>& fids, const std::vector<void*>& comps)
+{
+    struct Target {
+        uint64_t fid;
+        EntityID e;
+        float w;
+        float h;
+    };
+    std::vector<Target> targets;
+    const char* reason = nullptr;
+    for (size_t i = 0; i < comps.size() && i < fids.size(); ++i) {
+        const GameObject go = ctx.scene->FindByFileId(fids[i]);
+        if (!go) {
+            continue;
+        }
+        float w = 0.0f;
+        float h = 0.0f;
+        const char* blocker = NativeSizeBlocker(ctx, go.Id(), *static_cast<const UIElementComponent*>(comps[i]), w, h);
+        if (blocker == nullptr) {
+            targets.push_back({ fids[i], go.Id(), w, h });
+        } else if (reason == nullptr) {
+            reason = blocker;
+        }
+    }
+    const bool usable = !targets.empty();
+    ImGui::BeginDisabled(!usable);
+    const bool pressed = ImGui::Button(Tr(StrId::Insp_NativeSize));
+    ImGui::EndDisabled();
+    if (!usable && reason != nullptr && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", reason);
+    }
+    if (!pressed || !usable) {
+        return;
+    }
+    std::vector<uint64_t> targetFids;
+    for (const Target& t : targets) {
+        targetFids.push_back(t.fid);
+    }
+    undo.Record("Set Native Size", *ctx.scene, selection, targetFids, UndoStack::StructuralChanges::Apply, [&] {
+        World& world = ctx.scene->GetWorld();
+        bool added = false;
+        for (const Target& t : targets) {
+            if (world.GetComponent<RectTransformComponent>(t.e) == nullptr) {
+                world.AddComponent<RectTransformComponent>(t.e);
+                added = true;
+            }
+        }
+        if (added) {
+            world.ApplyStructuralChanges(); // 足した実体が見えるようにしてから値を書く
+        }
+        for (const Target& t : targets) {
+            if (auto* rt = world.GetComponent<RectTransformComponent>(t.e)) {
+                uilayout::ApplyNativeSize(*rt, t.w, t.h);
+            }
+        }
+    });
+}
+
+} // namespace
+
 // フィールド行 (リフレクションの表から自動生成) と、行ごとのプレハブオーバーライド表示。
 // 末尾に RectTransform の解決済み矩形 (読み取り専用) を足す
 void InspectorWindow::DrawComponentFields(EngineContext& ctx, Selection& selection, UndoStack& undo,
@@ -1359,6 +1493,10 @@ void InspectorWindow::DrawComponentFields(EngineContext& ctx, Selection& selecti
         if ((driven & uilayout::kDrivenByDropdown) != 0) {
             ImGui::TextDisabled("%s", Tr(StrId::Insp_UIDrivenDropdown)); // M75g
         }
+    }
+    // M111d: 画像の寸法に合わせる。★構造変更を起こし得るので、このブロックは関数の最後に置く
+    if (std::strcmp(desc.name, "UIElement") == 0 && static_cast<const UIElementComponent*>(comp)->kind == 0) {
+        DrawNativeSizeButton(ctx, selection, undo, row.fids, row.comps);
     }
 }
 
@@ -2731,6 +2869,10 @@ bool InspectorWindow::DrawField(EngineContext& ctx, const char* componentName, v
             const char* const* colNames = ja ? kUIPresetColJa : kUIPresetColLabels;
             const char* const* rowNames = ja ? kUIPresetRowJa : kUIPresetRowLabels;
             const auto* cur = static_cast<const RectTransformComponent*>(comp);
+            // Shift = pivot もプリセットの点へ、Alt = 位置もプリセットへ (M111d)。修飾なしは解決済みの矩形を保つ
+            const ImGuiIO& presetIo = ImGui::GetIO();
+            const bool presetSetPivot = presetIo.KeyShift;
+            const bool presetSetPosition = presetIo.KeyAlt;
             ImGui::BeginGroup();
             for (int row = 0; row < 4; ++row) {
                 for (int col = 0; col < 4; ++col) {
@@ -2749,15 +2891,10 @@ bool InspectorWindow::DrawField(EngineContext& ctx, const char* componentName, v
                         ImGui::PushStyleColor(ImGuiCol_Button, c);
                         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, c);
                     }
-                    if (ImGui::Button("##preset", ImVec2(18, 18)) && !sel) {
-                        undo.Record("Modify", *ctx.scene, selection, fids,
-                                    UndoStack::StructuralChanges::None, [&] {
-                            for (void* c2 : comps) {
-                                auto* rt = static_cast<RectTransformComponent*>(c2);
-                                rt->anchorMin = { minX, minY };
-                                rt->anchorMax = { maxX, maxY };
-                            }
-                        });
+                    // 選択済みのプリセットでも、修飾キーを押していれば pivot / 位置を設定し直せる
+                    if (ImGui::Button("##preset", ImVec2(18, 18)) && (!sel || presetSetPivot || presetSetPosition)) {
+                        ApplyAnchorPresetToSelection(ctx, selection, undo, fids, comps, col, row, presetSetPivot,
+                                                     presetSetPosition, authoringCanvasW_, authoringCanvasH_);
                         changed = true;
                     }
                     if (sel) {
@@ -2768,6 +2905,22 @@ bool InspectorWindow::DrawField(EngineContext& ctx, const char* componentName, v
                     }
                     ImGui::PopID();
                 }
+            }
+            // 押しているキーの側を強調する説明行
+            {
+                const ImVec4 accent(1.0f, 0.78f, 0.35f, 1.0f); // 押しているキーの側 (ハンドルのホバー色と同じ橙)
+                const ImVec4 dim = ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+                ImGui::PushStyleColor(ImGuiCol_Text, presetSetPivot ? accent : dim);
+                ImGui::TextUnformatted(Tr(StrId::Insp_PresetHintShift));
+                ImGui::PopStyleColor();
+                ImGui::SameLine(0.0f, 0.0f);
+                ImGui::PushStyleColor(ImGuiCol_Text, dim);
+                ImGui::TextUnformatted(" / ");
+                ImGui::PopStyleColor();
+                ImGui::SameLine(0.0f, 0.0f);
+                ImGui::PushStyleColor(ImGuiCol_Text, presetSetPosition ? accent : dim);
+                ImGui::TextUnformatted(Tr(StrId::Insp_PresetHintAlt));
+                ImGui::PopStyleColor();
             }
             ImGui::EndGroup();
         }

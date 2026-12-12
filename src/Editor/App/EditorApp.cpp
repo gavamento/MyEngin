@@ -8,6 +8,8 @@
 #include <vector>
 
 #include <Windows.h>
+
+#include "Engine/Engine/UI/UIBoard.h" // M111d: プリセットが保つ矩形の基準 (板と同じキャンバス)
 #include <commdlg.h>
 #include <shellapi.h>
 
@@ -610,6 +612,8 @@ void EditorApp::OnRenderViews(EngineContext& ctx)
         boardIn.worldCtx = gameView_.LastUiWorldContext();
         gameView_.LastRenderSize(boardIn.gameW, boardIn.gameH);
         sceneView_.SetUiBoardInput(boardIn);
+        const uilayout::CanvasInfo boardCanvas = uiboard::BoardCanvas(boardIn.gameW, boardIn.gameH);
+        inspector_.SetAuthoringCanvas(boardCanvas.w, boardCanvas.h);
     }
     if (actorEdit_) {
         // ミニシーン編集モード (M48k): SceneView だけアセットのミニシーンを描く。

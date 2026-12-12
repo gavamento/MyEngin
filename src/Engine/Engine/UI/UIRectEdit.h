@@ -6,6 +6,7 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 #include <DirectXMath.h>
 
@@ -23,7 +24,7 @@ namespace uirectedit {
 using DirectX::XMFLOAT2;
 using uilayout::UIRect;
 
-enum class Handle : uint8_t { None, Move, Pivot, Rotate, TL, T, TR, R, BR, B, BL, L };
+enum class Handle : uint8_t { None, Move, Pivot, Rotate, TL, T, TR, R, BR, B, BL, L, AnchorTL, AnchorTR, AnchorBR, AnchorBL, AnchorAll };
 
 // 矩形の中の位置 (0..1)。角・辺の中点のハンドルの置き場
 inline XMFLOAT2 HandleUv(Handle h)
@@ -43,6 +44,12 @@ inline XMFLOAT2 HandleUv(Handle h)
 inline bool IsResizeHandle(Handle h)
 {
     return h >= Handle::TL && h <= Handle::L;
+}
+// アンカーの三角。TL = anchorMin.x / anchorMin.y、BR = anchorMax.x / anchorMax.y、TR = max.x / min.y、BL = min.x / max.y。
+// AnchorAll = 1 点に集まったアンカーの中心 (4 値をまとめて動かす)
+inline bool IsAnchorHandle(Handle h)
+{
+    return h >= Handle::AnchorTL && h <= Handle::AnchorAll;
 }
 
 // 2x2 の線形部 (UIXform の a b c d と同じ並び: x' = a*x + c*y, y' = b*x + d*y)
@@ -253,6 +260,109 @@ inline RectTransformComponent DragPivot(const DragStart& s, XMFLOAT2 mouse)
     const XMFLOAT2 shift = Apply({ A.a - 1.0f, A.b, A.c, A.d - 1.0f }, delta);
     const UIRect r = { s.rect.x + shift.x, s.rect.y + shift.y, s.rect.w, s.rect.h };
     return detail::WriteBack(s, r, newPivot, false, false);
+}
+
+// アンカーのドラッグのスナップ候補 (親矩形に対する 0..1 の比) と、吸着する幅 (同じ比の単位)
+struct AnchorSnap {
+    std::vector<float> xs;
+    std::vector<float> ys;
+    float tolX = 0.0f;
+    float tolY = 0.0f;
+};
+
+struct AnchorDrag {
+    RectTransformComponent rt; // 書き込む値
+    XMFLOAT2 shown = { 0.0f, 0.0f }; // 掴んでいる三角のアンカー値 (x, y)。ドラッグ中の表示用
+};
+
+// アンカーの三角の押下時の位置 (親フレーム)。DragStart::grab を作るのに使う
+inline XMFLOAT2 AnchorPosition(const DragStart& s, Handle h)
+{
+    const bool maxX = (h == Handle::AnchorTR || h == Handle::AnchorBR);
+    const bool maxY = (h == Handle::AnchorBR || h == Handle::AnchorBL);
+    const float fx = maxX ? s.rt.anchorMax.x : s.rt.anchorMin.x;
+    const float fy = maxY ? s.rt.anchorMax.y : s.rt.anchorMin.y;
+    return { s.parentRect.x + s.parentRect.w * fx, s.parentRect.y + s.parentRect.h * fy };
+}
+
+namespace detail {
+
+// v に最も近い候補が tol 以内ならそこへ吸着する
+inline float SnapToCandidates(float v, const std::vector<float>& candidates, float tol)
+{
+    float best = v;
+    float bestDist = tol;
+    for (const float c : candidates) {
+        const float d = std::fabs(c - v);
+        if (d <= bestDist) {
+            bestDist = d;
+            best = c;
+        }
+    }
+    return best;
+}
+
+} // namespace detail
+
+// アンカーの三角のドラッグ。掴んだ三角が担う成分 (min / max) を 0..1 で動かし、矩形を保つよう
+// anchoredPosition / sizeDelta を逆算する。1 点に集まっていても三角は個別に掴め、掴んだ成分だけが動いて
+// アンカーが割れる。AnchorAll は 4 値 (min と max の両方) をまとめて動かす。shift = 矩形の対応する辺も同じ距離だけ一緒に動かす (アンカーとの余白を保つ)。
+// snap == nullptr は吸着しない (Ctrl)
+inline AnchorDrag DragAnchor(const DragStart& s, Handle h, XMFLOAT2 mouse, bool shift, const AnchorSnap* snap)
+{
+    AnchorDrag out;
+    out.rt = s.rt;
+    const UIRect& P = s.parentRect;
+    if (!IsAnchorHandle(h) || !(P.w > 0.0f) || !(P.h > 0.0f)) {
+        return out;
+    }
+    const bool ownsMaxX = (h == Handle::AnchorTR || h == Handle::AnchorBR);
+    const bool ownsMaxY = (h == Handle::AnchorBR || h == Handle::AnchorBL);
+    float fx = std::clamp((mouse.x + s.grab.x - P.x) / P.w, 0.0f, 1.0f);
+    float fy = std::clamp((mouse.y + s.grab.y - P.y) / P.h, 0.0f, 1.0f);
+    if (snap != nullptr) {
+        fx = detail::SnapToCandidates(fx, snap->xs, snap->tolX);
+        fy = detail::SnapToCandidates(fy, snap->ys, snap->tolY);
+    }
+
+    // 軸ごとの新しい min / max と、矩形の辺の移動量 (親フレームの距離)
+    const bool together = (h == Handle::AnchorAll);
+    const auto solveAxis = [&](float curMin, float curMax, bool ownsMax, float f, float& newMin, float& newMax) {
+        newMin = curMin;
+        newMax = curMax;
+        if (together) {
+            newMin = f;
+            newMax = f;
+        } else if (ownsMax) {
+            newMax = std::max(f, curMin);
+        } else {
+            newMin = std::min(f, curMax);
+        }
+    };
+    XMFLOAT2 newMin;
+    XMFLOAT2 newMax;
+    solveAxis(s.rt.anchorMin.x, s.rt.anchorMax.x, ownsMaxX, fx, newMin.x, newMax.x);
+    solveAxis(s.rt.anchorMin.y, s.rt.anchorMax.y, ownsMaxY, fy, newMin.y, newMax.y);
+
+    UIRect rect = s.rect;
+    if (shift) {
+        const float dLeft = (newMin.x - s.rt.anchorMin.x) * P.w;
+        const float dRight = (newMax.x - s.rt.anchorMax.x) * P.w;
+        const float dTop = (newMin.y - s.rt.anchorMin.y) * P.h;
+        const float dBottom = (newMax.y - s.rt.anchorMax.y) * P.h;
+        rect.x += dLeft;
+        rect.w = std::max(0.0f, rect.w - dLeft + dRight);
+        rect.y += dTop;
+        rect.h = std::max(0.0f, rect.h - dTop + dBottom);
+    }
+    const uilayout::RectSolve solve = uilayout::RectToTransform(rect, P, newMin, newMax, s.rt.pivot, s.distScale);
+    out.rt.anchorMin = newMin;
+    out.rt.anchorMax = newMax;
+    out.rt.anchoredPosition = { detail::Keep(s.rt.anchoredPosition.x, solve.anchoredPosition.x),
+                                detail::Keep(s.rt.anchoredPosition.y, solve.anchoredPosition.y) };
+    out.rt.sizeDelta = { detail::Keep(s.rt.sizeDelta.x, solve.sizeDelta.x), detail::Keep(s.rt.sizeDelta.y, solve.sizeDelta.y) };
+    out.shown = { ownsMaxX ? newMax.x : newMin.x, ownsMaxY ? newMax.y : newMin.y };
+    return out;
 }
 
 inline RectTransformComponent DragApply(const DragStart& s, Handle h, XMFLOAT2 mouse, const Modifiers& mod)

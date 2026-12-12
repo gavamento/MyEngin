@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <vector>
 
 #include "Editor/App/EditorSettings.h"
 #include "Editor/Scene/Selection.h"
@@ -26,8 +28,8 @@ namespace mye {
 namespace {
 
 using uirectedit::Handle;
+using namespace uirecttool;
 
-constexpr float kNearW = 0.1f;               // これ以下のクリップ w (カメラの背面・直近) は投影しない
 constexpr float kHandleSizePx = 8.0f;        // ハンドルの四角 (一辺、画面 px。ズームに依らない)
 constexpr float kHandleHitHalfPx = 7.0f;     // ハンドルの当たり (中心からの Chebyshev 距離)
 constexpr float kPivotRadiusPx = 6.0f;       // pivot の輪の半径
@@ -36,8 +38,10 @@ constexpr float kRotateInnerPx = 8.0f;       // 回転の帯 = 角から画面�
 constexpr float kRotateOuterPx = 20.0f;
 constexpr float kMoveStartPx = 4.0f;         // 矩形の中を押してから、これだけ動いたら移動を始める (それまではクリック)
 constexpr float kShortEdgePx = 24.0f;        // これより短い辺の中点にはハンドルを出さない
-constexpr float kDashOnPx = 6.0f;
-constexpr float kDashOffPx = 4.0f;
+constexpr float kDashThicknessPx = 1.5f;
+constexpr float kAnchorSnapPx = 6.0f;        // アンカーのスナップが吸着する画面上の距離
+constexpr ImU32 kAnchorFill = IM_COL32(255, 255, 255, 255);
+constexpr ImU32 kAnchorEdge = IM_COL32(25, 25, 30, 255);
 constexpr ImU32 kHandleFill = IM_COL32(255, 255, 255, 255);
 constexpr ImU32 kHandleFillHot = IM_COL32(255, 200, 90, 255);
 constexpr ImU32 kHandleEdge = IM_COL32(40, 110, 255, 255);
@@ -50,155 +54,6 @@ bool SameRect(const RectTransformComponent& a, const RectTransformComponent& b)
         && a.anchoredPosition.x == b.anchoredPosition.x && a.anchoredPosition.y == b.anchoredPosition.y
         && a.sizeDelta.x == b.sizeDelta.x && a.sizeDelta.y == b.sizeDelta.y && a.rotation == b.rotation
         && a.scale.x == b.scale.x && a.scale.y == b.scale.y && a.basis == b.basis;
-}
-
-// ワールド → 画面 px。カメラの背面は false
-bool Project(const XMFLOAT4X4& viewProj, const ImVec2& imgPos, const ImVec2& size, const XMFLOAT3& p, ImVec2& out)
-{
-    const XMVECTOR clip = XMVector4Transform(XMVectorSet(p.x, p.y, p.z, 1.0f), XMLoadFloat4x4(&viewProj));
-    const float w = XMVectorGetW(clip);
-    if (!(w > kNearW)) {
-        return false;
-    }
-    out = ImVec2(imgPos.x + (XMVectorGetX(clip) / w * 0.5f + 0.5f) * size.x,
-                 imgPos.y + (0.5f - XMVectorGetY(clip) / w * 0.5f) * size.y);
-    return true;
-}
-
-// 主選択の矩形フレームの点 (要素のキャンバス単位) → 画面 px
-bool RectPointToScreen(const UiRectTool::View& v, const XMFLOAT4X4& viewProj, const uilayout::UIResolved& res, float k,
-                       float x, float y, ImVec2& out)
-{
-    float cx = x;
-    float cy = y;
-    if (res.hasXform) {
-        uilayout::XformPoint(res.xform, x, y, cx, cy);
-    }
-    const XMFLOAT3 world = uiboard::CanvasToWorld(cx * k, cy * k, v.canvasH);
-    return Project(viewProj, v.imgPos, v.size, world, out);
-}
-
-// マウス (画面 px) → 板 (z = 0) の上の既定キャンバス座標。レイが板と平行 / 背後なら false
-bool MouseToBoardCanvas(const UiRectTool::View& v, const ImVec2& mouse, float& outCx, float& outCy)
-{
-    if (v.size.x <= 0.0f || v.size.y <= 0.0f) {
-        return false;
-    }
-    const float ndcX = ((mouse.x - v.imgPos.x) / v.size.x) * 2.0f - 1.0f;
-    const float ndcY = 1.0f - ((mouse.y - v.imgPos.y) / v.size.y) * 2.0f;
-    const XMMATRIX viewProj = XMMatrixMultiply(XMLoadFloat4x4(&v.viewMatrix), XMLoadFloat4x4(&v.projMatrix));
-    XMVECTOR det;
-    const XMMATRIX inv = XMMatrixInverse(&det, viewProj);
-    if (XMVectorGetX(det) == 0.0f) {
-        return false;
-    }
-    XMFLOAT3 ro;
-    XMFLOAT3 rd;
-    const XMVECTOR nearP = XMVector3TransformCoord(XMVectorSet(ndcX, ndcY, 0.0f, 1.0f), inv);
-    const XMVECTOR farP = XMVector3TransformCoord(XMVectorSet(ndcX, ndcY, 1.0f, 1.0f), inv);
-    XMStoreFloat3(&ro, nearP);
-    XMStoreFloat3(&rd, XMVector3Normalize(XMVectorSubtract(farP, nearP)));
-    if (std::fabs(rd.z) < 1e-6f) {
-        return false;
-    }
-    const float t = -ro.z / rd.z;
-    if (!(t > 0.0f)) {
-        return false;
-    }
-    uiboard::WorldToCanvas(ro.x + rd.x * t, ro.y + rd.y * t, v.canvasH, outCx, outCy);
-    return true;
-}
-
-// マウス → 要素の親フレーム (要素のキャンバス単位、親の回転を戻した座標)
-bool MouseToParentFrame(const UiRectTool::View& v, const uilayout::UIResolved& parentFrame, float k, const ImVec2& mouse,
-                        XMFLOAT2& out)
-{
-    float cx = 0.0f;
-    float cy = 0.0f;
-    if (!MouseToBoardCanvas(v, mouse, cx, cy) || !(k > 0.0f)) {
-        return false;
-    }
-    cx /= k;
-    cy /= k;
-    if (parentFrame.hasXform) {
-        uilayout::UIXform inv;
-        if (!uilayout::InvertXform(parentFrame.xform, inv)) {
-            return false;
-        }
-        uilayout::XformPoint(inv, cx, cy, cx, cy);
-    }
-    out = { cx, cy };
-    return true;
-}
-
-// 凸四角形 (画面 px) の内側か
-bool InsideQuad(const ImVec2 q[4], const ImVec2& p)
-{
-    bool pos = false;
-    bool neg = false;
-    for (int i = 0; i < 4; ++i) {
-        const ImVec2& a = q[i];
-        const ImVec2& b = q[(i + 1) % 4];
-        const float cross = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
-        pos = pos || cross > 0.0f;
-        neg = neg || cross < 0.0f;
-    }
-    return !(pos && neg);
-}
-
-float Dist(const ImVec2& a, const ImVec2& b)
-{
-    return std::hypot(a.x - b.x, a.y - b.y);
-}
-
-bool InsideImage(const UiRectTool::View& v, const ImVec2& p)
-{
-    return p.x >= v.imgPos.x && p.y >= v.imgPos.y && p.x < v.imgPos.x + v.size.x && p.y < v.imgPos.y + v.size.y;
-}
-
-// リサイズのハンドルに対応するカーソル。中心から見た向きで決める (回転した矩形でも向きが合う)
-ImGuiMouseCursor ResizeCursor(const ImVec2& center, const ImVec2& at)
-{
-    const float dx = std::fabs(at.x - center.x);
-    const float dy = std::fabs(at.y - center.y);
-    if (dx > 2.0f * dy) {
-        return ImGuiMouseCursor_ResizeEW;
-    }
-    if (dy > 2.0f * dx) {
-        return ImGuiMouseCursor_ResizeNS;
-    }
-    return ((at.x - center.x) * (at.y - center.y) > 0.0f) ? ImGuiMouseCursor_ResizeNWSE : ImGuiMouseCursor_ResizeNESW;
-}
-
-void DrawDashedLine(ImDrawList* dl, const ImVec2& a, const ImVec2& b, ImU32 color, float thickness)
-{
-    const float len = Dist(a, b);
-    if (len < 1e-3f) {
-        return;
-    }
-    const ImVec2 dir((b.x - a.x) / len, (b.y - a.y) / len);
-    for (float t = 0.0f; t < len; t += kDashOnPx + kDashOffPx) {
-        const float t1 = std::min(len, t + kDashOnPx);
-        dl->AddLine(ImVec2(a.x + dir.x * t, a.y + dir.y * t), ImVec2(a.x + dir.x * t1, a.y + dir.y * t1), color, thickness);
-    }
-}
-
-// 8 つのハンドルの並び (Geometry の corner[i] / edgeMid[i] の添字と対応)。左上から時計回り
-constexpr Handle kCornerHandles[4] = { Handle::TL, Handle::TR, Handle::BR, Handle::BL };
-constexpr Handle kEdgeHandles[4] = { Handle::T, Handle::R, Handle::B, Handle::L };
-
-// リサイズのハンドルの画面位置 (角は corner、辺は edgeMid)
-ImVec2 ResizeHandleScreenPos(const UiRectTool::Geometry& g, Handle handle)
-{
-    for (int i = 0; i < 4; ++i) {
-        if (kCornerHandles[i] == handle) {
-            return g.corner[i];
-        }
-        if (kEdgeHandles[i] == handle) {
-            return g.edgeMid[i];
-        }
-    }
-    return g.center;
 }
 
 } // namespace
@@ -284,9 +139,37 @@ bool UiRectTool::Update(EngineContext& ctx, Selection& selection, UndoStack& und
         g.edgeShown[i] = Dist(g.corner[i], g.corner[(i + 1) % 4]) >= kShortEdgePx;
     }
     g.valid = projected;
+    // アンカーの三角: 親矩形の上のアンカー点。外向き = 親フレームの軸 (画面へ写した向き) で決める
+    const uilayout::UIRect& pr = g.parent.rect;
+    if (projected && hasParent && pr.w > 0.0f && pr.h > 0.0f) {
+        const XMFLOAT2 amin = rtc ? rtc->anchorMin : XMFLOAT2{ 0.0f, 0.0f };
+        const XMFLOAT2 amax = rtc ? rtc->anchorMax : XMFLOAT2{ 0.0f, 0.0f };
+        const float fx[4] = { amin.x, amax.x, amax.x, amin.x };
+        const float fy[4] = { amin.y, amin.y, amax.y, amax.y };
+        ImVec2 origin;
+        ImVec2 axisX;
+        ImVec2 axisY;
+        bool ok = RectPointToScreen(view, g.viewProj, g.parent, g.canvasScale, pr.x, pr.y, origin)
+            && RectPointToScreen(view, g.viewProj, g.parent, g.canvasScale, pr.x + pr.w, pr.y, axisX)
+            && RectPointToScreen(view, g.viewProj, g.parent, g.canvasScale, pr.x, pr.y + pr.h, axisY);
+        const float lenX = ok ? Dist(origin, axisX) : 0.0f;
+        const float lenY = ok ? Dist(origin, axisY) : 0.0f;
+        ok = ok && lenX > 1e-3f && lenY > 1e-3f;
+        for (int i = 0; ok && i < 4; ++i) {
+            ok = RectPointToScreen(view, g.viewProj, g.parent, g.canvasScale, pr.x + fx[i] * pr.w, pr.y + fy[i] * pr.h,
+                                   g.anchorApex[i]);
+            const float sx = (i == 0 || i == 3) ? -1.0f : 1.0f;
+            const float sy = (i < 2) ? -1.0f : 1.0f;
+            g.anchorOutX[i] = ImVec2((axisX.x - origin.x) / lenX * sx, (axisX.y - origin.y) / lenX * sx);
+            g.anchorOutY[i] = ImVec2((axisY.x - origin.x) / lenY * sy, (axisY.y - origin.y) / lenY * sy);
+        }
+        g.anchorShown = ok;
+        g.anchorDraggable = ok && !g.locked && !g.sizeDriven[0] && !g.sizeDriven[1];
+    }
     geo_ = g;
     geoFrame_ = ImGui::GetFrameCount();
     dottedPrimary_ = g.locked;
+
 
     // ---- 進行中の操作 ----
     const auto applyDrag = [&](Handle handle) {
@@ -294,11 +177,19 @@ bool UiRectTool::Update(EngineContext& ctx, Selection& selection, UndoStack& und
         if (!MouseToParentFrame(view, parentFrame_, canvasScale_, mouse, m)) {
             return;
         }
+        if (uirectedit::IsAnchorHandle(handle)) {
+            // Ctrl = スナップしない。Shift = 矩形の対応する辺も一緒に動かす
+            const uirectedit::AnchorDrag d =
+                uirectedit::DragAnchor(start_, handle, m, io.KeyShift, io.KeyCtrl ? nullptr : &anchorSnap_);
+            anchorShown_ = d.shown;
+            WriteRect(ctx, d.rt);
+            return;
+        }
         uirectedit::Modifiers mods;
         mods.shift = io.KeyShift;
         mods.alt = io.KeyAlt;
         mods.ctrl = io.KeyCtrl;
-        mods.moveSnap = settings.snapTranslate > 0.0f ? settings.snapTranslate : 1.0f;
+        mods.moveSnap = 1.0f; // 1 キャンバス単位 (ワールド用の snapTranslate は m 単位なので使わない)
         mods.rotateSnap = settings.snapRotateDeg > 0.0f ? settings.snapRotateDeg : 15.0f;
         WriteRect(ctx, uirectedit::DragApply(start_, handle, m, mods));
     };
@@ -307,7 +198,7 @@ bool UiRectTool::Update(EngineContext& ctx, Selection& selection, UndoStack& und
             ImGui::SetMouseCursor(ResizeCursor(g.center, ResizeHandleScreenPos(g, handle)));
         } else if (handle == Handle::Move) {
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
-        } else if (handle == Handle::Rotate || handle == Handle::Pivot) {
+        } else if (handle == Handle::Rotate || handle == Handle::Pivot || uirectedit::IsAnchorHandle(handle)) {
             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
         }
     };
@@ -351,9 +242,12 @@ bool UiRectTool::Update(EngineContext& ctx, Selection& selection, UndoStack& und
         return false;
     }
     Handle hit = Handle::None;
-    // pivot (最優先) → ハンドル (角 → 辺) → 回転の帯 → 矩形の中 (移動)
+    // pivot (最優先) → アンカーの三角 → ハンドル (角 → 辺) → 回転の帯 → 矩形の中 (移動)
     if (Dist(mouse, g.pivot) <= kPivotHitPx) {
         hit = Handle::Pivot;
+    }
+    if (hit == Handle::None && g.anchorShown && g.anchorDraggable) {
+        hit = HitAnchor(g, mouse); // 三角はハンドルの上に描くので、重なったときは三角を取る (見えている方が掴める)
     }
     const auto inSquare = [&](const ImVec2& c) {
         return std::fabs(mouse.x - c.x) <= kHandleHitHalfPx && std::fabs(mouse.y - c.y) <= kHandleHitHalfPx;
@@ -387,7 +281,9 @@ bool UiRectTool::Update(EngineContext& ctx, Selection& selection, UndoStack& und
     if (hit != Handle::None) {
         cursorFor(hit);
     }
-    if (hit == Handle::None || io.KeyAlt || !ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    // Alt + 押下: ハンドル (角・辺・pivot・回転の帯・アンカー) の上なら Rect Tool が掴む (Alt = 対称リサイズ)。
+    // 矩形の中 (移動) は Alt オービットのまま
+    if (hit == Handle::None || (io.KeyAlt && hit == Handle::Move) || !ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         return false;
     }
     if (hit == Handle::Move && io.KeyCtrl) {
@@ -400,6 +296,9 @@ bool UiRectTool::Update(EngineContext& ctx, Selection& selection, UndoStack& und
     handle_ = hit;
     pressPx_ = mouse;
     addedRectTransform_ = false;
+    if (uirectedit::IsAnchorHandle(hit)) {
+        BuildAnchorSnap(ctx, view, selection.primary);
+    }
     if (hit == Handle::Move) {
         mode_ = Mode::PendingMove;
     } else {
@@ -432,9 +331,60 @@ bool UiRectTool::PrepareStart(EngineContext& ctx, const View& view, Handle handl
         return false;
     }
     start_.press = m;
-    const XMFLOAT2 hp = uirectedit::HandlePosition(start_, handle);
+    const XMFLOAT2 hp = uirectedit::IsAnchorHandle(handle) ? uirectedit::AnchorPosition(start_, handle)
+                                                             : uirectedit::HandlePosition(start_, handle);
     start_.grab = { hp.x - m.x, hp.y - m.y };
     return true;
+}
+
+void UiRectTool::BuildAnchorSnap(EngineContext& ctx, const View& view, uint64_t fileId)
+{
+    anchorSnap_ = uirectedit::AnchorSnap{};
+    anchorSnap_.xs = { 0.0f, 0.5f, 1.0f };
+    anchorSnap_.ys = { 0.0f, 0.5f, 1.0f };
+    const uilayout::UIRect& P = start_.parentRect;
+    const uilayout::UIRect& r = start_.rect;
+    if (!(P.w > 0.0f) || !(P.h > 0.0f)) {
+        return;
+    }
+    // 自分の矩形の辺 (に相当するアンカー値)
+    anchorSnap_.xs.push_back((r.x - P.x) / P.w);
+    anchorSnap_.xs.push_back((r.x + r.w - P.x) / P.w);
+    anchorSnap_.ys.push_back((r.y - P.y) / P.h);
+    anchorSnap_.ys.push_back((r.y + r.h - P.y) / P.h);
+    // 兄弟 (同じ親の RectTransform) のアンカー値
+    World& world = ctx.scene->GetWorld();
+    const GameObject self = ctx.scene->FindByFileId(fileId);
+    if (self) {
+        const EntityID parent = world.GetParent(self.Id());
+        const ComponentTypeId req[] = { RectTransformComponent::sTypeId };
+        world.ForEachArchetype(req, [&](Archetype& arch) {
+            for (uint32_t row = 0; row < arch.Count(); ++row) {
+                const EntityID other = arch.EntityAt(row);
+                if (other == self.Id() || world.GetParent(other) != parent) {
+                    continue;
+                }
+                const auto* rt = world.GetComponent<RectTransformComponent>(other);
+                if (rt == nullptr) {
+                    continue;
+                }
+                anchorSnap_.xs.push_back(rt->anchorMin.x);
+                anchorSnap_.xs.push_back(rt->anchorMax.x);
+                anchorSnap_.ys.push_back(rt->anchorMin.y);
+                anchorSnap_.ys.push_back(rt->anchorMax.y);
+            }
+        });
+    }
+    // 画面 px の吸着距離を、親矩形に対する比へ直す (親矩形の画面上の幅・高さで割る)
+    ImVec2 origin;
+    ImVec2 right;
+    ImVec2 down;
+    if (RectPointToScreen(view, geo_.viewProj, geo_.parent, canvasScale_, P.x, P.y, origin)
+        && RectPointToScreen(view, geo_.viewProj, geo_.parent, canvasScale_, P.x + P.w, P.y, right)
+        && RectPointToScreen(view, geo_.viewProj, geo_.parent, canvasScale_, P.x, P.y + P.h, down)) {
+        anchorSnap_.tolX = kAnchorSnapPx / std::max(1.0f, Dist(origin, right));
+        anchorSnap_.tolY = kAnchorSnapPx / std::max(1.0f, Dist(origin, down));
+    }
 }
 
 void UiRectTool::BeginRecord(EngineContext& ctx, Selection& selection, UndoStack& undo)
@@ -508,15 +458,39 @@ void UiRectTool::Draw(const View& view)
     }
     const Geometry& g = geo_;
     ImDrawList* dl = ImGui::GetWindowDrawList();
+    // アンカーの三角 (白塗り・暗い縁)。駆動される要素は薄く描くだけ。ドラッグ中はアンカー値を三角の近くへ出す
+    const auto drawAnchors = [&]() {
+        if (!g.anchorShown) {
+            return;
+        }
+        const uint8_t alpha = g.anchorDraggable ? 255 : 110;
+        const auto withAlpha = [&](ImU32 c) { return (c & 0x00FFFFFFu) | (static_cast<ImU32>(alpha) << IM_COL32_A_SHIFT); };
+        const int grabbed = uirectedit::IsAnchorHandle(hover_) ? AnchorIndex(hover_) : -1;
+        for (int i = 0; i < 4; ++i) {
+            ImVec2 t[3];
+            AnchorTriangle(g, i, t);
+            const bool hot = (grabbed == i) || hover_ == Handle::AnchorAll; // 中心を掴めるときは 4 つとも強調
+            dl->AddTriangleFilled(t[0], t[1], t[2], hot ? withAlpha(kHandleFillHot) : withAlpha(kAnchorFill));
+            dl->AddTriangle(t[0], t[1], t[2], withAlpha(kAnchorEdge), 1.5f);
+        }
+        if (mode_ == Mode::Dragging && uirectedit::IsAnchorHandle(handle_)) {
+            char label[48];
+            std::snprintf(label, sizeof(label), "x %.2f / y %.2f", anchorShown_.x, anchorShown_.y);
+            const ImVec2 at(g.anchorApex[AnchorIndex(handle_)].x + 16.0f, g.anchorApex[AnchorIndex(handle_)].y + 16.0f);
+            const ImVec2 size = ImGui::CalcTextSize(label);
+            dl->AddRectFilled(ImVec2(at.x - 4.0f, at.y - 2.0f), ImVec2(at.x + size.x + 4.0f, at.y + size.y + 2.0f),
+                              IM_COL32(20, 20, 24, 220), 3.0f);
+            dl->AddText(at, IM_COL32(255, 255, 255, 255), label);
+        }
+    };
     if (g.locked) {
         // 駆動されている / Canvas: ハンドルは出さず、枠を点線にして理由をツールチップで伝える
-        for (int i = 0; i < 4; ++i) {
-            DrawDashedLine(dl, g.corner[i], g.corner[(i + 1) % 4], kFrameColor, 2.0f);
-        }
+        DrawDashedQuad(dl, g.corner, kFrameColor, kDashThicknessPx);
         if (view.windowHovered && mode_ == Mode::Idle && InsideImage(view, ImGui::GetIO().MousePos)
             && InsideQuad(g.corner, ImGui::GetIO().MousePos)) {
             ImGui::SetTooltip("%s", Tr(StrId::SceneView_UiRectDriven));
         }
+        drawAnchors();
         return;
     }
     const auto drawSquare = [&](const ImVec2& c, bool hot) {
@@ -540,6 +514,7 @@ void UiRectTool::Draw(const View& view)
     // pivot: 白の縁取りの上に青い輪 (どの背景でも見える)
     dl->AddCircle(g.pivot, kPivotRadiusPx, IM_COL32(255, 255, 255, 255), 24, 4.0f);
     dl->AddCircle(g.pivot, kPivotRadiusPx, hover_ == Handle::Pivot ? kHandleFillHot : kHandleEdge, 24, 2.0f);
+    drawAnchors();
     // 回転の帯の上 / 回転中: カーソルの横に弧を出す (ImGui に回転用のカーソルが無いので代わりの目印)
     if (hover_ == Handle::Rotate) {
         const ImVec2 m = ImGui::GetIO().MousePos;
