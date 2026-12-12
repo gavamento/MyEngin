@@ -242,6 +242,13 @@ private:
     // 戻り値 = 左ボタンを窓に渡した (= ピッキング / ギズモへ流さない)
     bool HandleTilePaint(EngineContext& ctx, const ImVec2& imgPos, const ImVec2& size);
     void FocusOnSelection(EngineContext& ctx, Selection& selection);
+    // M111: 選択中の UI ノードの枠を板の上に ImGui の前景で描く (主選択 = 太線)
+    void DrawUiSelectionFrames(EngineContext& ctx, const Selection& selection, const ImVec2& imgPos,
+                               const ImVec2& size);
+    // M111: カーソルのレイと板 (z = 0) の交点に当たる UI 要素を手前から cands へ。当たりがあれば true。
+    // outBoardDepth = 交点の NDC 深度 (メッシュのピックとの手前比較用)
+    bool PickUiBoard(EngineContext& ctx, const ImVec2& imgPos, const ImVec2& size, std::vector<EntityID>& cands,
+                     float& outBoardDepth) const;
     // カーソル位置のワールドレイ (origin + 正規化 dir)。ビュー行列が特異なら false
     bool MouseRay(const ImVec2& imgPos, const ImVec2& size, DirectX::XMFLOAT3& origin,
                   DirectX::XMFLOAT3& dir) const;
@@ -352,6 +359,8 @@ private:
     int uiBoardCanvasW_ = 0;
     int uiBoardCanvasH_ = 0;
     bool uiBoardFit_ = false;        // ShowUiBoardView: 人がカメラを触るまで、板全体が収まる位置へ毎フレーム合わせる
+    ImVec2 lastPickClick_ = ImVec2(0.0f, 0.0f); // 直前の左クリックの画面位置 (重なりの巡回に使う)
+    bool lastPickClickValid_ = false;
     int frontTabFrames_ = 0;         // >0 の間、毎フレーム Scene タブを前面へ要求する (ShowUiBoardView)
     void RenderUiBoard(EngineContext& ctx);
     UiBoardPass uiBoard_;    // 遅延 Init。ghostMesh_ の後・lines_ の前に合成する

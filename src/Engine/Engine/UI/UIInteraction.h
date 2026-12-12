@@ -7,11 +7,15 @@
 // 評価はキャンバス座標で行い、描画とヒットテストは uilayout の同じ関数を通る。マウス位置は
 // InputSnapshot のゲーム面 px を uilayout::CanvasOfInput で換算する (窓の大きさに依らない)。
 #include <cstdint>
+#include <vector>
 
 #include "Engine/Core/Ecs/EntityID.h"
 
 namespace mye {
 
+namespace uilayout {
+struct UIWorldContext;
+}
 class World;
 struct InputSnapshot;
 class InputActions;
@@ -80,6 +84,12 @@ inline constexpr float kDragThresholdSurfPx = 10.0f;
 // 直して判定し、最前面のキーの先頭に Canvas の sortOrder が入る (既定キャンバスは 0)。
 // ABI の UIHitTest もこの関数を呼ぶ (ヒットテストの規則は 1 本)
 EntityID HitTest(World& world, int canvasW, int canvasH, float x, float y);
+
+// 点に当たる全 active UIElement を手前から順に out へ入れる (out は先に空にする)。
+// 候補の述語と順序キーは HitTest と同じ 1 本 (worldCtx が null なら out[0] == HitTest の結果)。
+// エディタ専用 (sim から呼ばない)。worldCtx = 描いた絵と同じワールド追従 UI の射影 (null = sim 用の構築)
+void HitTestAll(World& world, int canvasW, int canvasH, float x, float y, std::vector<EntityID>& out,
+                const uilayout::UIWorldContext* worldCtx = nullptr);
 
 // current から dir (uinav::NavDir) 方向の次のフォーカス候補。候補が無ければ current。
 // current が候補に無ければ「最初の候補」へ吸着する (フォーカス不在からの入りぐち)

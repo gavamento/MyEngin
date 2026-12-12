@@ -30,7 +30,9 @@
 #include "Engine/Engine/Audio/Playback/SoundAsset.h"
 #include "Engine/Engine/Scene/GameObject.h"
 #include "Engine/Engine/UI/UIBoard.h" // M111: UI 板の寸法・far
+#include "Engine/Engine/UI/UIInteraction.h" // M111: HitTestAll
 #include "Engine/Engine/UI/UILayout.h"
+#include "Engine/Engine/UI/UILayoutGroup.h" // M111: LayoutScratch
 #include "Engine/Engine/UI/UIRenderer.h"
 #include "Engine/Engine/Animation/Parts.h"
 #include "Engine/Engine/Animation/SkinningSystem.h" // 選択枠・Focus: スキンの今の姿勢 (SampleSkinnedLocals)
@@ -82,6 +84,28 @@ constexpr int kFrontTabFrames = 8;
 
 // 板の枠線 (白 α 0.35 程度)。0xRRGGBBAA
 constexpr uint32_t kUiBoardFrameRgba = 0xFFFFFF59u;
+
+// 板の上の選択枠 (橙。GameView の M51f の枠と同じ色)
+constexpr ImU32 kUiSelectionFrameColor = IM_COL32(255, 160, 40, 255);
+constexpr float kUiPrimaryFrameThickness = 2.0f;
+constexpr float kUiOtherFrameThickness = 1.0f;
+// 同じ位置の連続クリックとみなす距離 (画面 px)。重なりを奥へ巡回する
+constexpr float kUiClickCycleRadiusPx = 4.0f;
+// メッシュの深度が板の深度よりこれ以上小さい (= 手前) ときだけメッシュが勝つ。同深度は UI
+constexpr float kBoardDepthEpsilon = 1e-6f;
+
+// UI ノード (UIElement / RectTransform を持つ) か
+bool IsUiNode(World& world, EntityID e)
+{
+    return world.GetComponent<UIElementComponent>(e) != nullptr || world.GetComponent<RectTransformComponent>(e) != nullptr;
+}
+
+// 画面 UI のノードか。ImGuizmo を出さない対象。3D オブジェクトに付いたワールド追従の UIElement は
+// 物体として動かせるよう含めない (IsUiOnlyEntity が偽)
+bool IsScreenUiNode(World& world, EntityID e)
+{
+    return IsUiNode(world, e) && uilayout::IsUiOnlyEntity(world, e);
+}
 
 // World に UIElement が 1 つでもあるか (板を描く条件)
 bool HasUiElements(World& world)
@@ -1839,6 +1863,34 @@ void SceneViewWindow::DrawSelectionOutline(EngineContext& ctx, World& world, con
     GameObject sel = ctx.scene->FindByFileId(selection.primary);
     if (!sel) {
         return;
+    }
+    // M111: 板に出ている UI ノードは、板の上の矩形の 4 隅が収まるように (外接円の半径で 3D / 2D 共通)
+    if (uiBoardDrawn_ && IsScreenUiNode(world, sel.Id())) {
+        XMFLOAT3 corners[4];
+        if (uiboard::NodeCornersWorld(world, sel.Id(), uiBoardCanvasW_, uiBoardCanvasH_, uiBoardIn_.worldCtx, nullptr,
+                                      corners)) {
+            XMFLOAT3 center = { 0.0f, 0.0f, 0.0f };
+            for (const XMFLOAT3& c : corners) {
+                center.x += c.x * 0.25f;
+                center.y += c.y * 0.25f;
+            }
+            float uiRadius = 0.0f;
+            for (const XMFLOAT3& c : corners) {
+                uiRadius = std::max(uiRadius, std::hypot(c.x - center.x, c.y - center.y));
+            }
+            uiRadius = std::max(0.5f, uiRadius);
+            if (mode2d) {
+                camPos_.x = center.x;
+                camPos_.y = center.y;
+                orthoSize2d_ = std::clamp(uiRadius * 1.2f, kMinOrthoSize2d, kMaxOrthoSize2d);
+            } else {
+                const float dist = uiRadius / std::sin(XMConvertToRadians(kEditorFovDeg) * 0.5f) + uiRadius;
+                XMVECTOR fwd, right, up;
+                CamBasis(camPitch_, camYaw_, fwd, right, up);
+                XMStoreFloat3(&camPos_, XMVectorSubtract(XMLoadFloat3(&center), XMVectorScale(fwd, dist)));
+            }
+            return;
+        }
     }
     auto* wm = world.GetComponent<WorldMatrixComponent>(sel.Id());
     if (!wm) {
@@ -3623,7 +3675,10 @@ void SceneViewWindow::OnImGui(EngineContext& ctx, Selection& selection, UndoStac
     bool line2dClicked = false;
     bool spriteShapeClicked = false;
     if (selection.primary != 0 && !terrainBrush_ && !tilePaintConsumed) {
-        if (HandleShape2DEdit(ctx, selection, settings, imgPos.x, imgPos.y, avail.x, avail.y, shape2dClicked)) {
+        const GameObject primaryObj = ctx.scene->FindByFileId(selection.primary);
+        if (primaryObj && IsScreenUiNode(ctx.scene->GetWorld(), primaryObj.Id())) {
+            // M111: UI ノードは ImGuizmo を出さない (板の上の操作は Rect Tool が担う)
+        } else if (HandleShape2DEdit(ctx, selection, settings, imgPos.x, imgPos.y, avail.x, avail.y, shape2dClicked)) {
             // M94h: 2D 形状の点を編集している間は変形ギズモを出さない
         } else if (HandleLine2DEdit(ctx, selection, undo, settings, imgPos.x, imgPos.y, avail.x, avail.y, line2dClicked)) {
             // M94r: Line2D の点を選んでいる間も変形ギズモを出さない
@@ -3714,6 +3769,7 @@ void SceneViewWindow::OnImGui(EngineContext& ctx, Selection& selection, UndoStac
 
     if (rt_.IsValid()) {
         DrawChangeMarks(imgPos, avail); // M104r: 未確認の印・ゴーストの名前
+        DrawUiSelectionFrames(ctx, selection, imgPos, avail);
     }
 
     // クリックでピッキング選択 (ギズモ上・オービット操作中・アイコンヒット時は除外)
@@ -3726,9 +3782,32 @@ void SceneViewWindow::OnImGui(EngineContext& ctx, Selection& selection, UndoStac
             if (!picking_.IsReady()) {
                 picking_.Init(*ctx.device, *ctx.shaders);
             }
+            // M111: 板の UI を手前から全部引き、メッシュのピックと手前比較する (同深度は UI)
+            std::vector<EntityID> uiCands;
+            float boardDepth = 1.0f;
+            const bool uiUnderCursor = PickUiBoard(ctx, imgPos, avail, uiCands, boardDepth);
+            float meshDepth = 1.0f;
             const EntityID hit = picking_.Pick(*ctx.device, ctx.scene->GetWorld(), *ctx.shaders,
                                                *ctx.resources, lastView_, lastProj_, rt_.Width(),
-                                               rt_.Height(), px, py);
+                                               rt_.Height(), px, py, &meshDepth);
+            EntityID uiPick = kNullEntity;
+            if (uiUnderCursor && (hit.IsNull() || !(meshDepth < boardDepth - kBoardDepthEpsilon))) {
+                uiPick = uiCands[0];
+                // 直前のクリックから 4 px 以内なら、今の主選択の次 (奥) へ。Ctrl は巡回せず最前面を加減する
+                const float cdx = io.MousePos.x - lastPickClick_.x;
+                const float cdy = io.MousePos.y - lastPickClick_.y;
+                if (!io.KeyCtrl && lastPickClickValid_
+                    && cdx * cdx + cdy * cdy <= kUiClickCycleRadiusPx * kUiClickCycleRadiusPx) {
+                    const GameObject cur = ctx.scene->FindByFileId(selection.primary);
+                    const auto it = cur ? std::find(uiCands.begin(), uiCands.end(), cur.Id()) : uiCands.end();
+                    if (it != uiCands.end()) {
+                        const size_t next = (static_cast<size_t>(it - uiCands.begin()) + 1) % uiCands.size();
+                        uiPick = uiCands[next];
+                    }
+                }
+            }
+            lastPickClick_ = io.MousePos;
+            lastPickClickValid_ = true;
 
             // 部位ボリューム (M49): CPU レイで部位の範囲を判定し、GPU ピックと付き合わせる。
             // 判定・ポーズはワイヤ表示/sim と同じ Parts::RaycastParts の 1 本。
@@ -3763,6 +3842,9 @@ void SceneViewWindow::OnImGui(EngineContext& ctx, Selection& selection, UndoStac
                 }
             }
 
+            if (!uiPick.IsNull()) {
+                chosen = uiPick; // 板の UI が手前 (部位ボリュームより優先)
+            }
             if (!chosen.IsNull()) {
                 const uint64_t fid = ctx.scene->EnsureFileId(chosen);
                 if (io.KeyCtrl) {
@@ -3815,6 +3897,89 @@ void SceneViewWindow::OnImGui(EngineContext& ctx, Selection& selection, UndoStac
     DrawPilotBanner();          // ツールバー直下
     DrawTerrainBrushPanel(ctx); // ツールバー直下 (GetItemRect* が上の子ウィンドウを指す)
     ImGui::End();
+}
+
+bool SceneViewWindow::PickUiBoard(EngineContext& ctx, const ImVec2& imgPos, const ImVec2& size,
+                                  std::vector<EntityID>& cands, float& outBoardDepth) const
+{
+    cands.clear();
+    if (!uiBoardDrawn_) {
+        return false;
+    }
+    XMFLOAT3 ro, rd;
+    if (!MouseRay(imgPos, size, ro, rd) || std::fabs(rd.z) < 1e-6f) {
+        return false;
+    }
+    const float t = -ro.z / rd.z;
+    if (!(t > 0.0f)) {
+        return false;
+    }
+    const XMFLOAT3 p = { ro.x + rd.x * t, ro.y + rd.y * t, 0.0f };
+    float cx = 0.0f;
+    float cy = 0.0f;
+    uiboard::WorldToCanvas(p.x, p.y, uiBoardCanvasH_, cx, cy);
+    if (cx < 0.0f || cy < 0.0f || cx >= static_cast<float>(uiBoardCanvasW_) || cy >= static_cast<float>(uiBoardCanvasH_)) {
+        return false;
+    }
+    World& world = ctx.scene->GetWorld();
+    uiinteract::HitTestAll(world, uiBoardCanvasW_, uiBoardCanvasH_, cx, cy, cands, uiBoardIn_.worldCtx);
+    if (uiBoardIn_.worldCtx == nullptr) {
+        // 射影の文脈が無いと板にはワールド追従 UI が出ない。HitTestAll は sim 用の文脈で拾うので、見えないものは外す
+        cands.erase(std::remove_if(cands.begin(), cands.end(),
+                                   [&](EntityID e) { return !uilayout::IsUiOnlyEntity(world, e); }),
+                    cands.end());
+    }
+    if (cands.empty()) {
+        return false;
+    }
+    const XMMATRIX vp = XMMatrixMultiply(XMLoadFloat4x4(&lastView_), XMLoadFloat4x4(&lastProj_));
+    const XMVECTOR clip = XMVector4Transform(XMVectorSet(p.x, p.y, p.z, 1.0f), vp);
+    const float w = XMVectorGetW(clip);
+    outBoardDepth = (w > 0.0f) ? XMVectorGetZ(clip) / w : 1.0f;
+    return true;
+}
+
+void SceneViewWindow::DrawUiSelectionFrames(EngineContext& ctx, const Selection& selection, const ImVec2& imgPos,
+                                            const ImVec2& size)
+{
+    if (!uiBoardDrawn_ || selection.ids.empty() || size.x <= 0.0f || size.y <= 0.0f) {
+        return;
+    }
+    World& world = ctx.scene->GetWorld();
+    const XMMATRIX vp = XMMatrixMultiply(XMLoadFloat4x4(&lastView_), XMLoadFloat4x4(&lastProj_));
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    uilayout::LayoutScratch scratch;
+    // 主選択を最後に描いて他の枠の上に出す
+    for (int pass = 0; pass < 2; ++pass) {
+        for (const uint64_t fid : selection.ids) {
+            const bool isPrimary = (fid == selection.primary);
+            if (isPrimary != (pass == 1)) {
+                continue;
+            }
+            const GameObject go = ctx.scene->FindByFileId(fid);
+            XMFLOAT3 corners[4];
+            if (!go || !uiboard::NodeCornersWorld(world, go.Id(), uiBoardCanvasW_, uiBoardCanvasH_, uiBoardIn_.worldCtx,
+                                                  &scratch, corners)) {
+                continue;
+            }
+            ImVec2 pts[4];
+            bool inFront = true;
+            for (int i = 0; i < 4 && inFront; ++i) {
+                const XMVECTOR clip = XMVector4Transform(XMVectorSet(corners[i].x, corners[i].y, corners[i].z, 1.0f), vp);
+                const float w = XMVectorGetW(clip);
+                if (!(w > kNearZ)) {
+                    inFront = false; // カメラの背面にかかる枠は描かない
+                    break;
+                }
+                pts[i] = ImVec2(imgPos.x + (XMVectorGetX(clip) / w * 0.5f + 0.5f) * size.x,
+                                imgPos.y + (0.5f - XMVectorGetY(clip) / w * 0.5f) * size.y);
+            }
+            if (inFront) {
+                dl->AddPolyline(pts, 4, kUiSelectionFrameColor, isPrimary ? kUiPrimaryFrameThickness : kUiOtherFrameThickness,
+                                ImDrawFlags_Closed);
+            }
+        }
+    }
 }
 
 bool SceneViewWindow::MouseRay(const ImVec2& imgPos, const ImVec2& size, XMFLOAT3& origin,

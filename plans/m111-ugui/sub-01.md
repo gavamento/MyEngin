@@ -1,7 +1,7 @@
 # sub-01: シーンビューの UI 板 (別 RT + 合成 + 深度 + far + トグル + `--scene-view-ui`)
 
 - 依存: なし
-- 状態: OK (commit は司会が記入)
+- 状態: OK (commit f57a5945)
 - 往復: 2
 
 ## やること

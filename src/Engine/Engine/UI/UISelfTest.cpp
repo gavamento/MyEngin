@@ -2496,6 +2496,100 @@ bool RunUISelfTest()
         }
     }
 
+    // M111: HitTestAll は HitTest と同じ述語・同じ順序キー (先頭 == HitTest、手前から降順、重複なし)
+    {
+        World w;
+        const EntityID root = w.CreateEntity("root");
+        {
+            auto* rt = w.AddComponent<RectTransformComponent>(root);
+            rt->anchorMax = { 1.0f, 1.0f };
+            rt->sizeDelta = { 0.0f, 0.0f };
+            auto* el = w.AddComponent<UIElementComponent>(root);
+            el->clipChildren = 1;
+            el->order = 1;
+        }
+        const EntityID stretch = w.CreateEntity("stretch");
+        {
+            auto* rt = w.AddComponent<RectTransformComponent>(stretch);
+            rt->anchorMin = { 0.1f, 0.2f };
+            rt->anchorMax = { 0.9f, 0.8f };
+            rt->sizeDelta = { 0.0f, 0.0f };
+            w.AddComponent<UIElementComponent>(stretch)->order = 2;
+        }
+        const EntityID same = w.CreateEntity("sameOrder"); // stretch と同じ order = index で決まる
+        {
+            auto* rt = w.AddComponent<RectTransformComponent>(same);
+            rt->anchorMin = { 0.3f, 0.3f };
+            rt->anchorMax = { 0.7f, 0.9f };
+            rt->sizeDelta = { 0.0f, 0.0f };
+            w.AddComponent<UIElementComponent>(same)->order = 2;
+        }
+        const EntityID rot = w.CreateEntity("rot");
+        {
+            auto* rt = w.AddComponent<RectTransformComponent>(rot);
+            rt->anchorMin = { 0.5f, 0.5f };
+            rt->anchorMax = { 0.5f, 0.5f };
+            rt->pivot = { 0.5f, 0.5f };
+            rt->sizeDelta = { 400.0f, 120.0f };
+            rt->rotation = 30.0f;
+            w.AddComponent<UIElementComponent>(rot)->order = 5;
+        }
+        const EntityID hiddenLow = w.CreateEntity("low");
+        {
+            auto* rt = w.AddComponent<RectTransformComponent>(hiddenLow);
+            rt->anchorMax = { 0.5f, 0.5f };
+            rt->sizeDelta = { 0.0f, 0.0f };
+            w.AddComponent<UIElementComponent>(hiddenLow)->order = -3;
+        }
+        w.SetParent(stretch, root);
+        w.SetParent(same, root);
+        w.SetParent(rot, root);
+        w.SetParent(hiddenLow, root);
+        w.ApplyStructuralChanges();
+
+        bool firstMatches = true;
+        bool sorted = true;
+        bool sawOverlap = false;
+        std::vector<EntityID> all;
+        const int dims[][2] = { { 1920, 1080 }, { 2069, 1080 }, { 1920, 1440 } };
+        for (const auto& dm : dims) {
+            for (float y = 0.5f; y < static_cast<float>(dm[1]); y += 19.0f) {
+                for (float x = 0.25f; x < static_cast<float>(dm[0]); x += 19.0f) {
+                    uiinteract::HitTestAll(w, dm[0], dm[1], x, y, all);
+                    const EntityID one = uiinteract::HitTest(w, dm[0], dm[1], x, y);
+                    firstMatches = firstMatches
+                        && (all.empty() ? one == kNullEntity : (all[0] == one && one != kNullEntity));
+                    sawOverlap = sawOverlap || all.size() >= 3;
+                    // 手前から降順 = 後ろへ行くほど order が小さい (同値は index が小さい)
+                    for (size_t i = 1; i < all.size(); ++i) {
+                        const int32_t oa = w.GetComponent<UIElementComponent>(all[i - 1])->order;
+                        const int32_t ob = w.GetComponent<UIElementComponent>(all[i])->order;
+                        sorted = sorted && (oa > ob || (oa == ob && all[i - 1].index > all[i].index));
+                    }
+                }
+            }
+        }
+        check(firstMatches, "hitall: HitTestAll[0] equals HitTest over a grid x 3 resolutions (and empty iff no hit)");
+        check(sorted && sawOverlap, "hitall: results are ordered front to back and the grid has 3+ overlaps");
+
+        // 板の枠: 回転した要素 (400x120、中心 (960, 540)、30 度) の 4 隅は中心まわりで辺の長さが保たれる。
+        // ワールドは UI 座標の y を反転する (CanvasToWorld)
+        float quad[8] = {};
+        DirectX::XMFLOAT3 quadW[4] = {};
+        const bool gotQuad = uiboard::NodeCornersCanvas(w, rot, 1920, 1080, nullptr, nullptr, quad)
+            && uiboard::NodeCornersWorld(w, rot, 1920, 1080, nullptr, nullptr, quadW);
+        const float cxm = (quad[0] + quad[4]) * 0.5f;
+        const float cym = (quad[1] + quad[5]) * 0.5f;
+        const float topLen = std::hypot(quad[2] - quad[0], quad[3] - quad[1]);
+        const float sideLen = std::hypot(quad[6] - quad[0], quad[7] - quad[1]);
+        check(gotQuad && std::fabs(cxm - 960.0f) < 1e-2f && std::fabs(cym - 540.0f) < 1e-2f
+                  && std::fabs(topLen - 400.0f) < 1e-2f && std::fabs(sideLen - 120.0f) < 1e-2f
+                  && quadW[2].x == quad[4] && quadW[2].y == 1080.0f - quad[5] && quadW[2].z == 0.0f,
+              "board: a rotated node's 4 corners keep size around its center and map to the world plane");
+        check(!uiboard::NodeCornersCanvas(w, kNullEntity, 1920, 1080, nullptr, nullptr, quad),
+              "board: a null entity has no frame");
+    }
+
     // M111: シーンビューの UI 板 (UIBoard.h) の純関数。座標変換・RT 寸法・far
     {
         const uilayout::CanvasDesc& refDesc = uilayout::DefaultCanvasDesc();
@@ -2542,6 +2636,19 @@ bool RunUISelfTest()
                 rtMatches = rtMatches && back.w == canvas.w && back.h == canvas.h;
                 rtWithinLimit = rtWithinLimit && std::max(rw, rh) <= uiboard::kMaxRtSide;
             }
+        }
+        // GameView が 16:9 より少し横長 (1600x900 の窓で 2069x1080) でも 2 倍の RT (4138x2160) が取れる
+        {
+            const uilayout::CanvasInfo wideCanvas = uiboard::BoardCanvas(2069, 1080);
+            int rw = 0;
+            int rh = 0;
+            uiboard::BoardRtSize(wideCanvas, true, rw, rh);
+            check(wideCanvas.w == 2069 && wideCanvas.h == 1080 && rw == 4138 && rh == 2160,
+                  "board: a 2069x1080 canvas gets a 4138x2160 RT when upscaled (limit 8192)");
+            int ow = 0;
+            int oh = 0;
+            uiboard::BoardRtSize(uilayout::CanvasInfo{ 1.0f, 4200, 1080 }, true, ow, oh);
+            check(ow == 4200 && oh == 1080, "board: a 2x RT above the limit falls back to 1x");
         }
         check(rtMatches, "board: CanvasSize(board RT) equals the board canvas for 1x and 2x RTs");
         check(rtWithinLimit, "board: the board RT long side stays within the limit (a 2x RT falls back to 1x)");
