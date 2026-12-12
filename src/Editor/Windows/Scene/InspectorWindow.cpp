@@ -2581,6 +2581,21 @@ bool InspectorWindow::DrawField(EngineContext& ctx, const char* componentName, v
             readOnly = true;
         }
     }
+    // M111h: UITextStyle の bool が off のあいだは、その項目に属する欄を無効表示にする (値は残る)
+    if (componentName && std::strcmp(componentName, "UITextStyle") == 0) {
+        const auto* st = static_cast<const UITextStyleComponent*>(comp);
+        const char* n = field.name;
+        if (!st->outline && (std::strcmp(n, "outlineColor") == 0 || std::strcmp(n, "outlineWidth") == 0)) {
+            readOnly = true;
+        }
+        if (!st->shadow && (std::strcmp(n, "shadowColor") == 0 || std::strcmp(n, "shadowOffset") == 0
+                            || std::strcmp(n, "shadowSoftness") == 0)) {
+            readOnly = true;
+        }
+        if (!st->autoSize && (std::strcmp(n, "fontScaleMin") == 0 || std::strcmp(n, "fontScaleMax") == 0)) {
+            readOnly = true;
+        }
+    }
     if (readOnly) {
         ImGui::BeginDisabled();
     }

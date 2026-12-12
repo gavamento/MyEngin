@@ -407,14 +407,14 @@ rem   (ランナーでは x=322 / 642 / 647 の白い縦線 20 画素が背景�
 rem   tol では守れない = SSR / RT を外したのと同じ形)。ローカルでは maxDiff=0
 if defined MYE_SHOT_SKIP_UI_WIDGETS goto :skip_ui_widgets
 
-rem ---- M111g: 文字ショーケース (--ui-text-demo)。**SDF 文字 + フォントアセット (テストフォント) の唯一のピクセル被覆**。
-rem      SDF のグリフは CPU で焼き (stb_truetype、整数・決まった手順)、1 フレームに焼く数に上限があるため、
-rem      全部焼き終わる frame 6 より後の frame 10 で撮る (frame 3 だと文字が欠ける)。
+rem ---- M111g/h: 文字ショーケース (--ui-text-demo)。**SDF 文字 + フォントアセット (テストフォント) + 縁取り・影・太字・字間・行間の唯一のピクセル被覆**。
+rem      SDF のグリフは CPU で焼く (stb_truetype、整数・決まった手順)。シーンを読み込んだ最初の描画で書式付きの文字を
+rem      上限なしで先に焼くので、他のシーンと同じ frame 3 で文字が欠けずに出る (M111h。以前は frame 10)。
 rem      --font-embedded でも、フォントアセットを名指しした要素はテストフォントで描かれる (既定フォントだけ 8x8)。
 rem      CI でも撮る (WARP でも ddx/ddy の AA は 1 段の smoothstep で、ランナー差は標準の tol に収まる前提。
 rem      ランナーで赤くなったら MYE_SHOT_SKIP_UI_TEXT でローカル限定へ移す)
 if defined MYE_SHOT_SKIP_UI_TEXT goto :skip_ui_text
-set SHOT=--warp --no-audio --font-embedded --width 960 --height 540 --frames 12 --shot-frame 10 --no-fxaa
+set SHOT=%SHOTBASE% --no-fxaa
 call :shot ui_text --ui-text-demo
 set SHOT=%SHOTBASE% --no-fxaa
 :skip_ui_text

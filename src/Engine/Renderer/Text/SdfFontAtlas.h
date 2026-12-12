@@ -45,6 +45,9 @@ public:
     static constexpr int kMaxSize = 4096;
     // シェーダの縁の値 (128/255)。stb の onedge_value と揃える
     static constexpr int kOnEdge = 128;
+    // 距離場 (0..1 に正規化した値) の単位: 縁の値と、焼き px 1 つぶんの値の変化 (stb の pixel_dist_scale = kOnEdge / kSpreadPx)
+    static constexpr float kEdgeValue = static_cast<float>(kOnEdge) / 255.0f;
+    static constexpr float kValuePerPx = (static_cast<float>(kOnEdge) / static_cast<float>(kSpreadPx)) / 255.0f;
 
     SdfFontAtlas();
     ~SdfFontAtlas();

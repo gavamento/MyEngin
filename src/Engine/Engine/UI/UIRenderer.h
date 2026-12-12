@@ -67,10 +67,25 @@ private:
         DirectX::XMFLOAT2 uv;
         DirectX::XMFLOAT4 color;
     };
+    // M111h: SDF 文字専用の頂点 (ui_sdf.hlsl)。旧経路の UIVertex は変えない。並びは ui_sdf.hlsl の VSIn と同じ
+    struct SdfVertex {
+        DirectX::XMFLOAT2 pos; // ピクセル座標
+        DirectX::XMFLOAT2 uv;
+        DirectX::XMFLOAT4 color;        // 本体の色
+        DirectX::XMFLOAT4 outlineColor;
+        DirectX::XMFLOAT4 shadowColor;
+        DirectX::XMFLOAT4 rect;         // このグリフの UV 範囲 (umin, vmin, umax, vmax)。外は距離 0 として扱う
+        DirectX::XMFLOAT4 edges;        // (本体の縁, 縁取りの外縁 (<= 0 で無し), 影の UV ずれ x, y)
+        DirectX::XMFLOAT4 blur;         // (影のぼかし (距離場の単位), 影の有無 0/1, 0, 0)
+    };
+    // 1 つの文字要素で共通の SDF の書式 (距離場の単位へ換算済み)
+    struct SdfStyleBlock {
+        DirectX::XMFLOAT4 color, outlineColor, shadowColor, edges, blur;
+    };
     struct Batch {
         ID3D11ShaderResourceView* srv = nullptr;
         bool linear = false; // フォント (TTF) と .meta で linear を選んだ画像は LINEAR、他の画像/8x8 は POINT
-        bool sdf = false;    // M111g: SDF 文字 (ui_sdf.hlsl)。それ以外は ui.hlsl
+        bool sdf = false;    // M111g: SDF 文字 (ui_sdf.hlsl)。start / count は sdfVerts_ の添字。それ以外は ui.hlsl で verts_
         D3D11_RECT scissor = {}; // クリップ (M51e)。全要素で設定 (クリップ無しは RT 全域)
         uint32_t start = 0;
         uint32_t count = 0;
@@ -84,6 +99,12 @@ private:
     // 矩形内に整列 (9-grid) + 折返しでテキストを積む (M51e。テキスト/ボタンラベル共通経路)
     void PushTextInRect(const char* s, float rx, float ry, float rw, float rh, float scale,
                         const DirectX::XMFLOAT4& col, int align, bool wrap);
+
+    // SDF 文字の四角形 (UV 範囲 rect 付き)。hasXform_ の変換は PushQuad と同じ
+    void PushSdfQuad(ID3D11ShaderResourceView* srv, float x, float y, float w, float h, float u0, float v0,
+                     float u1, float v1, const DirectX::XMFLOAT4& rect, const SdfStyleBlock& block);
+    // World が入れ替わった (シーンを読み込んだ) ときに、その World の書式付きの文字を上限なしで先に焼く
+    void PrebakeStyledText(World& world, GraphicsDevice& device);
 
     // M111g: UITextStyle 付きの文字。共通の組版 (uitext::ShapeForRender) → SDF の四角形 (既定フォントが
     // 内蔵 8x8 のときは従来のビットマップ・点サンプリング)。
@@ -109,6 +130,8 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Buffer> cb_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> vb_;
     uint32_t vbCapacity_ = 0;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> sdfVb_; // M111h: SdfVertex 用
+    uint32_t sdfVbCapacity_ = 0;
     Microsoft::WRL::ComPtr<ID3D11SamplerState> sampler_;       // POINT (画像/8x8 フォント)
     Microsoft::WRL::ComPtr<ID3D11SamplerState> samplerLinear_; // LINEAR (TTF フォント縮小)
     Microsoft::WRL::ComPtr<ID3D11BlendState> blend_;
@@ -124,10 +147,13 @@ private:
     std::unordered_map<uint64_t, std::unique_ptr<SdfFontAtlas>> assetSdf_; // 引くだけ (走査しない)
     uitext::ShapedText shaped_; // PushStyledText の作業領域
     int bakeBudget_ = 0;        // このフレームに SDF を焼いてよい残り字数
-    bool curSdf_ = false;       // PushQuad が積む四角形が SDF 文字か
+    // 先焼きを済ませた World とその Clear 回数 (読み込みのたびに World::Clear が走る)
+    const World* prebakedWorld_ = nullptr;
+    uint32_t prebakedClearCount_ = 0;
 
     // フレームごとの作業領域 (Render 内で構築)
     std::vector<UIVertex> verts_;
+    std::vector<SdfVertex> sdfVerts_;
     std::vector<Batch> batches_;
     ID3D11ShaderResourceView* whiteSrv_ = nullptr;
     D3D11_RECT curScissor_ = {}; // PushQuad が参照する現在のシザー (要素毎に設定)

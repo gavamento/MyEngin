@@ -6,12 +6,28 @@
 #include "Engine/Engine/UI/UITextShape.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "Engine/Engine/UI/UITextLayout.h"
 #include "Engine/Renderer/Text/FontGeometry.h"
 
 namespace mye {
 namespace uitext {
+
+namespace {
+
+// 字間・行間 (行高の 1/100 単位の float) → 行高の 1000 分率の整数。
+// float → 整数はここの 1 回だけで、以後の累積は整数。非有限は 0、±100 行ぶんで頭打ち
+int32_t SpacingToMilli(float hundredths)
+{
+    if (!std::isfinite(hundredths)) {
+        return 0;
+    }
+    const float milli = std::floor(std::clamp(hundredths, -10000.0f, 10000.0f) * 10.0f + 0.5f);
+    return static_cast<int32_t>(milli);
+}
+
+} // namespace
 
 AdvanceSource SimAdvanceSource(AssetID font)
 {
@@ -44,14 +60,19 @@ void Shape(const ShapeInput& in, const AdvanceSource& advance, ShapedText& out)
     const int32_t runCount = (in.runs != nullptr && in.runCount > 0) ? in.runCount : 1;
 
     const float lineScale = kLineH * in.fontScale;
-    // 累積は (送り幅 × 倍率) の整数。float へ落とすのは幅を使う 1 回だけ (1000 × 1000 の分母)
-    const auto toWidth = [&](uint64_t acc) {
+    // 累積は (送り幅 × 倍率) の整数。float へ落とすのは位置・幅を使う 1 回だけ (1000 × 1000 の分母)。
+    // 字間が負でも累積できるよう符号付き
+    const auto toPos = [&](int64_t acc) {
         return static_cast<float>(acc) * lineScale / 1000000.0f;
+    };
+    const auto toWidth = [&](int64_t acc) {
+        return toPos(std::max<int64_t>(acc, 0));
     };
     const bool doWrap = in.wrap && in.rectW > 0.0f;
 
-    uint64_t cur = 0;
-    uint64_t widest = 0;
+    int64_t cur = 0;     // 次の文字のペン位置 (最後の文字の字間を含む)
+    int64_t trail = 0;   // 最後に置いた文字が足した字間 (行幅からは引く)
+    int64_t widest = 0;
     bool lineHasGlyph = false;
     int32_t runIdx = 0;
     int32_t lineFirstGlyph = 0;
@@ -62,10 +83,12 @@ void Shape(const ShapeInput& in, const AdvanceSource& advance, ShapedText& out)
         ShapedLine ln;
         ln.firstGlyph = lineFirstGlyph;
         ln.glyphCount = static_cast<int32_t>(out.glyphs.size()) - lineFirstGlyph;
-        ln.width = toWidth(cur);
+        const int64_t w = std::max<int64_t>(cur - trail, 0);
+        ln.width = toWidth(w);
         out.lines.push_back(ln);
-        widest = std::max(widest, cur);
+        widest = std::max(widest, w);
         cur = 0;
+        trail = 0;
         lineHasGlyph = false;
         lineFirstGlyph = static_cast<int32_t>(out.glyphs.size());
     };
@@ -92,32 +115,42 @@ void Shape(const ShapeInput& in, const AdvanceSource& advance, ShapedText& out)
         while (runIdx + 1 < runCount && runs[runIdx + 1].byteBegin <= offset) {
             ++runIdx;
         }
-        const uint64_t adv = static_cast<uint64_t>(advance.Advance(cp)) * runs[runIdx].scaleMilli;
-        if (doWrap && lineHasGlyph && toWidth(cur + adv) > in.rectW) {
-            closeLine(); // この文字の直前で折る
+        const TextRun& run = runs[runIdx];
+        const int64_t scale = run.scaleMilli;
+        const int64_t gap = static_cast<int64_t>(in.spacingMilli) * scale;
+        const int64_t adv = (static_cast<int64_t>(advance.Advance(cp)) + (run.bold ? kBoldAdvanceMilli : 0)) * scale
+            + gap;
+        // この文字を置いたときの行幅 (行末の字間は引く) が箱を超えるなら、直前で折る
+        if (doWrap && lineHasGlyph && toWidth(cur + adv - gap) > in.rectW) {
+            closeLine();
             lineBegin = cpStart;
         }
         ShapedGlyph g;
         g.cp = cp;
-        g.x = toWidth(cur); // 行内の位置。整列オフセットは下で足す
+        g.x = toPos(cur); // 行内の位置。整列オフセットは下で足す
         g.line = static_cast<int32_t>(out.lines.size());
         g.run = runIdx;
         out.glyphs.push_back(g);
         cur += adv;
+        trail = gap;
         lineHasGlyph = true;
     }
 
     const int32_t lineCount = static_cast<int32_t>(out.lines.size());
+    // 行送りは行高 + 行間。0 未満にはしない (行が逆順に重ならない)。行間 0 のときは追加分が厳密に 0 で、
+    // 高さ・位置は従来の「行数 × 行高」と同じビットになる
+    const float lineExtra = std::max(-lineScale, static_cast<float>(in.lineSpacingMilli) * lineScale / 1000.0f);
     out.size.lines = lineCount;
     out.size.w = toWidth(widest);
-    out.size.h = static_cast<float>(lineCount) * lineScale;
+    out.size.h = lineCount > 0 ? static_cast<float>(lineCount) * lineScale + static_cast<float>(lineCount - 1) * lineExtra
+                               : 0.0f;
 
-    // 整列 (9-grid)。行の上端は先頭行から lineScale ずつ
+    // 整列 (9-grid)。行の上端は先頭行から 行高 + 行間 ずつ
     const float top = textlayout::AlignY(in.align, out.size.h, in.rectH);
     for (int32_t i = 0; i < lineCount; ++i) {
         ShapedLine& ln = out.lines[static_cast<size_t>(i)];
         ln.x = textlayout::AlignX(in.align, ln.width, in.rectW);
-        ln.y = top + static_cast<float>(i) * lineScale;
+        ln.y = top + static_cast<float>(i) * lineScale + static_cast<float>(i) * lineExtra;
         for (int32_t k = 0; k < ln.glyphCount; ++k) {
             ShapedGlyph& g = out.glyphs[static_cast<size_t>(ln.firstGlyph + k)];
             g.x += ln.x;
@@ -137,8 +170,14 @@ TextSize Measure(const char* utf8, float fontScale, const UITextStyleComponent& 
 void ShapeStyled(const char* utf8, float fontScale, const UITextStyleComponent& style, bool wrap,
                  float rectW, float rectH, int32_t align, const AdvanceSource& advance, ShapedText& out)
 {
-    (void)style; // 太字・字間・行間・Auto Size・Overflow・リッチテキストは後のサブがここで runs / 入力へ畳む
+    // 太字は区間 (run) へ、字間・行間は整数へ畳む。Auto Size・Overflow・リッチテキストは後のサブがここへ足す
+    TextRun run;
+    run.bold = style.bold;
     ShapeInput in;
+    in.runs = &run;
+    in.runCount = 1;
+    in.spacingMilli = SpacingToMilli(style.characterSpacing);
+    in.lineSpacingMilli = SpacingToMilli(style.lineSpacing);
     in.utf8 = utf8;
     in.fontScale = fontScale;
     in.wrap = wrap;

@@ -77,6 +77,16 @@ bool RunUITextSelfTest()
         check(uilayout::IsUiOnlyEntity(w, e), "textstyle: an entity with UITextStyle stays UI-only");
     }
 
+    // ---- World::Clear の回数 (UIRenderer が「シーンを読み込んだ」を見分けて先焼きする) ----
+    {
+        World w;
+        const uint32_t before = w.ClearCount();
+        w.CreateEntity("a");
+        w.Clear();
+        w.Clear();
+        check(w.ClearCount() == before + 2, "world: ClearCount counts every Clear (the UI renderer's scene-load detector)");
+    }
+
     // ---- テストフォント (相対パスで読む = リポジトリルートで走らせる前提。他の selftest と同じ) ----
     std::vector<uint8_t> ttf;
     const std::filesystem::path fontPath = std::filesystem::absolute(kTestFontRelPath);
@@ -226,6 +236,101 @@ bool RunUITextSelfTest()
             check(t.lines.size() == 1 && t.glyphs.size() == 3
                       && std::fabs(t.lines[0].x - (500.0f - t.lines[0].width) * 0.5f) < 1e-3f,
                   "shape: center alignment offsets the line by half the free width");
+        }
+
+        // ---- 太字・字間・行間 (M111h): 数値の期待値 (既定フォント + 表なし = 送り幅 800 固定、fontScale 1 = 行高 10) ----
+        {
+            uitext::SetActiveFontMetrics(uitext::FontMetrics());
+            const auto approx = [](float a, float b) { return std::fabs(a - b) < 1e-3f; };
+            const auto shape = [&](const char* str, const UITextStyleComponent& st, bool wrap, float w,
+                                   uitext::ShapedText& out) {
+                uitext::ShapeForRender(str, 1.0f, st, wrap, w, 100.0f, 0, nullptr, out);
+            };
+            uitext::ShapedText t;
+            UITextStyleComponent plain;
+            shape("AB", plain, false, 0.0f, t);
+            check(approx(t.size.w, 16.0f) && t.glyphs.size() == 2 && approx(t.glyphs[1].x, 8.0f),
+                  "shape: plain 'AB' is 2 x 8 wide (fixed 800 advance)");
+
+            UITextStyleComponent bold;
+            bold.bold = true;
+            shape("AB", bold, false, 0.0f, t);
+            check(approx(t.size.w, 17.0f) && approx(t.glyphs[1].x, 8.5f),
+                  "shape: bold adds 5/100 of the line height to every advance");
+
+            UITextStyleComponent wide;
+            wide.characterSpacing = 100.0f; // 行高 1 つぶん
+            shape("AB", wide, false, 0.0f, t);
+            check(approx(t.size.w, 26.0f) && approx(t.glyphs[1].x, 18.0f),
+                  "shape: character spacing is added after every glyph but the last one does not count toward the width");
+
+            UITextStyleComponent tight;
+            tight.characterSpacing = -50.0f;
+            shape("AB", tight, false, 0.0f, t);
+            check(approx(t.size.w, 11.0f) && approx(t.glyphs[1].x, 3.0f),
+                  "shape: negative character spacing pulls glyphs together (the glyphs overlap, the width follows)");
+            shape("A", tight, false, 0.0f, t);
+            check(approx(t.size.w, 8.0f), "shape: a single glyph keeps its own width whatever the spacing");
+
+            shape("AAAA", wide, true, 40.0f, t);
+            check(t.lines.size() == 2 && t.lines[0].glyphCount == 2 && approx(t.size.w, 26.0f),
+                  "shape: wrapping measures the line width without the trailing spacing (2 glyphs fit in 40, 3 do not)");
+
+            UITextStyleComponent loose;
+            loose.lineSpacing = 50.0f;
+            shape("A\nB", loose, false, 0.0f, t);
+            check(approx(t.size.h, 25.0f) && approx(t.lines[1].y, 15.0f) && t.size.lines == 2,
+                  "shape: line spacing +50 puts the second line 15 below the first (height 25)");
+
+            UITextStyleComponent squeeze;
+            squeeze.lineSpacing = -300.0f; // 行送りが負になる値
+            shape("A\nB\nC", squeeze, false, 0.0f, t);
+            check(approx(t.lines[1].y, t.lines[0].y) && approx(t.lines[2].y, t.lines[0].y) && approx(t.size.h, 10.0f),
+                  "shape: the line advance never goes below 0 (the lines stack at the same y)");
+
+            UITextStyleComponent hugeNaN;
+            hugeNaN.characterSpacing = std::nanf("");
+            hugeNaN.lineSpacing = 1e30f;
+            shape("A\nB", hugeNaN, false, 0.0f, t);
+            check(std::isfinite(t.size.w) && std::isfinite(t.size.h) && t.size.h > 0.0f,
+                  "shape: a NaN / huge spacing stays finite (NaN counts as 0, huge is capped)");
+
+            // 太字・字間・行間があっても Measure (sim) と ShapeForRender (描画) は同じ数値
+            struct Fmt { bool bold; float cs; float ls; };
+            const Fmt fmts[] = { { true, 0.0f, 0.0f }, { false, 20.0f, 0.0f }, { false, -30.0f, 0.0f },
+                                 { false, 0.0f, 50.0f }, { false, 0.0f, -120.0f }, { true, 15.0f, -40.0f },
+                                 { true, -5.5f, 33.3f } };
+            const char* const strs[] = { "", "A", "Hello, world", "The quick brown fox jumps over the lazy dog",
+                                         "ひかりの塔", "A\nBB\nCCC", "line one\n\nline three\n",
+                                         "混在 mixed テキスト 123" };
+            uint32_t fmtCases = 0;
+            uint32_t fmtBad = 0;
+            for (int variant = 0; variant < 2; ++variant) {
+                UITextStyleComponent st;
+                st.font = AssetID{ variant == 0 ? kTestFontGuid : 0ull };
+                for (const Fmt& f : fmts) {
+                    st.bold = f.bold;
+                    st.characterSpacing = f.cs;
+                    st.lineSpacing = f.ls;
+                    for (const char* str : strs) {
+                        for (float fs : { 1.0f, 2.5f, 12.0f }) {
+                            for (float w : { 0.0f, 60.0f, 300.0f }) {
+                                for (int wrap = 0; wrap < 2; ++wrap) {
+                                    const uitext::TextSize m = uitext::Measure(str, fs, st, wrap != 0, w);
+                                    uitext::ShapedText r;
+                                    uitext::ShapeForRender(str, fs, st, wrap != 0, w, 100.0f, 0, nullptr, r);
+                                    ++fmtCases;
+                                    if (m.w != r.size.w || m.h != r.size.h || m.lines != r.size.lines) {
+                                        ++fmtBad;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            check(fmtBad == 0 && fmtCases > 1000,
+                  "shape: Measure and ShapeForRender agree with bold / spacing / line spacing (7 formats x 8 strings x 3 scales x 3 widths x wrap x 2 fonts)");
         }
 
         uitext::SetActiveFontMetrics(savedMetrics);

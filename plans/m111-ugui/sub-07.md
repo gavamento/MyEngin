@@ -1,7 +1,7 @@
 # sub-07: フォントアセット + UITextStyle + 共通組版 + SDF + テストフォント + fingerprint
 
 - 依存: なし
-- 状態: OK (commit は司会が記入)
+- 状態: OK (commit b8362c21)
 - 往復: 1
 
 ## やること

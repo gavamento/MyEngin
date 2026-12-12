@@ -644,8 +644,19 @@ void BuildUiTextShowcaseScene(EngineContext& ctx)
     panel("Rule", 120.0f, 306.0f, 1680.0f, 3.0f, { 0.38f, 0.62f, 1.0f, 0.85f }, -900);
 
     // ---- 大見出し (SDF の大きな文字) と、右上の 12 倍の見本 ----
-    text("Title", 108.0f, 52.0f, 1200.0f, 140.0f, "ひかりの塔", 11.0f, { 0.97f, 0.98f, 1.0f, 1.0f }, 0, false, true,
-         testFont);
+    {
+        // 大見出しは縁取り + 影 (M111h)。UITextStyle のポインタはほかの AddComponent で無効になるので使い捨て
+        GameObject title = text("Title", 108.0f, 52.0f, 1200.0f, 140.0f, "ひかりの塔", 11.0f,
+                                { 0.97f, 0.98f, 1.0f, 1.0f }, 0, false, true, testFont);
+        auto* st = title.GetComponent<UITextStyleComponent>();
+        st->outline = true;
+        st->outlineColor = { 0.10f, 0.22f, 0.55f, 1.0f };
+        st->outlineWidth = 3.0f;
+        st->shadow = true;
+        st->shadowColor = { 0.0f, 0.0f, 0.0f, 0.75f };
+        st->shadowOffset = { 5.0f, 6.0f };
+        st->shadowSoftness = 0.6f;
+    }
     text("Subtitle", 116.0f, 190.0f, 1300.0f, 44.0f, "SDF text  /  font asset  /  any scale", 3.2f,
          { 0.50f, 0.74f, 1.0f, 1.0f }, 0, false, true, testFont);
     text("Scale12", 1420.0f, 36.0f, 420.0f, 140.0f, "Ag", 12.0f, { 1.0f, 0.80f, 0.30f, 1.0f }, 0, false, true,
@@ -702,6 +713,56 @@ void BuildUiTextShowcaseScene(EngineContext& ctx)
          3.4f, { 0.93f, 0.95f, 1.0f, 1.0f }, 0, true, true, testFont);
     text("Footer", 120.0f, 1010.0f, 1200.0f, 36.0f, "UITextStyle  ·  SDF atlas  ·  one shaper for layout and drawing",
          2.4f, { 0.55f, 0.62f, 0.78f, 1.0f }, 0, false, true, testFont);
+
+    // ---- M111h: 太字・字間・行間・縁取り・影 (積み増しはここから。前へ挿さない) ----
+    // 書式を足した文字。font = none は既定フォント (--font-embedded の golden では内蔵 8x8)
+    const auto fancy = [&](const char* name, float x, float y, float w, float h, const char* str, float fontScale,
+                           DirectX::XMFLOAT4 color, AssetID font, const auto& setup) {
+        GameObject go = text(name, x, y, w, h, str, fontScale, color, 0, false, true, font);
+        setup(*go.GetComponent<UITextStyleComponent>());
+        return go;
+    };
+    // 太字と通常の対比、字間 (広く / 詰める)
+    fancy("BoldRegular", 700.0f, 36.0f, 640.0f, 44.0f, "Regular  通常 Ag", 4.0f, { 0.94f, 0.96f, 1.0f, 1.0f }, testFont,
+          [](UITextStyleComponent&) {});
+    fancy("BoldBold", 700.0f, 84.0f, 640.0f, 44.0f, "Bold  太字 Ag", 4.0f, { 0.94f, 0.96f, 1.0f, 1.0f }, testFont,
+          [](UITextStyleComponent& st) { st.bold = true; });
+    fancy("SpacingWide", 700.0f, 132.0f, 640.0f, 44.0f, "Wide +40", 3.2f, { 0.62f, 0.92f, 0.72f, 1.0f }, testFont,
+          [](UITextStyleComponent& st) { st.characterSpacing = 40.0f; });
+    fancy("SpacingTight", 1060.0f, 132.0f, 300.0f, 44.0f, "Tight -10", 3.2f, { 0.62f, 0.92f, 0.72f, 1.0f }, testFont,
+          [](UITextStyleComponent& st) { st.characterSpacing = -10.0f; });
+    // 行間 (0 / +60 / 詰める。右端は既定フォント = golden では 8x8)
+    fancy("LineSpacing0", 120.0f, 880.0f, 260.0f, 70.0f, "Lines 0\nsecond line", 2.6f, { 0.94f, 0.96f, 1.0f, 1.0f },
+          testFont, [](UITextStyleComponent&) {});
+    fancy("LineSpacing60", 400.0f, 880.0f, 260.0f, 90.0f, "Lines +60\nsecond line", 2.6f, { 0.94f, 0.96f, 1.0f, 1.0f },
+          testFont, [](UITextStyleComponent& st) { st.lineSpacing = 60.0f; });
+    fancy("LineSpacing8x8", 680.0f, 880.0f, 280.0f, 90.0f, "8x8 lines +60\nsecond line", 2.6f,
+          { 0.94f, 0.96f, 1.0f, 1.0f }, none, [](UITextStyleComponent& st) { st.lineSpacing = 60.0f; });
+    // 既定フォント (golden では内蔵 8x8) の縁取り・影・太字・字間
+    fancy("Embedded8x8Outline", 1048.0f, 818.0f, 724.0f, 46.0f, "8x8 outline + shadow", 3.8f,
+          { 1.0f, 0.86f, 0.40f, 1.0f }, none, [](UITextStyleComponent& st) {
+              st.outline = true;
+              st.outlineColor = { 0.45f, 0.10f, 0.05f, 1.0f };
+              st.outlineWidth = 1.0f;
+              st.shadow = true;
+              st.shadowColor = { 0.0f, 0.0f, 0.0f, 0.7f };
+              st.shadowOffset = { 4.0f, 4.0f };
+          });
+    fancy("Embedded8x8Bold", 1048.0f, 872.0f, 724.0f, 46.0f, "8x8 bold", 3.8f, { 0.94f, 0.96f, 1.0f, 1.0f }, none,
+          [](UITextStyleComponent& st) { st.bold = true; });
+    fancy("Embedded8x8Spacing", 1048.0f, 922.0f, 724.0f, 40.0f, "8x8 spacing +30", 3.2f,
+          { 0.62f, 0.92f, 0.72f, 1.0f }, none, [](UITextStyleComponent& st) { st.characterSpacing = 30.0f; });
+    // 本体 + 縁取り + 影の SDF (テストフォント) を濃い札に載せる
+    fancy("SdfOutlineShadow", 1380.0f, 236.0f, 460.0f, 60.0f, "Outline + Shadow", 4.4f, { 1.0f, 0.97f, 0.88f, 1.0f },
+          testFont, [](UITextStyleComponent& st) {
+              st.outline = true;
+              st.outlineColor = { 0.55f, 0.20f, 0.05f, 1.0f };
+              st.outlineWidth = 1.6f;
+              st.shadow = true;
+              st.shadowColor = { 0.0f, 0.0f, 0.0f, 0.65f };
+              st.shadowOffset = { 3.0f, 3.5f };
+              st.shadowSoftness = 0.5f;
+          });
 }
 
 } // namespace mye

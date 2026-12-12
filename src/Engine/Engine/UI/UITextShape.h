@@ -44,8 +44,14 @@ AdvanceSource SimAdvanceSource(AssetID font);
 // フォントアセットは sim と同じ。既定フォントは、表があれば表 (= sim と同じ)、無ければ実フォントからの導出
 AdvanceSource RenderAdvanceSource(AssetID font, const FontFace* defaultFace);
 
+// 太字の送り幅への加算 (行高の 1000 分率。5/100 = 50)。字間・行間と同じ整数の単位
+constexpr int32_t kBoldAdvanceMilli = 50;
+
+// SDF の縁取り幅の上限 (行高に対する割合)。これ以上は距離場が表せず切れる。Inspector の説明にも使う
+constexpr float kOutlineMaxLineFraction = 0.11f;
+
 // 書式の区間。byteBegin から次の区間の byteBegin まで (最後は文字列の終わりまで)。
-// このサブでは区間は 1 つだけ (既定値)。リッチテキスト (<color> <b> <size>) が区間を足す
+// いまは UITextStyle.bold を載せた 1 区間だけ。リッチテキスト (<color> <b> <size>) が区間を足す
 struct TextRun {
     uint32_t byteBegin = 0;
     uint32_t scaleMilli = 1000; // 倍率 (1000 = 1.0)。送り幅に整数で掛ける
@@ -63,6 +69,9 @@ struct ShapeInput {
     float rectW = 0.0f;            // 折返し幅と整列の箱 (キャンバス単位)
     float rectH = 0.0f;
     int32_t align = 0;             // 9-grid 0..8 (UIElement.align)
+    // 字間・行間は行高の 1000 分率の整数 (UITextStyle の 1/100 単位 × 10)。負も可
+    int32_t spacingMilli = 0;      // 各文字の後ろへ足す。行幅の計測では行末の 1 回分を引く
+    int32_t lineSpacingMilli = 0;  // 行送りへ足す。行送りは 0 未満にならない
 };
 
 struct ShapedGlyph {

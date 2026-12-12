@@ -563,6 +563,7 @@ void World::ReplaceComponentStorage(ComponentTypeId t, ComponentDesc newDesc)
 
 void World::Clear()
 {
+    ++clearCount_;
     cameraFx_.clear();
     MYE_CHECK(!IsIterating());
     commands_.clear();

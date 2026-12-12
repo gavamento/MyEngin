@@ -3,7 +3,9 @@
 #include "Engine/Engine/UI/UIInteraction.h" // M70c: hover/press の正本
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <limits>
 #include <cstring>
 
 #include "Engine/Core/Asset/AssetGuidResolver.h"
@@ -51,6 +53,17 @@ bool SameScissor(const D3D11_RECT& a, const D3D11_RECT& b)
 // M111g: 1 回の Render で SDF を焼いてよい字数。焼きは漢字 1 字で数 ms かかるので、初出の多いフレームでも
 // 引っかからないよう区切り、残りは次のフレームへ送る (その間その文字は描かない)
 constexpr int kSdfBakePerFrame = 24;
+
+// M111h: 太字は縁のしきい値を下げる量 (距離場の単位。spread の 15%。仮置き)
+constexpr float kSdfBoldShift = 0.15f * SdfFontAtlas::kEdgeValue;
+// 縁取りの外縁・影の縁がこれ未満になると、距離場が飽和して 0 の外側まで塗ってしまう
+constexpr float kSdfMinOuterEdge = 0.03f;
+// 影のぼかしの最大 (ぼかし 1.0 のとき、焼き px 3 個ぶん)
+constexpr float kSdfMaxBlur = 3.0f * SdfFontAtlas::kValuePerPx;
+// 縁取り幅の上限 (行高に対する割合) は UITextShape.h の kOutlineMaxLineFraction。距離場が表せる範囲に収まること
+static_assert(uitext::kOutlineMaxLineFraction * SdfFontAtlas::kBakePx * SdfFontAtlas::kValuePerPx
+                  < SdfFontAtlas::kEdgeValue - kSdfMinOuterEdge,
+              "kOutlineMaxLineFraction exceeds what the SDF can represent");
 
 } // namespace
 
@@ -123,6 +136,10 @@ void UIRenderer::Shutdown()
     cb_.Reset();
     vb_.Reset();
     vbCapacity_ = 0; // 0 に戻さないと復旧後に vb_ 無しで Map する
+    sdfVb_.Reset();
+    sdfVbCapacity_ = 0;
+    prebakedWorld_ = nullptr; // 復旧後は焼き直すので先焼きもやり直す
+    prebakedClearCount_ = 0;
     sampler_.Reset();
     samplerLinear_.Reset();
     imageLinear_.clear();
@@ -136,6 +153,7 @@ void UIRenderer::Shutdown()
     defaultFaceTried_ = false;
     assetSdf_.clear();
     verts_.clear();
+    sdfVerts_.clear();
     batches_.clear();
     ready_ = false;
 }
@@ -162,11 +180,11 @@ void UIRenderer::PushQuad(ID3D11ShaderResourceView* srv, bool linear, float x, f
                           float h, float u0, float v0, float u1, float v1, const XMFLOAT4& col)
 {
     if (batches_.empty() || batches_.back().srv != srv || batches_.back().linear != linear
-        || batches_.back().sdf != curSdf_ || !SameScissor(batches_.back().scissor, curScissor_)) {
+        || batches_.back().sdf || !SameScissor(batches_.back().scissor, curScissor_)) {
         Batch b;
         b.srv = srv;
         b.linear = linear;
-        b.sdf = curSdf_;
+        b.sdf = false;
         b.scissor = curScissor_;
         b.start = static_cast<uint32_t>(verts_.size());
         b.count = 0;
@@ -294,6 +312,42 @@ SdfFontAtlas* UIRenderer::SdfFor(GraphicsDevice& device, AssetID font)
     return defaultSdf_.IsReady() ? &defaultSdf_ : nullptr;
 }
 
+void UIRenderer::PushSdfQuad(ID3D11ShaderResourceView* srv, float x, float y, float w, float h, float u0,
+                             float v0, float u1, float v1, const XMFLOAT4& rect, const SdfStyleBlock& block)
+{
+    if (batches_.empty() || batches_.back().srv != srv || !batches_.back().sdf
+        || !SameScissor(batches_.back().scissor, curScissor_)) {
+        Batch b;
+        b.srv = srv;
+        b.linear = true;
+        b.sdf = true;
+        b.scissor = curScissor_;
+        b.start = static_cast<uint32_t>(sdfVerts_.size());
+        b.count = 0;
+        batches_.push_back(b);
+    }
+    const auto make = [&](float px, float py, float u, float v) {
+        return SdfVertex{ { px, py },        { u, v },          block.color, block.outlineColor,
+                          block.shadowColor, rect,              block.edges, block.blur };
+    };
+    SdfVertex q[6] = {
+        make(x, y, u0, v0),         make(x + w, y, u1, v0),     make(x + w, y + h, u1, v1),
+        make(x, y, u0, v0),         make(x + w, y + h, u1, v1), make(x, y + h, u0, v1),
+    };
+    if (hasXform_) {
+        for (SdfVertex& v : q) {
+            const float px = v.pos.x;
+            const float py = v.pos.y;
+            v.pos.x = xf_[0] * px + xf_[2] * py + xf_[4];
+            v.pos.y = xf_[1] * px + xf_[3] * py + xf_[5];
+        }
+    }
+    for (const SdfVertex& v : q) {
+        sdfVerts_.push_back(v);
+    }
+    batches_.back().count += 6;
+}
+
 void UIRenderer::PushStyledText(GraphicsDevice& device, const char* text,
                                 const UITextStyleComponent& style, float rectW, float rectH,
                                 float originX, float originY, float fontScale, float canvasScale,
@@ -305,45 +359,144 @@ void UIRenderer::PushStyledText(GraphicsDevice& device, const char* text,
     // 組版は sim の Measure と同じ関数・同じ数値 (キャンバス単位)。結果を実 px へ一様に拡大するだけ
     uitext::ShapeForRender(text, fontScale, style, wrap, rectW, rectH, align, DefaultFace(), shaped_);
     const float textScale = fontScale * canvasScale; // 行高 = 10 × textScale px
+    // 縁取り・影の色の透明度は要素の透明度に従う (フェードで一緒に消える)
+    XMFLOAT4 outlineCol = style.outlineColor;
+    outlineCol.w *= col.w;
+    XMFLOAT4 shadowCol = style.shadowColor;
+    shadowCol.w *= col.w;
+    const float outlinePx = std::max(0.0f, style.outlineWidth) * canvasScale;
+    const float shadowDx = style.shadowOffset.x * canvasScale;
+    const float shadowDy = style.shadowOffset.y * canvasScale;
+
     SdfFontAtlas* sdf = SdfFor(device, style.font);
     if (sdf == nullptr) {
-        // 内蔵 8x8: ビットマップ・点サンプリングのまま (旧経路の PushTextLine と同じ寸法の式)
+        // 内蔵 8x8: ビットマップ・点サンプリングのまま (旧経路の PushTextLine と同じ寸法の式)。
+        // 縁取り = 8 方向 (±幅) の複写を本体の下 / 影 = 1 枚の複写 / 太字 = 送り幅の増分だけずらした重ね描き。ぼかしは無視
         if (!font_.IsReady() || !font_.SRV()) {
             return;
         }
         const float k = font_.GlyphScale(textScale);
         const float ascent = font_.AscentPx();
         const FontGlyphInfo* fallback = font_.Find(static_cast<uint32_t>('?'));
-        for (const uitext::ShapedGlyph& g : shaped_.glyphs) {
-            const FontGlyphInfo* gp = font_.Find(g.cp);
-            if (!gp) {
-                gp = fallback;
+        const float boldShift = style.bold
+            ? static_cast<float>(uitext::kBoldAdvanceMilli) * 0.001f * uitext::kLineH * textScale
+            : 0.0f;
+        const auto emit = [&](float dx, float dy, const XMFLOAT4& c) {
+            for (const uitext::ShapedGlyph& g : shaped_.glyphs) {
+                const FontGlyphInfo* gp = font_.Find(g.cp);
+                if (!gp) {
+                    gp = fallback;
+                }
+                if (!gp || gp->w <= 0.0f || gp->h <= 0.0f) {
+                    continue;
+                }
+                const float gx = originX + g.x * canvasScale + gp->xoff * k + dx;
+                const float gy = originY + g.y * canvasScale + (ascent + gp->yoff) * k + dy;
+                PushQuad(font_.SRV(), false, gx, gy, gp->w * k, gp->h * k, gp->u0, gp->v0, gp->u1, gp->v1, c);
+                if (boldShift > 0.0f) {
+                    PushQuad(font_.SRV(), false, gx + boldShift, gy, gp->w * k, gp->h * k, gp->u0, gp->v0, gp->u1,
+                             gp->v1, c);
+                }
             }
-            if (!gp || gp->w <= 0.0f || gp->h <= 0.0f) {
-                continue;
-            }
-            PushQuad(font_.SRV(), false, originX + g.x * canvasScale + gp->xoff * k,
-                     originY + g.y * canvasScale + (ascent + gp->yoff) * k, gp->w * k, gp->h * k,
-                     gp->u0, gp->v0, gp->u1, gp->v1, col);
+        };
+        if (style.shadow && shadowCol.w > 0.0f) {
+            emit(shadowDx, shadowDy, shadowCol);
         }
+        if (style.outline && outlinePx > 0.0f && outlineCol.w > 0.0f) {
+            for (int iy = -1; iy <= 1; ++iy) {
+                for (int ix = -1; ix <= 1; ++ix) {
+                    if (ix != 0 || iy != 0) {
+                        emit(static_cast<float>(ix) * outlinePx, static_cast<float>(iy) * outlinePx, outlineCol);
+                    }
+                }
+            }
+        }
+        emit(0.0f, 0.0f, col);
         return;
     }
     const float k = sdf->GlyphScale(textScale); // 焼き px → 実 px
     const float ascent = sdf->AscentPx();
-    const float inv = 1.0f / static_cast<float>(sdf->Size());
-    curSdf_ = true;
+    const float atlasSize = static_cast<float>(sdf->Size());
+    const float inv = 1.0f / atlasSize;
+
+    // 書式を距離場の単位へ換算する (距離場は縁 = kEdgeValue、内側へ焼き px 1 つあたり kValuePerPx 増える)。
+    // 縁取りの外縁は 0 の手前で止める (上限は fontScale × kOutlineMaxLineFraction × 行高)
+    SdfStyleBlock block;
+    block.color = col;
+    block.outlineColor = outlineCol;
+    block.shadowColor = shadowCol;
+    const float bodyEdge = SdfFontAtlas::kEdgeValue - (style.bold ? kSdfBoldShift : 0.0f);
+    float outlineEdge = -1.0f; // <= 0: 縁取り無し
+    if (style.outline && outlinePx > 0.0f && outlineCol.w > 0.0f) {
+        const float widthValue = outlinePx / k * SdfFontAtlas::kValuePerPx;
+        outlineEdge = std::max(bodyEdge - widthValue, kSdfMinOuterEdge);
+    }
+    const bool hasShadow = style.shadow && shadowCol.w > 0.0f;
+    float shadowBlur = 0.0f;
+    float shadowDu = 0.0f;
+    float shadowDv = 0.0f;
+    float expandPx = 0.0f; // 影のずれとぼかしの分だけ四角形を広げる (実 px)
+    if (hasShadow) {
+        const float shadowEdge = outlineEdge > 0.0f ? outlineEdge : bodyEdge;
+        const float blurWanted = std::clamp(style.shadowSoftness, 0.0f, 1.0f) * kSdfMaxBlur;
+        shadowBlur = std::clamp(shadowEdge - kSdfMinOuterEdge, 0.0f, blurWanted);
+        shadowDu = shadowDx / k * inv;
+        shadowDv = shadowDy / k * inv;
+        expandPx = std::max(std::fabs(shadowDx), std::fabs(shadowDy)) + shadowBlur / SdfFontAtlas::kValuePerPx * k;
+    }
+    block.edges = { bodyEdge, outlineEdge, shadowDu, shadowDv };
+    block.blur = { shadowBlur, hasShadow ? 1.0f : 0.0f, 0.0f, 0.0f };
+    const float expandUv = expandPx / k * inv;
+
     for (const uitext::ShapedGlyph& g : shaped_.glyphs) {
         const SdfGlyphInfo* gi = sdf->Find(g.cp); // 未焼成 (予算待ち) は描かない。フォントに無い文字は '?'
         if (!gi || gi->w <= 0 || gi->h <= 0) {
             continue;
         }
-        PushQuad(sdf->SRV(), true, originX + g.x * canvasScale + gi->xoff * k,
-                 originY + g.y * canvasScale + (ascent + gi->yoff) * k, static_cast<float>(gi->w) * k,
-                 static_cast<float>(gi->h) * k, static_cast<float>(gi->x) * inv,
-                 static_cast<float>(gi->y) * inv, static_cast<float>(gi->x + gi->w) * inv,
-                 static_cast<float>(gi->y + gi->h) * inv, col);
+        const float u0 = static_cast<float>(gi->x) * inv;
+        const float v0 = static_cast<float>(gi->y) * inv;
+        const float u1 = static_cast<float>(gi->x + gi->w) * inv;
+        const float v1 = static_cast<float>(gi->y + gi->h) * inv;
+        // 隣のグリフを読まないよう、このグリフの範囲の外は距離 0 とする (半画素内側までを有効にする)
+        const float half = 0.5f * inv;
+        const XMFLOAT4 rect = { u0 + half, v0 + half, u1 - half, v1 - half };
+        PushSdfQuad(sdf->SRV(), originX + g.x * canvasScale + gi->xoff * k - expandPx,
+                    originY + g.y * canvasScale + (ascent + gi->yoff) * k - expandPx,
+                    static_cast<float>(gi->w) * k + expandPx * 2.0f, static_cast<float>(gi->h) * k + expandPx * 2.0f,
+                    u0 - expandUv, v0 - expandUv, u1 + expandUv, v1 + expandUv, rect, block);
     }
-    curSdf_ = false;
+}
+
+// World が入れ替わった (シーンを読み込んだ) とき、書式付きの文字を上限なしで焼く。
+// 読み込みの 1 回だけ時間を使い、以後の描画では 1 フレーム kSdfBakePerFrame 字の上限が効く
+void UIRenderer::PrebakeStyledText(World& world, GraphicsDevice& device)
+{
+    const auto t0 = std::chrono::steady_clock::now();
+    uint32_t baked = 0;
+    const ComponentTypeId req[] = { UIElementComponent::sTypeId, UITextStyleComponent::sTypeId };
+    world.ForEachArchetype(req, [&](Archetype& arch) {
+        const int ei = arch.FindTypeIndex(UIElementComponent::sTypeId);
+        const int si = arch.FindTypeIndex(UITextStyleComponent::sTypeId);
+        for (uint32_t row = 0; row < arch.Count(); ++row) {
+            const auto* el = static_cast<const UIElementComponent*>(arch.GetPtr(ei, row));
+            const auto* style = static_cast<const UITextStyleComponent*>(arch.GetPtr(si, row));
+            if (el->kind != 1 && el->kind != 2) {
+                continue;
+            }
+            if (SdfFontAtlas* sdf = SdfFor(device, style->font)) {
+                int unlimited = std::numeric_limits<int>::max();
+                const uint32_t before = sdf->BakedCount();
+                sdf->EnsureText(el->text, unlimited);
+                baked += sdf->BakedCount() - before;
+            } else {
+                font_.EnsureText(el->text);
+            }
+        }
+    });
+    if (baked > 0) {
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        MYE_LOG_INFO("[sdf] scene text prebaked: %u glyphs in %.1f ms", baked, ms);
+    }
 }
 
 void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& shaders,
@@ -412,6 +565,12 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
     uiwidgets::CollectVisualOverrides(world, ui, overrides);
 
     // ---- フェーズ 1: 全テキストのグリフを焼成 (アトラス成長はここだけで起きる) ----
+    // シーンの読み込み (World::Clear) の後の最初の Render は、書式付きの文字を上限なしで先に焼く
+    if (prebakedWorld_ != &world || prebakedClearCount_ != world.ClearCount()) {
+        prebakedWorld_ = &world;
+        prebakedClearCount_ = world.ClearCount();
+        PrebakeStyledText(world, device);
+    }
     bakeBudget_ = kSdfBakePerFrame;
     for (const Item& it : items) {
         if (it.el->kind != 1 && it.el->kind != 2) {
@@ -444,6 +603,7 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
 
     // ---- フェーズ 2: クアッド構築 (SRV はもう安定) ----
     verts_.clear();
+    sdfVerts_.clear();
     batches_.clear();
     Texture* whiteTex = resources.textures.Get(resources.textures.White());
     whiteSrv_ = whiteTex ? whiteTex->srv.Get() : nullptr;
@@ -613,30 +773,42 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
         }
     }
 
-    if (verts_.empty()) {
+    if (verts_.empty() && sdfVerts_.empty()) {
         return;
     }
 
-    // ---- VB 確保 + アップロード ----
+    // ---- VB 確保 + アップロード (旧経路の UIVertex と SDF 文字の SdfVertex は別の VB) ----
     ID3D11Device* dev = device.Device();
     ID3D11DeviceContext* dc = device.Context();
-    const uint32_t needed = static_cast<uint32_t>(verts_.size());
-    if (needed > vbCapacity_) {
-        vbCapacity_ = needed + needed / 2 + 512;
-        D3D11_BUFFER_DESC vbd = {};
-        vbd.ByteWidth = vbCapacity_ * sizeof(UIVertex);
-        vbd.Usage = D3D11_USAGE_DYNAMIC;
-        vbd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
-        vbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-        vb_.Reset();
-        if (FAILED(dev->CreateBuffer(&vbd, nullptr, vb_.GetAddressOf()))) {
-            return;
-        }
-    }
     D3D11_MAPPED_SUBRESOURCE mapped = {};
-    if (SUCCEEDED(dc->Map(vb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-        memcpy(mapped.pData, verts_.data(), verts_.size() * sizeof(UIVertex));
-        dc->Unmap(vb_.Get(), 0);
+    const auto upload = [&](ComPtr<ID3D11Buffer>& buffer, uint32_t& capacity, const void* data, uint32_t count,
+                            uint32_t stride) {
+        if (count == 0) {
+            return true;
+        }
+        if (count > capacity) {
+            capacity = count + count / 2 + 512;
+            D3D11_BUFFER_DESC vbd = {};
+            vbd.ByteWidth = capacity * stride;
+            vbd.Usage = D3D11_USAGE_DYNAMIC;
+            vbd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+            vbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            buffer.Reset();
+            if (FAILED(dev->CreateBuffer(&vbd, nullptr, buffer.GetAddressOf()))) {
+                capacity = 0;
+                return false;
+            }
+        }
+        if (SUCCEEDED(dc->Map(buffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+            memcpy(mapped.pData, data, static_cast<size_t>(count) * stride);
+            dc->Unmap(buffer.Get(), 0);
+        }
+        return true;
+    };
+    if (!upload(vb_, vbCapacity_, verts_.data(), static_cast<uint32_t>(verts_.size()), sizeof(UIVertex))
+        || !upload(sdfVb_, sdfVbCapacity_, sdfVerts_.data(), static_cast<uint32_t>(sdfVerts_.size()),
+                   sizeof(SdfVertex))) {
+        return;
     }
 
     // 定数バッファ (1/screen)
@@ -654,10 +826,6 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
     vp.MaxDepth = 1.0f;
     dc->RSSetViewports(1, &vp);
 
-    const UINT stride = sizeof(UIVertex);
-    const UINT offset = 0;
-    ID3D11Buffer* vb = vb_.Get();
-    dc->IASetVertexBuffers(0, 1, &vb, &stride, &offset);
     dc->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ShaderProgram* progSdf = shaders.Get(shaderSdf_);
     if (progSdf && !progSdf->valid) {
@@ -676,6 +844,11 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
             continue;
         }
         if (want != bound) {
+            // プログラムが変わるのは旧経路 <-> SDF 文字のときだけ。頂点バッファも切り替える
+            const UINT stride = b.sdf ? sizeof(SdfVertex) : sizeof(UIVertex);
+            const UINT offset = 0;
+            ID3D11Buffer* vb = b.sdf ? sdfVb_.Get() : vb_.Get();
+            dc->IASetVertexBuffers(0, 1, &vb, &stride, &offset);
             dc->IASetInputLayout(want->inputLayout.Get());
             dc->VSSetShader(want->vs.Get(), nullptr, 0);
             dc->PSSetShader(want->ps.Get(), nullptr, 0);
