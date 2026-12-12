@@ -2740,7 +2740,7 @@ struct RenderGroupComponent {
 // 既定値は「付けただけでは文字の位置・大きさが旧経路と同じ」(効果なし・字間行間 0・Auto Size なし・はみ出し)。
 // 描画専用データ (kComponentNoHash + kComponentUiAux)。ただしレイアウトの preferred を通じて
 // sim が読む (uitext::Measure) ので、UIElement と同じ「authored な NoHash 入力」のクラス。
-// font 以外の欄は sub-08 以降 (太字・字間・行間・縁取り・影 / Auto Size・Overflow / リッチテキスト) が効かせる
+// 効かせる欄: 太字・字間・行間・縁取り・影 (M111h) / Auto Size・Overflow (M111i)。richText はリッチテキストの実装が効かせる
 struct UITextStyleComponent {
     AssetID font = {};                                     // フォントアセット (.ttf/.ttc)。0 = 既定フォント
     DirectX::XMFLOAT4 outlineColor = { 0.0f, 0.0f, 0.0f, 1.0f };

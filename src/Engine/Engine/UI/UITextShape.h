@@ -36,6 +36,15 @@ struct AdvanceSource {
         }
         return table != nullptr ? table->AdvanceOf(cp) : kFixedAdvance;
     }
+
+    // フォントがその文字を持つか。表も face も無い (内蔵 8x8 + 固定メトリクス) は持たない扱い (「…」の判定用)
+    bool Has(uint32_t cp) const
+    {
+        if (face != nullptr) {
+            return face->HasGlyph(cp);
+        }
+        return table != nullptr && table->Has(cp);
+    }
 };
 
 // sim が使う出どころ: フォントアセットがあれば導出表、無ければ (または読めなければ) 既定フォントの表
@@ -72,6 +81,9 @@ struct ShapeInput {
     // 字間・行間は行高の 1000 分率の整数 (UITextStyle の 1/100 単位 × 10)。負も可
     int32_t spacingMilli = 0;      // 各文字の後ろへ足す。行幅の計測では行末の 1 回分を引く
     int32_t lineSpacingMilli = 0;  // 行送りへ足す。行送りは 0 未満にならない
+    // はみ出し (UITextStyle.overflow): 0 そのまま / 1 切り詰め / 2 末尾「…」。rectW / rectH > 0 の軸だけ効く。
+    // size は切り詰め前 (preferred) のまま、glyphs / lines / visible が描く範囲になる
+    int32_t overflow = 0;
 };
 
 struct ShapedGlyph {
@@ -93,13 +105,19 @@ struct ShapedLine {
 struct ShapedText {
     std::vector<ShapedGlyph> glyphs; // 行順・行内は文字順 (制御文字は含まない)
     std::vector<ShapedLine> lines;
-    TextSize size;                   // Measure と同じ (最長行の幅 / 行数 × 行高 / 行数)
+    TextSize size;                   // Measure と同じ (最長行の幅 / 行数 × 行高 / 行数)。切り詰め前
+    TextSize visible;                // 描く範囲 (lines / glyphs が指す行と同じ寸法)。切り詰めが無ければ size と同値
+    float fontScale = 1.0f;          // 組版に使った倍率 (Auto Size が選んだ値。描画のグリフ寸法はこれを使う)
+    bool truncated = false;          // 切り詰めで何かを描かなかった
 
     void Clear()
     {
         glyphs.clear();
         lines.clear();
         size = TextSize{};
+        visible = TextSize{};
+        fontScale = 1.0f;
+        truncated = false;
     }
 };
 
@@ -110,7 +128,10 @@ void Shape(const ShapeInput& in, const AdvanceSource& advance, ShapedText& out);
 // wrap = false か maxW <= 0 なら折り返さない長さ。送り幅は SimAdvanceSource(style.font)
 TextSize Measure(const char* utf8, float fontScale, const UITextStyleComponent& style, bool wrap, float maxW);
 
-// UITextStyle 付きの要素の描画用の組版。Measure と同じ Shape() を同じ書式で呼ぶ (送り幅だけ描画の出どころ)
+// UITextStyle 付きの要素の描画用の組版。Measure と同じ Shape() を同じ書式で呼ぶ (送り幅だけ描画の出どころ)。
+// Auto Size (style.autoSize) は rectW / rectH > 0 のとき 0.01 刻みの整数を二分探索して収まる最大の倍率を選ぶ
+// (どれも収まらなければ最小。out.fontScale に入る)。Overflow は選んだ倍率の組版を切り詰める。
+// Measure (preferred) は Auto Size の要素を fontScaleMax で、切り詰め前で測る
 void ShapeStyled(const char* utf8, float fontScale, const UITextStyleComponent& style, bool wrap,
                  float rectW, float rectH, int32_t align, const AdvanceSource& advance, ShapedText& out);
 

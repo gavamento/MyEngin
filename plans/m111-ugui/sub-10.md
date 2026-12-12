@@ -7,6 +7,8 @@
 ## やること
 spec 4.1 B の「リッチテキスト」。
 
+0. (sub-09 round 1 からの持ち越し、should) 切り詰め (UITextShape.cpp の Shape の overflow 部分) を関数に分け、毎フレームの std::vector keep の確保をなくす (thread_local の pens と同じ扱い)。区間ごとの書式を足す前に行い、golden `ui_text` が不変であることを確かめる。描画側では `g.run` の bold を見ること (sub-08 からの申し送り)。
+
 1. タグの解釈 (組版関数の前段、純関数・scalar): `<color=#RGB|#RRGGBB|#RRGGBBAA|名前>` / `</color>`、`<b>` / `</b>`、`<size=N|Npx|N%|+N|-N>` / `</size>`。名前は red, green, blue, white, black, yellow, orange, purple, grey (値は TMP の色名に合わせる。記憶なら「記憶による」とコメント)。入れ子はスタック、閉じ忘れは文末で閉じる、**解釈できないタグは文字として出す**、タグは測らず描かない。`richText` が false なら何も解釈しない。
 2. 組版の run (sub-07 で用意した区間) に色・太字・倍率を載せる。行高はその行の最大の倍率で決める (TMP と同じ。行のベースラインを揃える)。Auto Size は size タグを基準倍率に対する比として一緒に縮める。「…」の色は直前の文字の色。
 3. sim の Measure も同じ解釈を通す (size と b が幅・高さに効く。色は効かない)。

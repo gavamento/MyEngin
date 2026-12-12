@@ -331,6 +331,159 @@ bool RunUITextSelfTest()
             }
             check(fmtBad == 0 && fmtCases > 1000,
                   "shape: Measure and ShapeForRender agree with bold / spacing / line spacing (7 formats x 8 strings x 3 scales x 3 widths x wrap x 2 fonts)");
+
+            // ---- Auto Size (M111i): 固定メトリクス (送り幅 800) で数値の期待値 ----
+            const auto shapeRect = [&](const char* str, const UITextStyleComponent& st, bool wrap, float w, float h,
+                                       int align, uitext::ShapedText& out) {
+                uitext::ShapeForRender(str, 1.0f, st, wrap, w, h, align, nullptr, out);
+            };
+            UITextStyleComponent autoSt;
+            autoSt.autoSize = true;
+            autoSt.fontScaleMin = 0.5f;
+            autoSt.fontScaleMax = 4.0f;
+            shapeRect("Hello", autoSt, false, 100.0f, 30.0f, 0, t);
+            check(approx(t.fontScale, 2.5f) && approx(t.size.w, 100.0f),
+                  "autosize: 'Hello' in 100x30 picks 2.5 (width 5 x 8 x s <= 100 is the binding limit)");
+            shapeRect("Hello", autoSt, false, 100.0f, 22.0f, 0, t);
+            check(approx(t.fontScale, 2.2f), "autosize: a 22-high box binds on the height (2.2)");
+            shapeRect("Hello", autoSt, false, 10000.0f, 10000.0f, 0, t);
+            check(approx(t.fontScale, 4.0f), "autosize: a box bigger than needed stops at fontScaleMax");
+            shapeRect("Hello", autoSt, false, 5.0f, 5.0f, 0, t);
+            check(approx(t.fontScale, 0.5f), "autosize: nothing fits -> fontScaleMin");
+            shapeRect("Hello World Hello World", autoSt, true, 100.0f, 40.0f, 0, t);
+            check(t.fontScale >= 0.5f && t.size.h <= 40.0f && t.size.lines >= 2,
+                  "autosize: with wrap the text breaks into lines and the height decides");
+            UITextStyleComponent swapped = autoSt;
+            swapped.fontScaleMin = 3.0f;
+            swapped.fontScaleMax = 1.0f;
+            shapeRect("Hello", swapped, false, 10000.0f, 10000.0f, 0, t);
+            check(approx(t.fontScale, 3.0f), "autosize: max < min is clamped to min");
+            UITextStyleComponent nanSt = autoSt;
+            nanSt.fontScaleMin = std::nanf("");
+            nanSt.fontScaleMax = std::nanf("");
+            shapeRect("Hello", nanSt, false, 10000.0f, 10000.0f, 0, t);
+            check(approx(t.fontScale, 1.0f), "autosize: NaN min / max count as 1.0");
+
+            // Measure (sim) は Auto Size の要素を fontScaleMax で測る (preferred)
+            {
+                const uitext::TextSize m = uitext::Measure("Hello", 1.0f, autoSt, false, 0.0f);
+                check(approx(m.w, 160.0f) && approx(m.h, 40.0f), "autosize: Measure uses fontScaleMax (the preferred size)");
+                uitext::ShapedText big;
+                shapeRect("Hello", autoSt, false, 10000.0f, 10000.0f, 0, big);
+                check(m.w == big.size.w && m.h == big.size.h && m.lines == big.size.lines,
+                      "autosize: when the box is large enough, Measure and ShapeForRender agree bit for bit");
+            }
+
+            // 性質: 選ばれた倍率で収まり、+0.01 では収まらない (上限・下限でなければ)。
+            // 収まりの判定は Auto Size を使わない Measure で独立に行う
+            {
+                const char* const autoStrs[] = { "Hello", "The quick brown fox jumps", "ひかりの塔", "A\nBB\nCCC",
+                                                 "WWWWWWWWWW iiiiiiiiii", "x" };
+                uint32_t acCases = 0;
+                uint32_t acBad = 0;
+                for (int variant = 0; variant < 2; ++variant) {
+                    UITextStyleComponent st = autoSt;
+                    st.font = AssetID{ variant == 0 ? kTestFontGuid : 0ull };
+                    st.fontScaleMin = 0.3f;
+                    st.fontScaleMax = 6.0f;
+                    UITextStyleComponent plainSt = st;
+                    plainSt.autoSize = false;
+                    for (const char* str : autoStrs) {
+                        for (float rw : { 20.0f, 64.0f, 150.0f, 400.0f }) {
+                            for (float rh : { 8.0f, 25.0f, 60.0f, 140.0f }) {
+                                for (int wrap = 0; wrap < 2; ++wrap) {
+                                    uitext::ShapedText o;
+                                    uitext::ShapeForRender(str, 1.0f, st, wrap != 0, rw, rh, 0, nullptr, o);
+                                    const auto fits = [&](float s) {
+                                        const uitext::TextSize m = uitext::Measure(str, s, plainSt, wrap != 0, rw);
+                                        return m.h <= rh && (wrap != 0 || m.w <= rw);
+                                    };
+                                    // 0.01 刻みの整数で比べる (探索と同じ float の作り方)
+                                    const int centi = static_cast<int>(std::lround(o.fontScale * 100.0f));
+                                    const float s = static_cast<float>(centi) / 100.0f;
+                                    ++acCases;
+                                    const bool okFit = centi == 30 || fits(s);
+                                    const bool okTight = centi == 600 || !fits(static_cast<float>(centi + 1) / 100.0f);
+                                    if (!okFit || !okTight) {
+                                        ++acBad;
+                                        if (acBad <= 3) {
+                                            MYE_LOG_ERROR("    autosize v%d '%s' %gx%g wrap %d: centi=%d fit=%d tight=%d", variant,
+                                                          str, rw, rh, wrap, centi, okFit ? 1 : 0, okTight ? 1 : 0);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                check(acBad == 0 && acCases >= 380,
+                      "autosize: the chosen scale fits and +0.01 does not (6 strings x 4 widths x 4 heights x wrap x 2 fonts)");
+            }
+
+            // ---- Overflow (M111i) ----
+            UITextStyleComponent trunc;
+            trunc.overflow = 1;
+            UITextStyleComponent ellip;
+            ellip.overflow = 2;
+            shapeRect("AAAA\nBBBB\nCCCC", trunc, false, 100.0f, 25.0f, 0, t);
+            check(t.lines.size() == 2 && t.glyphs.size() == 8 && t.visible.lines == 2 && t.size.lines == 3
+                      && t.truncated && approx(t.visible.h, 20.0f) && approx(t.size.h, 30.0f),
+                  "overflow: truncate keeps the lines that fit the height (2 of 3); size stays the untruncated preferred");
+            shapeRect("AAAA\nBBBB\nCCCC", trunc, false, 100.0f, 5.0f, 0, t);
+            check(t.lines.size() == 1 && t.glyphs.size() == 4, "overflow: a box shorter than one line still keeps the first line");
+            shapeRect("AAAA\nBBBB\nCCCC", trunc, false, 100.0f, 30.0f, 0, t);
+            check(t.lines.size() == 3 && !t.truncated, "overflow: a box that fits exactly keeps every line and does not report truncation");
+            shapeRect("ABCDEFGH", trunc, false, 30.0f, 100.0f, 0, t);
+            check(t.glyphs.size() == 3 && t.truncated && approx(t.lines[0].width, 24.0f),
+                  "overflow: without wrap, glyphs past the width are not drawn (24 <= 30 < 32)");
+            shapeRect("ABCDEFGH", trunc, true, 30.0f, 100.0f, 0, t);
+            check(t.glyphs.size() == 8 && t.lines.size() == 3, "overflow: with wrap the width is handled by wrapping, not by cutting");
+            shapeRect("ABCDEFGH", trunc, false, 30.0f, 100.0f, 4, t);
+            check(approx(t.lines[0].x, 3.0f) && approx(t.glyphs[0].x, 3.0f), "overflow: alignment uses the truncated width");
+
+            // 固定メトリクスにはフォントが無い (U+2026 を持たない) → "..."
+            shapeRect("ABCDEFGH", ellip, false, 30.0f, 100.0f, 0, t);
+            bool dots = t.glyphs.size() == 3;
+            for (const uitext::ShapedGlyph& g : t.glyphs) {
+                dots = dots && g.cp == '.';
+            }
+            check(dots && approx(t.lines[0].width, 24.0f), "overflow: ellipsis falls back to '...' when the font has no U+2026 (box 30 holds only the dots)");
+            shapeRect("ABCDEFGH", ellip, false, 40.0f, 100.0f, 0, t);
+            check(t.glyphs.size() == 5 && t.glyphs[0].cp == 'A' && t.glyphs[1].cp == 'B' && t.glyphs[2].cp == '.'
+                      && approx(t.lines[0].width, 40.0f),
+                  "overflow: ellipsis trims characters until '...' fits (AB... = 40)");
+            shapeRect("AB", ellip, false, 100.0f, 100.0f, 0, t);
+            check(t.glyphs.size() == 2 && !t.truncated, "overflow: no ellipsis when nothing was cut");
+            shapeRect("AA\nBB\nCC", ellip, false, 100.0f, 15.0f, 0, t);
+            check(t.lines.size() == 1 && t.glyphs.size() == 5 && t.glyphs[2].cp == '.' && t.truncated,
+                  "overflow: hidden lines put the ellipsis at the end of the last visible line (AA...)");
+            shapeRect("ABCDEFGH", ellip, false, 10.0f, 100.0f, 0, t);
+            check(t.glyphs.empty() && t.truncated, "overflow: a box too narrow even for '...' draws nothing on that line");
+
+            // フォントアセット (U+2026 を持てば 1 字)
+            {
+                UITextStyleComponent fe = ellip;
+                fe.font = AssetID{ kTestFontGuid };
+                shapeRect("The quick brown fox jumps over the lazy dog", fe, false, 100.0f, 100.0f, 0, t);
+                const bool hasEllipsis = face.HasGlyph(0x2026);
+                const bool tail = !t.glyphs.empty()
+                    && (hasEllipsis ? t.glyphs.back().cp == 0x2026
+                                    : (t.glyphs.size() >= 3 && t.glyphs.back().cp == '.'));
+                check(tail && t.lines[0].width <= 100.0f && t.truncated,
+                      "overflow: with a real font the ellipsis uses U+2026 when the font has it, else '...', and stays inside the box");
+            }
+
+            // Measure (sim の preferred) は overflow に影響されない。Auto Size と組み合わせても最小で切り詰める
+            {
+                UITextStyleComponent off;
+                const uitext::TextSize a = uitext::Measure("AAAA\nBBBB\nCCCC", 1.0f, off, false, 0.0f);
+                const uitext::TextSize b = uitext::Measure("AAAA\nBBBB\nCCCC", 1.0f, ellip, false, 0.0f);
+                check(a.w == b.w && a.h == b.h && a.lines == b.lines, "overflow: Measure (preferred) is the same before truncation");
+                UITextStyleComponent both = autoSt;
+                both.overflow = 2;
+                shapeRect("Hello World Hello World", both, false, 40.0f, 6.0f, 0, t);
+                check(approx(t.fontScale, 0.5f) && t.truncated, "overflow: Auto Size at its minimum still truncates what does not fit");
+            }
         }
 
         uitext::SetActiveFontMetrics(savedMetrics);

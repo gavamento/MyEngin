@@ -763,6 +763,42 @@ void BuildUiTextShowcaseScene(EngineContext& ctx)
               st.shadowOffset = { 3.0f, 3.5f };
               st.shadowSoftness = 0.5f;
           });
+
+    // ---- M111i: Auto Size (同じ文字列を大きさの違う 3 つの箱へ) と Overflow (切り詰め / 末尾「…」) ----
+    // 箱 (板) の矩形がそのまま文字の矩形。板 = 縁色 + 暗い面の 2 枚
+    const auto box = [&](const char* name, float x, float y, float w, float h) {
+        char n[48];
+        std::snprintf(n, sizeof(n), "%sEdge", name);
+        panel(n, x - 2.0f, y - 2.0f, w + 4.0f, h + 4.0f, { 0.32f, 0.50f, 0.85f, 0.65f }, 0);
+        std::snprintf(n, sizeof(n), "%sFace", name);
+        panel(n, x, y, w, h, { 0.07f, 0.09f, 0.17f, 0.96f }, 1);
+    };
+    struct AutoBox { const char* name; float x; float y; float w; float h; };
+    const AutoBox autoBoxes[3] = { { "AutoLarge", 640.0f, 678.0f, 330.0f, 100.0f },
+                                   { "AutoMedium", 640.0f, 794.0f, 200.0f, 56.0f },
+                                   { "AutoSmall", 856.0f, 794.0f, 114.0f, 56.0f } };
+    for (const AutoBox& b : autoBoxes) {
+        box(b.name, b.x, b.y, b.w, b.h);
+        GameObject go = text(b.name, b.x, b.y, b.w, b.h, "Auto Size", 1.0f, { 0.62f, 0.92f, 0.72f, 1.0f }, 4, false, true,
+                             testFont);
+        auto* st = go.GetComponent<UITextStyleComponent>();
+        st->autoSize = true;
+        st->fontScaleMin = 1.0f;
+        st->fontScaleMax = 12.0f;
+    }
+    // 折り返す文字を高さで切る / 末尾に「…」を付ける / 1 行を幅で切って「…」を付ける
+    struct OverflowBox { const char* name; float x; float y; float w; float h; const char* str; int overflow; bool wrap; };
+    const OverflowBox overflowBoxes[3] = {
+        { "TruncateBox", 1020.0f, 992.0f, 240.0f, 66.0f, "Truncate: the quick brown fox jumps over the lazy dog", 1, true },
+        { "EllipsisBox", 1280.0f, 992.0f, 240.0f, 66.0f, "Ellipsis: the quick brown fox jumps over the lazy dog", 2, true },
+        { "EllipsisLine", 1540.0f, 992.0f, 240.0f, 36.0f, "One line that is far too long for this box", 2, false },
+    };
+    for (const OverflowBox& b : overflowBoxes) {
+        box(b.name, b.x, b.y, b.w, b.h);
+        GameObject go = text(b.name, b.x, b.y, b.w, b.h, b.str, 2.8f, { 0.93f, 0.95f, 1.0f, 1.0f }, 0, b.wrap, true,
+                             testFont);
+        go.GetComponent<UITextStyleComponent>()->overflow = b.overflow;
+    }
 }
 
 } // namespace mye

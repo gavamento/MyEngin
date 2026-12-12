@@ -54,6 +54,9 @@ bool SameScissor(const D3D11_RECT& a, const D3D11_RECT& b)
 // 引っかからないよう区切り、残りは次のフレームへ送る (その間その文字は描かない)
 constexpr int kSdfBakePerFrame = 24;
 
+// 末尾「…」(Overflow = 2) が使う文字。U+2026 がフォントに無いときの "..." の '.' も一緒に焼く
+constexpr const char* kEllipsisBakeText = "\xE2\x80\xA6.";
+
 // M111h: 太字は縁のしきい値を下げる量 (距離場の単位。spread の 15%。仮置き)
 constexpr float kSdfBoldShift = 0.15f * SdfFontAtlas::kEdgeValue;
 // 縁取りの外縁・影の縁がこれ未満になると、距離場が飽和して 0 の外側まで塗ってしまう
@@ -358,7 +361,8 @@ void UIRenderer::PushStyledText(GraphicsDevice& device, const char* text,
     }
     // 組版は sim の Measure と同じ関数・同じ数値 (キャンバス単位)。結果を実 px へ一様に拡大するだけ
     uitext::ShapeForRender(text, fontScale, style, wrap, rectW, rectH, align, DefaultFace(), shaped_);
-    const float textScale = fontScale * canvasScale; // 行高 = 10 × textScale px
+    // 行高 = 10 × textScale px。Auto Size の要素は組版が選んだ倍率 (shaped_.fontScale) で描く
+    const float textScale = shaped_.fontScale * canvasScale;
     // 縁取り・影の色の透明度は要素の透明度に従う (フェードで一緒に消える)
     XMFLOAT4 outlineCol = style.outlineColor;
     outlineCol.w *= col.w;
@@ -487,6 +491,9 @@ void UIRenderer::PrebakeStyledText(World& world, GraphicsDevice& device)
                 int unlimited = std::numeric_limits<int>::max();
                 const uint32_t before = sdf->BakedCount();
                 sdf->EnsureText(el->text, unlimited);
+                if (style->overflow == 2) {
+                    sdf->EnsureText(kEllipsisBakeText, unlimited);
+                }
                 baked += sdf->BakedCount() - before;
             } else {
                 font_.EnsureText(el->text);
@@ -591,8 +598,14 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
         }
         if (SdfFontAtlas* sdf = SdfFor(device, it.style->font)) {
             sdf->EnsureText(text, bakeBudget_);
+            if (it.style->overflow == 2) {
+                sdf->EnsureText(kEllipsisBakeText, bakeBudget_);
+            }
         } else {
             font_.EnsureText(text);
+            if (it.style->overflow == 2) {
+                font_.EnsureText(kEllipsisBakeText);
+            }
         }
     }
     for (const uiwidgets::VisualOverride& v : overrides) {
@@ -685,10 +698,19 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
 
         // M75g: Dropdown の表題 / 項目は選択肢の文字に差し替える (UIElement.text には書かない)
         const char* text = ((vis.flags & uiwidgets::kVisText) != 0) ? vis.text.c_str() : el.text;
+        // Auto Size の範囲は el.fontScale と同じ単位。距離スケール (ワールド UI) が掛かる要素は範囲にも掛ける
+        UITextStyleComponent scaledStyle;
+        const UITextStyleComponent* styleToDraw = it.style;
+        if (it.style != nullptr && it.style->autoSize && res.scale != 1.0f) {
+            scaledStyle = *it.style;
+            scaledStyle.fontScaleMin *= res.scale;
+            scaledStyle.fontScaleMax *= res.scale;
+            styleToDraw = &scaledStyle;
+        }
         if (el.kind == 1) {
             // テキスト (背景無し)。M51e: 矩形 (w,h) 内で整列 + 折返し (既定 0/0 = 左上)
             if (it.style != nullptr) {
-                PushStyledText(device, text, *it.style, res.rect.w, res.rect.h, rx, ry,
+                PushStyledText(device, text, *styleToDraw, res.rect.w, res.rect.h, rx, ry,
                                el.fontScale * res.scale, canvasScale, color, el.align, el.wrap != 0);
             } else {
                 PushTextInRect(text, rx, ry, rect.w, rect.h, textScale, color, el.align,
@@ -713,7 +735,7 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
             PushQuad(whiteSrv_, false, rx, ry, rect.w, rect.h, 0, 0, 1, 1, bg);
             const XMFLOAT4 label = { 1, 1, 1, 1 };
             if (it.style != nullptr) {
-                PushStyledText(device, text, *it.style, res.rect.w, res.rect.h, rx, ry,
+                PushStyledText(device, text, *styleToDraw, res.rect.w, res.rect.h, rx, ry,
                                el.fontScale * res.scale, canvasScale, label, 4, false);
             } else {
                 PushTextInRect(text, rx, ry, rect.w, rect.h, textScale, label, 4, false);
