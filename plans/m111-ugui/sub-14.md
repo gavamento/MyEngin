@@ -1,7 +1,7 @@
 # sub-14: Inspector で UI イベントを配線 (OnClick など) + ABI v38
 
 - 依存: sub-11
-- 状態: OK (commit は司会が記入)
+- 状態: OK (commit 1a9dc6a3)
 - 往復: 1
 
 ## やること

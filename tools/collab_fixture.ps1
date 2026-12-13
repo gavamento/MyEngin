@@ -52,7 +52,7 @@ $manifest = @'
 {
   "formatVersion": 1,
   "name": "collab_fixture",
-  "engineVersion": "0.94.4",
+  "engineVersion": "0.95.4",
   "bootScene": "scenes/main.scene.json"
 }
 '@

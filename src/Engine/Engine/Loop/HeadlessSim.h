@@ -32,6 +32,8 @@ struct HeadlessSimSetup {
     bool systemInput = false;
     // 非空なら、セーブの置き場をここへ差し替える (空 = <base>\save_server)。同じ exe から検証を同時に回すときの分離用
     std::wstring saveDirOverride;
+    // true: UIEvents の「受け手が無い」WARN を出す (検証用。既定は出さない)
+    bool warnUiEvents = false;
 };
 
 struct HeadlessVerifyResult {

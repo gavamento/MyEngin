@@ -1,8 +1,8 @@
 # sub-15: 文書・全体検証・版 0.95.4
 
 - 依存: sub-01〜sub-14
-- 状態: 未着手
-- 往復: 0
+- 状態: OK (commit は司会が記入)
+- 往復: 1
 
 ## やること
 0. (sub-14 round 1 からの持ち越し、should。コードの小修正なので、文書より先に行う)
@@ -17,7 +17,7 @@
 5. `AGENTS.md` は変更不要か確認 (規則の追加が無ければ触らない)。`docs/dogfooding.md` に外部プロジェクト向けの注意 (Rebuild Scripts、フォントアセット、アンカープリセットの挙動変更)。
 6. **全体検証**: `Editor.exe --selftest-full`、`check_rules`、`tools\shot_verify.bat` (gold0 + `ui_widgets` + `ui_text`)、`tools\replay_verify.bat`、`tools\net_verify.bat`、Debug / Release ビルド 0 警告。既知の別件 FAIL は一覧と「M111 着手前の HEAD でも同じ」根拠。
 7. **版 0.95.4**: `src/Engine/Engine/App/Project.h` の `kEngineVersion`、`engine_spec.md` 冒頭の Version 行、`tools/collab_fixture.ps1` の `engineVersion`、コミット件名。
-8. 最終の通し確認: `--ui-demo` を Runtime.exe で実走し、マウス / キー / パッドで InputField と配線ボタンを触る。Editor でシーンビューの板・Rect Tool・アンカー・ナビ表示を一通り触った絵。
+8. (sub-15 round 1 で reviewer の実走へ移した。spec の変更履歴を参照) 最終の通し確認: `--ui-demo` を Runtime.exe で実走し、マウス / キー / パッドで InputField と配線ボタンを触る。Editor でシーンビューの板・Rect Tool・アンカー・ナビ表示を一通り触った絵。
 
 ## やらないこと (このサブでは)
 - 新機能の追加。見つかった不具合の修正は該当サブへの差し戻しとして planner に上げる。
@@ -32,8 +32,19 @@ spec 5. の 43〜45。
 - 上記 6. の全部。文書のリンクは相対パス (規則 17)。
 
 ## 実装メモ (coder が追記)
+### round 1 (coder)
+- 持ち越し (a): TickRunner.cpp の `EntityHasManagedScript` (呼び先のアーキタイプの型に `ManagedHost::IsManagedComponent` が 1 つでも) で、WARN の抑止を「C# ホストが Ready」から呼び先単位へ狭めた。HeadlessSimSetup::warnUiEvents (既定 false、検証用) を足し、UIEventsSelfTest で、呼び先 UiEventHandler (C++ OnMessage あり) では WARN 0 件、呼び先を自分自身 (C++ も C# も無い) にして 2 回押しても WARN がちょうど 1 件、を確認 (Log の ReadSince で数える)。C# の分岐 (managed 付きで抑止) は C# ホストの無い selftest では通せない = コード確認のみ。
+- (b): Inspector の「メッセージ名」は見出し → 注意アイコン の順に (見出しの列位置が「残り幅の 35%」で、アイコンを前に置くと残り幅が縮んで見出しが切れていた)。UiEventDemo の登録フィールド名を「本文の長さ」「本文ハッシュ」へ。ja / en を撮影して目視 (注意アイコン付きの行で見出しが切れない、フィールド名が切れない)。
+- (c) R7: 実エディタ (Debug Editor、--ui-demo --select ToggleSolo) で UIEvents の ▼ を開く → 5 件 → UI_MESSAGES に "OnR7Probe" を足して「Rebuild Scripts」→ 「hot reload complete (v2)」→ ▼ に 6 件目として出た。確認後に宣言を戻し、一時プローブ (DemoContentUi の 2 行) も除去して再ビルド。test_checklists に手順を書いた。
+- 文書: docs/adr/ADR-044-ugui-editing-text-events.md、engine_spec.md (§6.17、§9.5、マイルストーン表・番号の表・ADR 一覧・M75h-j の行)、docs/ui-authoring.md、docs/test_checklists.md「M111」、docs/dogfooding.md #22、.github/workflows/ci.yml (MYE_SHOT_SKIP_UI_TEXT の説明コメントのみ)。AGENTS.md は規則の追加が無いので変更なし。
+- 版: master / HEAD とも 0.94.4 を確認 → 0.95.4 (Project.h / engine_spec.md 冒頭 / tools/collab_fixture.ps1)。
+- 検証: Debug selftest-full 154 suites 中 3 FAIL = modalsynth (既知・M111 と無関係) + browserembedproc + terminalconpty。後 2 つは stdout をリダイレクトした非表示の起動に起因し、窓付きの単独再実行で PASS。check_rules 0 error。replay_verify (MYE_REPLAY_JOBS=3) 24 ジョブ中 23 PASS + demo は並列起動直後に cmd のバッチ読取りの失敗 (label chain)、`--job demo` を chcp 437 の単独で再実行して PASS (chcp は 65001 へ戻した)。shot_verify 33 枚 PASS。net_verify PASS。
 
 ## フィードバック履歴
+- round 1 (2026-12-13): OK
+  - 0.(a)〜(c) と 1〜7 を確認した。
+  - 8 は reviewer の実走へ移した。
+  - nit: C# のスクリプトが付いた呼び先で WARN を抑止する分岐は、まだ実走していない。replay_verify の demo ジョブが、cmd のバッチ読み取りの乱れで 1 回落ちた (単独で再実行して PASS)。
 
 ## 持ち越し (planner、sub-13 round 1)
 - 作者向け docs の InputField の節に「既知の制限」として、次の 3 点を書く。

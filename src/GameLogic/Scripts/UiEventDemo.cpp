@@ -52,6 +52,6 @@ REGISTER_SCRIPT(UiEventDemo,
                 FIELDS(MYE_F_JP(clickCount, "クリックの回数"), MYE_F_JP(lastClickValue, "クリックの引数"),
                        MYE_F_JP(clickOrder, "届いた順"), MYE_F_JP(submitCount, "確定の回数"),
                        MYE_F_JP(endCount, "編集終了の回数"), MYE_F_JP(changeCount, "値の変化の回数"),
-                       MYE_F_JP(lastTextLength, "確定した本文の長さ"),
-                       MYE_F_JP(lastTextHash, "確定した本文のハッシュ"), MYE_F_JP(lastFromIndex, "直近の送り主")));
+                       MYE_F_JP(lastTextLength, "本文の長さ"),
+                       MYE_F_JP(lastTextHash, "本文ハッシュ"), MYE_F_JP(lastFromIndex, "直近の送り主")));
 UI_MESSAGES(UiEventDemo, "OnWiredClicked", "OnWiredSecond", "OnNameSubmitted", "OnNameEnded", "OnWiredChanged");

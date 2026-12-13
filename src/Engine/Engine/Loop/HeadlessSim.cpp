@@ -183,6 +183,7 @@ struct HeadlessSim::Impl : IEngineApp {
     SimRefs simRefs;
     ReplayPlayer player;
     TickServices tickServices;
+    std::set<uint64_t> uiEventWarned; // setup.warnUiEvents のときだけ tickServices から参照する
     bool lastTickSimulated = false;
     int exitCode = 0;
 
@@ -437,6 +438,9 @@ bool HeadlessSim::Init(const HeadlessSimSetup& setup)
     m.simRefs.audioHandleSeq = &m.audioHandleSeq;
     m.simRefs.tickIndex = &ctx.tickIndex;
     m.BuildTickServices(setup.systemInput ? static_cast<int>(NetRole::Server) : 0);
+    if (setup.warnUiEvents) {
+        m.tickServices.uiEventWarned = &m.uiEventWarned;
+    }
     m.initialized = true; // 以降の失敗でも破棄時に外すべき注入が入っている
 
     // ---- 起動シーン ----

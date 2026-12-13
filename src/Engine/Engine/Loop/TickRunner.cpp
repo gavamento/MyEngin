@@ -245,6 +245,21 @@ static void DeliverScriptMessages(std::vector<ScriptMessage>* queue, std::vector
     batch->clear();
 }
 
+// e に C# のスクリプト (ManagedHost の型) が 1 つでも付いているか。Inspector の注意アイコンと同じ呼び先単位の判定
+static bool EntityHasManagedScript(World& world, const ManagedHost& managed, EntityID e)
+{
+    const Archetype* arch = world.GetArchetype(e);
+    if (arch == nullptr) {
+        return false;
+    }
+    for (ComponentTypeId t : arch->Types()) {
+        if (managed.IsManagedComponent(t)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // M111n: UI のイベント配線 (UIEvents) の発火を SendScriptMessage と同じキューへ積む。呼ぶのは uiwidgets::Update の直後
 // (simulateScripts の門の中)。配達は同じ tick の Update の直後 (DeliverScriptMessages)。キューの上限は SendScriptMessage と同じで、
 // 超えた分は捨てる。呼び先が無い / 受け手が無い配線は、その要素ごとに 1 回だけ WARN する (ログだけ。sim には触れない)
@@ -260,9 +275,9 @@ static void QueueUiEvents(TickServices& ts, World& world, const UIInteractionSta
     size_t dropped = 0;
     for (const uievents::Fired& f : fired) {
         if (ts.uiEventWarned != nullptr && !ts.resim) {
-            // 受け手の判定: C# のスクリプトが載っているときは中身を見られないので、C++ 側に無くても警告しない
+            // 受け手の判定: 呼び先に C# のスクリプトが付いているときは OnMessage の有無が見えないので、C++ 側に無くても警告しない
             const bool noReceiver = !f.targetAlive
-                || (!scripts.EntityHasMessageHandler(f.target) && !managed.IsReady());
+                || (!scripts.EntityHasMessageHandler(f.target) && !EntityHasManagedScript(world, managed, f.target));
             const uint64_t key = (static_cast<uint64_t>(f.from.index) << 32) | f.from.generation;
             if (noReceiver && ts.uiEventWarned->insert(key).second) {
                 MYE_LOG_WARN("[ui] UIEvents on '%s': %s", world.GetName(f.from),

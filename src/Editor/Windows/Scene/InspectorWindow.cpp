@@ -1672,8 +1672,9 @@ void InspectorWindow::DrawUIEventsBlocks(EngineContext& ctx, Selection& selectio
                 std::snprintf(undeclaredTip, sizeof(undeclaredTip), Tr(StrId::Insp_UIEventsWarnUndeclared), b.message);
                 messageWarn = undeclaredTip;
             }
-            warnIcon(messageWarn);
+            // 見出しを先に置く: 注意アイコンを見出しの前に出すと、列の位置 (残り幅の 35%) が狭まって見出しが切れる
             labelColumn(Tr(StrId::Insp_UIEventsMessage));
+            warnIcon(messageWarn);
             const float pickWidth = ImGui::GetFrameHeight();
             ImGui::SetNextItemWidth(-(pickWidth + ImGui::GetStyle().ItemSpacing.x));
             if (ImGui::InputText("##message", b.message, sizeof(b.message))) {

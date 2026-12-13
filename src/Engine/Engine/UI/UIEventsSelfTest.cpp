@@ -293,6 +293,7 @@ bool RunUIEventsSelfTest()
     {
         HeadlessSimSetup setup;
         setup.config.title = L"MyEngine UIEventsSelfTest";
+        setup.warnUiEvents = true;
         setup.saveDirOverride =
             (std::filesystem::temp_directory_path() / (L"mye_selftest_save_ev" + std::to_wstring(_getpid()))).wstring();
         setup.scene.showcase = FindShowcase(L"--ui-demo", /*editor=*/true);
@@ -333,6 +334,7 @@ bool RunUIEventsSelfTest()
                 tick(480.0f, 608.0f, false);
                 tick(4.0f, 4.0f, false);
             };
+            const uint64_t warnFrom = logging::TotalWritten();
             // Play: 1 押し = OnWiredClicked が 1 回、その直後に OnWiredSecond (届いた順 = 12)
             sim.SetSimulateScripts(true);
             // --ui-demo は入力欄の 1 つが編集中で始まり、最初の押下は背面ごとそれを閉じるのに使われる。
@@ -354,6 +356,35 @@ bool RunUIEventsSelfTest()
             sim.SetSimulateScripts(true);
             clickWired();
             check(field("clickCount") == 3, "ui events: delivery resumes when the ticks are simulated again");
+
+            // 受け手が無いときの WARN: 呼び先 (UiEventHandler = C++ の OnMessage あり) では出ない。
+            // 呼び先を C++ も C# のスクリプトも無い自分自身に向けると、押下を重ねても 1 回だけ出る
+            const auto countWarns = [&](uint64_t from) {
+                int n = 0;
+                uint64_t cursor = from;
+                LogEntry entries[64];
+                for (size_t got = logging::ReadSince(cursor, entries, 64); got > 0; got = logging::ReadSince(cursor, entries, 64)) {
+                    for (size_t i = 0; i < got; ++i) {
+                        if (entries[i].level == LogLevel::Warn && std::strstr(entries[i].message, "UIEvents on 'WiredButton'") != nullptr) {
+                            ++n;
+                        }
+                    }
+                }
+                return n;
+            };
+            check(countWarns(warnFrom) == 0, "ui events: no WARN while the target has a C++ script with OnMessage");
+            const GameObject wiredButton = scene->Find("WiredButton");
+            if (wiredButton) {
+                auto* ev = scene->GetWorld().GetComponent<UIEventsComponent>(wiredButton.Id());
+                ev->bindings[0].target = EntityID{};
+                ev->bindings[1].target = EntityID{};
+                clickWired();
+                clickWired();
+                check(countWarns(warnFrom) == 1,
+                      "ui events: a target with no C++ and no C# script warns exactly once per element, not per press");
+            } else {
+                check(false, "ui events: the WiredButton exists in --ui-demo");
+            }
         }
     }
 
