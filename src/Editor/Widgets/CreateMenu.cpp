@@ -407,10 +407,16 @@ GameObject CreateUIDropdown(EngineContext& ctx, const char* name)
     return uiwidgets::CreateDropdown(*ctx.scene, name);
 }
 
-// M111k: 入力欄 (構成の正本は uiwidgets::CreateInputField)
+// M111k: 入力欄 (構成の正本は uiwidgets::CreateInputField)。
+// 文字のフォントは、プロジェクトのフォントアセットのうち正規化パスの昇順で先頭 (無ければ 0 = 既定フォント)。
+// 既定フォントに表が無い構成でも、キャレット位置が描画された字と一致するようにするため (spec D28)
 GameObject CreateUIInputField(EngineContext& ctx, const char* name)
 {
-    return uiwidgets::CreateInputField(*ctx.scene, name);
+    AssetID font;
+    if (ctx.assetDb != nullptr) {
+        font.value = ctx.assetDb->FirstGuidOfType(AssetType::Font);
+    }
+    return uiwidgets::CreateInputField(*ctx.scene, name, 1.0f, font);
 }
 
 GameObject RecordCreate(EngineContext& ctx, Selection& selection, UndoStack& undo, const char* label,

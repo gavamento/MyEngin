@@ -357,7 +357,7 @@ GameObject CreateDropdown(Scene& scene, const char* name, float labelScale)
     return root;
 }
 
-GameObject CreateInputField(Scene& scene, const char* name, float labelScale)
+GameObject CreateInputField(Scene& scene, const char* name, float labelScale, AssetID font)
 {
     const DirectX::XMFLOAT4 textColor = { 0.19607843f, 0.19607843f, 0.19607843f, 1.0f }; // Unity の既定 (50, 50, 50)
 
@@ -378,7 +378,7 @@ GameObject CreateInputField(Scene& scene, const char* name, float labelScale)
             el->fontScale = labelScale;
             std::snprintf(el->text, sizeof(el->text), "%s", initialText);
         }
-        go.AddComponent<UITextStyleComponent>();
+        go.AddComponent<UITextStyleComponent>()->font = font;
         go.SetParent(root);
         return go;
     };

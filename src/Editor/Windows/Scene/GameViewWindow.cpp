@@ -82,6 +82,9 @@ std::string PresetLabel(const GameViewPreset& preset)
     if (preset.h > preset.w) {
         label += " ";
         label += Tr(StrId::GameView_ResPortrait);
+    } else if (preset.kind == GameViewPresetKind::Fixed && preset.w == 2560 && preset.h == 1080) {
+        label += " ";
+        label += Tr(StrId::GameView_ResUltrawide); // 比率の項目 "21:9" と同じ形だと分かるようにする
     }
     return label;
 }

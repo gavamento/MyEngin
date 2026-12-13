@@ -68,8 +68,10 @@ GameObject CreateDropdown(Scene& scene, const char* name, float labelScale = 1.0
 //   └ Text (UIElement kind 1 + UITextStyle。左中央。UIInputField.textGraphic)
 //   └ Placeholder (UIElement kind 1 + UITextStyle。同じ矩形・半透明。UIInputField.placeholder。値が空の間だけ見える)
 // 文字の要素は根の下に 10 / 6 / 10 / 7 の余白で張る (Unity の既定)。labelScale は Text と Placeholder の fontScale。
-// 文字の要素の矩形が「見える範囲」(はみ出した分は切れる) で、InputField 自身の clipChildren は要らない
-GameObject CreateInputField(Scene& scene, const char* name, float labelScale = 1.0f);
+// 文字の要素の矩形が「見える範囲」(はみ出した分は切れる) で、InputField 自身の clipChildren は要らない。
+// font = Text / Placeholder の UITextStyle.font (0 = 既定フォント)。既定フォントに cook 済みの表が無い構成では、
+// font 0 だとクリック位置が描画された字とずれる (spec D28) ので、作る経路はプロジェクトのフォントアセットを渡す
+GameObject CreateInputField(Scene& scene, const char* name, float labelScale = 1.0f, AssetID font = {});
 
 } // namespace uiwidgets
 } // namespace mye

@@ -71,6 +71,7 @@ A,B+18+19
 | D25 | クリップボード (貼り付け) は外部入力 | sim が読む外部入力は .rep に載らなければ再現しない | — | 貼り付けは Platform 層が Ctrl+V の WM_CHAR (0x16) でクリップボードを読み**文字キューへ積む** (= 打鍵と同じ経路で .rep に載る)。コピーは出力 (sim は読まない)。`InputSnapshot` は変えない (.rep / snapshot / net の版は不要) |
 | D26 | GameView の解像度プリセット | `kAspects = {"Free","16:9","4:3","1:1"}` (`GameViewWindow.cpp:140-142`)、RT = 表示寸法、選択は保存されない | — | 比率と固定解像度のプリセット + ユーザー定義の追加・削除、選択は `EditorSettings` に保存。固定解像度は RT をその寸法で作り、パネルに縦横比を保って収める (縮小表示) |
 | D27 | シーンビューを検証で撮る手段が無い | CLI に Scene タブを前面にするフラグが無い (Game タブが既定で前面、`EditorApp.cpp:2477-2499`) | — | **常設の CLI `--scene-view-ui`** (Scene タブを前面・2D モード・既定キャンバス全体を収める) を足す。A のサブ 5 本と reviewer が同じ絵を撮れるようにするため (一時プローブを 5 回作り直すより安い) |
+| D28 (review-1 #1) | 既定フォントに表が無い構成 (assets\fonts に TTF が無く、システムフォントで描く) では、InputField のクリックがずれる | sim の IndexAtPoint は固定メトリクス (0.8 行/字)、描画は実グリフの送り幅で並べる。Runtime の `--ui-demo` で、クリックした x=330 に対してキャレットが x≈302 に来た (review-1 combo1.png)。表もフォントも無いとき、`UITextMetrics.cpp:331-333` は何も言わずに `{}` を返す。spec 4.1 の「既存の WARN」は、この経路には無かった | [ユーザーに聞ける] Q11 | **案 D** を採る: InputField を作るとき (`--ui-demo` と Create > UI > Input Field)、Text と Placeholder の UITextStyle.font にプロジェクトのフォントアセットを入れる (TMP の Default Font Asset と同じ考え方)。sim と描画が同じ送り幅になり、決定的に一致する。font 0 のまま不一致の構成で InputField が描かれたら、WARN を 1 回出し、Inspector にも注意を出す。却下: A (既定フォントの表を同梱して表なしの構成を無くす) = 旧経路の sim の Measure と、`--font-embedded` で撮る gold0 が変わり、tol 0 の不変条件が壊れる。B (InputField だけ sim の送り幅で描く) = システムフォントの字形を等幅で並べることになり、見た目が崩れる。C (文書と WARN だけ) = エンジン自身のデモで、ずれが残る。 |
 
 参考にした公式情報:
 - Unity Rect Tool / アンカー / ピボット: [UI Basic Layout (com.unity.ugui 1.0)](https://docs.unity3d.com/Packages/com.unity.ugui@1.0/manual/UIBasicLayout.html) — 「角から少し離れた所をドラッグで回転」「Shift を押してアンカーをドラッグすると矩形の対応する角も動く」「アンカーは兄弟のアンカーへスナップ」。
@@ -201,7 +202,10 @@ A,B+18+19
   - 浮動小数の演算順を固定 (送り幅は整数 (行高 1000 分率) で行ごとに足してから倍率を掛ける、既存 Measure の流儀)。
 - **送り幅の出どころ** (D13/D14):
   - フォントアセット (font != 0): フォントファイルから `stbtt_GetCodepointHMetrics` 等の整数値で `ceil(adv × 1000 / (asc − desc + gap))` を導く (cook と同じ式、コードポイントごとに必要時に計算してメモ)。sim と描画で同じ。読めない / 壊れたフォントは既定フォントに倒して WARN 1 行。
-  - 既定フォント (font == 0): sim は今の `ActiveFontMetrics()`。描画はその表が描画フォントと一致すれば表、一致しなければ (表が無い・システムフォント) 実グリフの送り幅 + 既存の WARN。
+  - 既定フォント (font == 0): sim は今の `ActiveFontMetrics()`。描画はその表が描画フォントと一致すれば表、一致しなければ (表が無い・システムフォント) 実グリフの送り幅。
+    - (review-1 #1 で訂正) 「既存の WARN」は、フォントファイルがあって表が無い場合 (`UITextMetrics.cpp:341`) にしか出ない。フォントも表も無い場合は何も出ていなかった。
+    - この非対称の構成で、InputField の文字 (textGraphic) が font 0 のまま描かれたら、要素ごとにセッションで 1 回、WARN を出す: 「クリック位置が文字とずれる。フォントアセットを指定する」。描画側で判定する。sim は変えない。
+    - InputField を作る経路 (`--ui-demo`、Create > UI > Input Field) では、プロジェクトのフォントアセットを入れる (D28)。
 - **SDF** (sub-07): フォント (アセットごと + 既定フォント) ごとに SDF アトラス (R8、オンデマンド焼き、`stbtt_GetCodepointSDF` 系、生成サイズと spread は coder が画質を見て決める。目安 48 px / spread 6 px、仮置き)。アトラスは 1024² から倍々で最大 4096²、満杯なら '?' で描いて WARN 1 回。新しいシェーダ (例 `assets/shaders/ui_sdf.hlsl`) で face / outline / underlay (影) を 1 回の描画で出す (グリフの四角形は縁取り幅と影のずれ・ぼかしの分だけ広げる)。画面上で何倍に拡大・縮小しても縁が滑らか (スクリーン空間微分でアンチエイリアス幅を決める)。
 - **内蔵 8x8 のとき** (TTF が無い / `--font-embedded` で既定フォント): ビットマップ・点サンプリングのまま。縁取り = 8 方向 (±w) の複写を本体の下に、影 = 1 枚の複写、太字 = 横にずらした重ね描き。送り幅の増分とずらし量は、全フォント共通の行高の 5/100 にする (sim は描画が内蔵 8x8 かどうかを知らないので、sim と描画の一致のため。sub-08 round 1 で訂正)。ぼかしは無視。縁取り・影の色の α には、要素の色の α を掛ける (フェードで一緒に消える。TMP のシェーダも頂点の α を全体に掛ける — 記憶による)。
 - **太字** (sub-08): SDF はしきい値を下げて太らせる (太さは固定の既定値、仮置き 0.15 spread 相当) + 送り幅に行高の 5/100 (仮置き。TMP の Bold Spacing 相当、記憶による)。sim の計測も同じ加算をする。
@@ -382,7 +386,7 @@ B (sub-07〜sub-10)
 33. 編集中は Space が文字になり、UINavSubmit / フォーカス移動が起きない。— sel
 34. 表示: 文字・キャレット (点滅は tick から決まる)・プレースホルダ・パスワードの '*'・長い文字列で横スクロール。— shot (`--ui-demo`)
 35. replay: `--ui-demo-input` の台本に文字入力 (名前欄に打つ・消す・確定) を足し、`ui` ペアが PASS。`--hash-dump` で入力した文字がハッシュ対象に入っていることを確認。— rv
-36. マウスでキャレット位置・ドラッグ選択・Shift 選択・Ctrl+A/C/X/V (貼り付けは文字キュー経由で .rep に載る、改行の扱い)、複数行の 2 種の Enter。— sel + 実操作 (Runtime.exe で手で、または合成入力)
+36. マウスでキャレット位置・ドラッグ選択・Shift 選択・Ctrl+A/C/X/V (貼り付けは文字キュー経由で .rep に載る、改行の扱い)、複数行の 2 種の Enter。— sel + 実操作 (Runtime.exe で手で、または合成入力) **(review-1 #1 で追記)** 既定フォントに表が無い構成 (Runtime の `--ui-demo` を `--font-embedded` なしで起動) でも、クリックとドラッグの位置が、キャレットと選択に一致する。Create > UI > Input Field の Text / Placeholder にフォントアセットが入る (プロジェクトにある場合)。font 0 の不一致の構成では WARN が 1 回出る。— 実操作 + sel
 37. IME: Runtime.exe (と Editor の GameView) で日本語を入力すると未確定文字がキャレット位置に下線付きで出て、候補窓がキャレットの近くに出て、確定で text に入る。InputField 以外で IME が無効 (WASD がゲームに届く)。— 実操作 (撮影を SELF_EVAL に)。自動検証できないことを明記
 38. Create > UI > Input Field で子構成ごと作られ、プレハブ往復で textGraphic / placeholder が再マップされる。— sel
 
@@ -418,6 +422,7 @@ A (sub-01〜06) と B〜19 (sub-07〜14) は独立。司会は番号順に直列
 | sub-13 | IME (未確定文字・候補窓・有効/無効) | sub-11 | 37 | `M111m: InputField の IME (未確定文字の表示と候補窓)` |
 | sub-14 | イベント配線 (UIEvents + Inspector + 発火) + ABI v38 | sub-11 | 39〜42 | `M111n: Inspector で UI イベントを配線 (OnClick など) + ABI v38` |
 | sub-15 | 文書・全体検証・版 0.95.4 | sub-01〜14 | 43〜45 | `M111: uGUI の続き — シーンビューでの UI 編集・フォントと SDF・イベント配線・InputField (版 0.95.4)` |
+| sub-16 | review-1 の修正 (既定フォントの InputField、IME 中のプレースホルダ、21:9 の表記) | sub-15 | 36, 37, 19 | `M111o: レビュー修正 — InputField にフォントアセットを既定で入れる、IME 変換中のプレースホルダ、21:9 の表記` |
 
 サブごとの影響 (決定性 / ABI / SimSnapshot / replay / ネット fingerprint / golden):
 
@@ -445,6 +450,11 @@ A (sub-01〜06) と B〜19 (sub-07〜14) は独立。司会は番号順に直列
   - 原因: GameOwnsKeyboard は、貼り付け / IME の門にしか使っていない。
   - 対処: M111 では直さず、別件にする。[ユーザーに聞ける]
   - sub-15 の作者向け docs の「既知の制限」に書く。
+- R10 (review-1 #1): 既定フォントに表が無い構成で、font 0 の InputField のクリックがずれる。D28 で、作る経路の既定値と WARN で抑える。利用者が font 0 に戻した欄では、WARN と Inspector の注意で知らせるだけで、ずれは残る (既知の制限として docs に書く)。
+- R11 (sub-16 で判明、M111g からの既存の挙動): `AssetDatabase::GuidForPath(createIfMissing)` は、ファイルの有無を見ずにパスを登録する。
+  - フォントの無いプロジェクトで `--ui-demo` を開いた後に Create > UI > Input Field を使うと、FirstGuidOfType が実在しないテストフォントを返しうる。
+  - その場合は、既定フォントに倒れて `font asset ... could not be read` の WARN が出る。
+  - 通常の利用では起きないので、別件とする。
 - R8: 番号の先取り — 別ブランチが先に master へ入れば TypeId / ABI / ADR は着手時の末尾から振り直す。
 
 ## 8. 変更履歴
@@ -514,3 +524,15 @@ A (sub-01〜06) と B〜19 (sub-07〜14) は独立。司会は番号順に直列
   - Release ビルドの 0 警告: replay_verify の中の Release ビルドで、変更した翻訳単位 (Project.h の変更で広く再コンパイル) に警告が無かったことで代える。変更の無い翻訳単位は sub-01〜14 で 0 警告を確認済み。既知の別件 C4244 (M107d) は除く。
   - ci.yml の `MYE_SHOT_SKIP_UI_TEXT` は、説明だけで env は立てない。CI のランナーで ui_text が割れたときに立てる。
   - modalsynth の FAIL は、M109 の台帳で「既存の FAIL」と決着している。それを根拠にして、M111 着手前の HEAD での再実測は求めない。
+- 2026-12-13 review round 1 (REVIEW_RESPONSE):
+  - #1 [major] を仕様の穴として認めた。spec の「既存の WARN」は実態と違い、受け入れ条件 36 は既定の構成を含んでいなかった。
+    - 案 D を採った (D28)。InputField を作る経路でフォントアセットを入れ、font 0 の不一致の構成では WARN と Inspector の注意を出す。
+    - 4.1 の送り幅の節を訂正し、受け入れ条件 36 に追記し、R10 を登録した。[ユーザーに聞ける] Q11。
+    - 参考: TMP の Default Font Asset は「新しいテキストオブジェクトを作るときに使う既定のフォント」(https://docs.unity3d.com/Packages/com.unity.textmeshpro@4.0/manual/Settings.html)。
+  - #2 [minor] と #3 [minor] は coder 宛て。仕様側に問題は無い。
+    - #2: 4.1 19 の IME は「未確定をキャレット位置に差し込んで見せる」とあるので、プレースホルダを隠すのは当然。uGUI も、文字か未確定があれば placeholder を出さない。
+    - #3: A7 に「2560x1080 (21:9)」と書いてある。
+    - 3 件をまとめて sub-16 にした。
+- 2026-12-13 sub-16 round 1:
+  - WARN と Inspector の注意の対象は font == 0 だけ、のまま。解決できない font は、既存の WARN に任せる。
+  - R11 (未実在のパスの登録) を別件として登録した。

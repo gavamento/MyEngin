@@ -578,6 +578,9 @@ void UIRenderer::PushInputFieldText(World& world, GraphicsDevice& device, Entity
         return;
     }
     const UITextStyleComponent style = uiinput::DisplayStyle(authoredStyle);
+    if (uitext::InputFieldAdvanceMismatch(style.font, uitext::ActiveFontMetrics().Empty(), DefaultFace() != nullptr)) {
+        WarnInputFieldFontOnce(world, owner);
+    }
     const uitext::AdvanceSource advance = uitext::RenderAdvanceSource(style.font, DefaultFace());
     // M111m: 変換中の文字は、本文のコピーのキャレット位置 (選択があれば置き換え) へ差し込んで同じ組版に通す。
     // text は変えない (sim には入らない)。差し込んだ範囲 = 下線、未確定の中のカーソル = キャレット
@@ -658,6 +661,36 @@ void UIRenderer::PushInputFieldText(World& world, GraphicsDevice& device, Entity
         imeAnchor_.rtH = renderH_;
     }
     curScissor_ = savedScissor;
+}
+
+void UIRenderer::CollectComposingPlaceholders(World& world, std::vector<EntityID>& out) const
+{
+    out.clear();
+    if (!imeTarget_ || imeText_.empty()) {
+        return;
+    }
+    const ComponentTypeId req[] = { UIInputFieldComponent::sTypeId };
+    world.ForEachArchetype(req, [&](Archetype& arch) {
+        const int fi = arch.FindTypeIndex(UIInputFieldComponent::sTypeId);
+        for (uint32_t row = 0; row < arch.Count(); ++row) {
+            const auto* f = static_cast<const UIInputFieldComponent*>(arch.GetPtr(fi, row));
+            uiinput::ComposedField composed;
+            if (f->editing && !f->placeholder.IsNull()
+                && uiinput::BuildComposedField(*f, imeText_.c_str(), imeCursorCp_, composed)) {
+                out.push_back(f->placeholder);
+            }
+        }
+    });
+}
+
+void UIRenderer::WarnInputFieldFontOnce(World& world, EntityID owner)
+{
+    const uint64_t key = (static_cast<uint64_t>(owner.index) << 32) | owner.generation;
+    if (warnedInputFonts_.insert(key).second) {
+        MYE_LOG_WARN("[ui] InputField '%s' uses the default font without a metrics table - clicks will not line up "
+                     "with the glyphs. Assign a font asset to its UITextStyle.",
+                     world.GetName(owner));
+    }
 }
 
 // World が入れ替わった (シーンを読み込んだ) とき、書式付きの文字を上限なしで焼く。
@@ -844,8 +877,14 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
     const D3D11_RECT fullScissor = { 0, 0, width, height };
     // M75e: 自動レイアウトのメモはこのフレームの描画 1 回ぶん (結果は変えない。描画中に World は動かない)
     uilayout::LayoutScratch layoutScratch;
+    std::vector<EntityID> composingPlaceholders; // 変換中の欄のプレースホルダ (描かない)
+    CollectComposingPlaceholders(world, composingPlaceholders);
     for (const Item& it : items) {
         const UIElementComponent& el = *it.el;
+        if (!composingPlaceholders.empty()
+            && std::find(composingPlaceholders.begin(), composingPlaceholders.end(), it.e) != composingPlaceholders.end()) {
+            continue;
+        }
         uiwidgets::VisualOverride vis;
         if (!overrides.empty()) {
             vis = uiwidgets::MergedOverrideFor(overrides, it.e);

@@ -1088,6 +1088,32 @@ bool RunUIInputFieldSelfTest()
         check(ok, "input field: each prefab instance points textGraphic / placeholder at its own children");
     }
 
+    // (17) review-1 #1: フォントアセットを渡して作ると Text と Placeholder の UITextStyle.font に入り、渡さなければ 0。
+    //      font 0 で sim と描画の送り幅が食い違う構成の判定 (描画の WARN と Inspector の注意が共有する純関数)
+    {
+        Scene scene;
+        AssetID font;
+        font.value = 0x1234567890abcdefULL;
+        const EntityID withFont = uiwidgets::CreateInputField(scene, "WithFont", 1.0f, font).Id();
+        const EntityID noFont = uiwidgets::CreateInputField(scene, "NoFont").Id();
+        World& w = scene.GetWorld();
+        w.ApplyStructuralChanges();
+        const auto fontOf = [&](EntityID owner, bool placeholder) {
+            const auto* f = w.GetComponent<UIInputFieldComponent>(owner);
+            const auto* s = w.GetComponent<UITextStyleComponent>(placeholder ? f->placeholder : f->textGraphic);
+            return s != nullptr ? s->font.value : ~0ULL;
+        };
+        check(fontOf(withFont, false) == font.value && fontOf(withFont, true) == font.value,
+              "input field: a font asset passed to Create goes into both Text and Placeholder");
+        check(fontOf(noFont, false) == 0 && fontOf(noFont, true) == 0, "input field: without a font asset both stay 0");
+
+        const AssetID none;
+        check(uitext::InputFieldAdvanceMismatch(none, true, true), "font mismatch: font 0 + no table + TTF default -> true");
+        check(!uitext::InputFieldAdvanceMismatch(font, true, true), "font mismatch: a font asset never mismatches");
+        check(!uitext::InputFieldAdvanceMismatch(none, false, true), "font mismatch: a metrics table matches the simulation");
+        check(!uitext::InputFieldAdvanceMismatch(none, true, false), "font mismatch: the embedded 8x8 font matches the fixed metrics");
+    }
+
     if (failCount == 0) {
         MYE_LOG_INFO("==== UI input field self test: ALL PASS ====");
         return true;

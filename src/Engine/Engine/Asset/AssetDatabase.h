@@ -69,6 +69,10 @@ public:
     // GUID → 現在のパス (未知なら空文字列)。
     std::wstring PathForGuid(uint64_t guid) const;
 
+    // 種別 type のアセットのうち、正規化したパスの昇順で先頭の GUID (無ければ 0)。
+    // unordered_map の走査順に依らず、同じ構成なら常に同じ 1 件を選ぶ
+    uint64_t FirstGuidOfType(AssetType type) const;
+
     // パス → 種別 (未走査なら拡張子から即時判定)。
     AssetType TypeForPath(const std::wstring& path) const;
 

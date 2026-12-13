@@ -62,6 +62,8 @@
 #include "Engine/Core/Localization/Localization.h"
 #include "Engine/Engine/UI/UILayout.h" // M75a: RectTransform の解決済み矩形の読み取り表示
 #include "Engine/Engine/UI/UILayoutGroup.h" // M75e: 自動レイアウトに上書きされている欄の表示
+#include "Engine/Engine/UI/UIRenderer.h"    // InputField のフォントの注意 (HasDefaultFace)
+#include "Engine/Engine/UI/UITextShape.h"   // InputFieldAdvanceMismatch
 #include "Engine/Core/Diagnostics/Log.h"
 #include "Engine/Core/Ecs/World.h"
 #include "Engine/Engine/Animation/Animation.h"
@@ -1517,6 +1519,27 @@ void InspectorWindow::DrawComponentFields(EngineContext& ctx, Selection& selecti
         }
         if ((driven & uilayout::kDrivenByDropdown) != 0) {
             ImGui::TextDisabled("%s", Tr(StrId::Insp_UIDrivenDropdown)); // M75g
+        }
+    }
+    // 文字のフォントが 0 で、既定フォントに表が無く TTF で描かれる構成は、クリック位置が字とずれる (spec D28 / R10)。
+    // 描画の WARN と同じ判定 (uitext::InputFieldAdvanceMismatch)
+    if (std::strcmp(desc.name, "UIInputField") == 0 && ctx.uiRenderer != nullptr) {
+        World& world = ctx.scene->GetWorld();
+        const auto* field = static_cast<const UIInputFieldComponent*>(comp);
+        if (!field->textGraphic.IsNull() && world.IsAlive(field->textGraphic)) {
+            const auto* style = world.GetComponent<UITextStyleComponent>(field->textGraphic);
+            const AssetID font = style != nullptr ? style->font : AssetID{};
+            if (uitext::InputFieldAdvanceMismatch(font, uitext::ActiveFontMetrics().Empty(),
+                                                  ctx.uiRenderer->HasDefaultFace())) {
+                ImGui::TextColored(themeColor::Warning, "%s", ICON_FA_TRIANGLE_EXCLAMATION);
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", Tr(StrId::Insp_InputFieldFontWarnTip));
+                }
+                ImGui::SameLine();
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextColored(themeColor::Warning, "%s", Tr(StrId::Insp_InputFieldFontWarn));
+                ImGui::PopTextWrapPos();
+            }
         }
     }
     // M111e: フォーカス移動の矢印の切替 (シーンビューのツールバーと同じ値)

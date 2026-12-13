@@ -185,6 +185,8 @@ public class Menu : MyeScript
 
 **GameObject > UI > 入力欄 (Input Field)** (英語表示では Input Field) (根 = 背景パネル + Selectable + UIInputField + RectTransform、子 = Text と Placeholder)。プレハブにしても textGraphic / placeholder の参照は再マップされる。
 
+Text と Placeholder の `UITextStyle.font` には、**プロジェクトのフォントアセット (.ttf / .ttc) のうち、パスの昇順で先頭の 1 つ**が入る (無ければ 0 = 既定フォント)。マウスのクリック位置をキャレットに合わせるため、InputField にはフォントアセットを指定すること (4.7 の R10)。
+
 ### 4.2 主な項目 (UIInputField)
 
 | 項目 | 意味 |
@@ -237,6 +239,7 @@ void Update(MyeUpdateContext& ctx)
 
 ### 4.7 既知の制限
 
+- **フォントを 0 (既定フォント) に戻した欄は、クリック・ドラッグの位置がずれる (R10)**。既定フォントに文字幅の表が無く、システムフォントなどで描く構成 (リポジトリの既定) では、シミュレーションは固定の文字幅で位置を求め、画面は実際のグリフで描くので、欄の左端から離れるほど差が出る。Create で作った欄や `--ui-demo` はフォントアセットが入っているので起きない。font 0 のまま描かれた欄には、ログに警告が 1 回出て、Inspector に黄色の注意が出る。直すには、Text と Placeholder の UITextStyle の `font` にフォントアセットを指定する。
 - **エディタで ImGui の入力欄に打っている間も、ゲームにキーのエッジ (Ctrl+A / Delete / 矢印など) が届く** (M111 以前からの挙動)。編集中の GameView の InputField があると、その本文が書き換わることがある。エディタで InputField を試すときは、ImGui の欄に打ちながら GameView を開かないこと。
 - **ゲームが IME を要求する API は無い**。InputField の編集中だけ IME が有効になる (自前のチャット欄など、InputField を使わない入力では IME を使えない)。IME の文節ごとの強調も無い (下線は未確定の全体に 1 本)。
 - **整数欄などでも IME は有効** (uGUI と同じ)。整数欄で確定した全角の数字などは、受け付けない文字として捨てられる。

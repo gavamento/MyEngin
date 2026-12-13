@@ -20,6 +20,19 @@
 
 namespace mye {
 
+namespace {
+
+// assets\ui\fonts\ のテストフォント (OFL) の GUID。.meta をコミットしてあるので機械に依らず同じ値 (無ければパス由来で作る)
+AssetID TestFontAsset(EngineContext& ctx)
+{
+    AssetID font;
+    const std::wstring path = ctx.assetsRoot + L"\\ui\\fonts\\MPLUS1p-Regular.ttf";
+    font.value = ctx.assetDb ? ctx.assetDb->GuidForPath(path, true) : AssetDatabase::EnsureMeta(path);
+    return font;
+}
+
+} // namespace
+
 // ---- M75c: ゲーム内 UI のショーケース (--ui-demo) ----
 // golden 25 枚目 (ui_widgets) の被写体。Canvas Scaler の 3 モードと Canvas の sortOrder (M75c)、
 // 自動レイアウト (M75e)、ウィジェット (M75f) を載せる。積み増しはこのシーンの末尾に。
@@ -440,8 +453,11 @@ void BuildUiShowcaseScene(EngineContext& ctx)
         const float fieldX[3] = { 16.0f, 350.0f, 684.0f };
         GameObject fields[3];
         const char* const names[3] = { "InputName", "InputPassword", "InputInteger" };
+        // 文字はテストフォント。リポジトリに既定フォントの表 (.fontmetrics.json) が無く、システムフォントで描く構成でも
+        // sim (クリック位置) と描画の送り幅が一致する (spec D28)
+        const AssetID inputFont = TestFontAsset(ctx);
         for (int i = 0; i < 3; ++i) {
-            fields[i] = uiwidgets::CreateInputField(s, names[i], 2.0f);
+            fields[i] = uiwidgets::CreateInputField(s, names[i], 2.0f, inputFont);
             fields[i].SetParent(box);
             placeTopLeft(fields[i], fieldX[i], 44.0f, 320.0f, 44.0f);
         }
@@ -714,12 +730,7 @@ void BuildUiTextShowcaseScene(EngineContext& ctx)
     cam.SetLocalPosition(0.0f, 2.0f, -8.0f);
     cam.AddComponent<CameraComponent>()->isPrimary = 1;
 
-    // テストフォントの GUID。.meta をコミットしてあるので機械に依らず同じ値 (無ければパス由来で作る)
-    AssetID testFont;
-    {
-        const std::wstring path = ctx.assetsRoot + L"\\ui\\fonts\\MPLUS1p-Regular.ttf";
-        testFont.value = ctx.assetDb ? ctx.assetDb->GuidForPath(path, true) : AssetDatabase::EnsureMeta(path);
-    }
+    const AssetID testFont = TestFontAsset(ctx);
 
     // 左上基準の矩形 (anchor == pivot == 左上)。RectTransform を先に足す (後だとポインタが無効になる)
     const auto place = [&](GameObject& go, float x, float y, float w, float h) {

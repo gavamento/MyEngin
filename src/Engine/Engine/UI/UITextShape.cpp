@@ -279,6 +279,11 @@ AdvanceSource RenderAdvanceSource(AssetID font, const FontFace* defaultFace)
     return { nullptr, defaultFace };
 }
 
+bool InputFieldAdvanceMismatch(AssetID font, bool defaultTableEmpty, bool defaultFaceAvailable)
+{
+    return font.value == 0 && defaultTableEmpty && defaultFaceAvailable;
+}
+
 void Shape(const ShapeInput& in, const AdvanceSource& advance, ShapedText& out)
 {
     out.Clear();

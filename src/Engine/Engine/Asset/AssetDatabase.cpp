@@ -471,6 +471,21 @@ std::wstring AssetDatabase::PathForGuid(uint64_t guid) const
     return it == byGuid_.end() ? std::wstring() : it->second;
 }
 
+uint64_t AssetDatabase::FirstGuidOfType(AssetType type) const
+{
+    const std::wstring* bestKey = nullptr;
+    for (const auto& kv : typeByPath_) {
+        if (kv.second == type && (bestKey == nullptr || kv.first < *bestKey)) {
+            bestKey = &kv.first;
+        }
+    }
+    if (bestKey == nullptr) {
+        return 0;
+    }
+    const auto it = byPath_.find(*bestKey);
+    return it == byPath_.end() ? 0 : it->second;
+}
+
 namespace {
 
 // assetkey::Resolve → AssetDatabase の橋渡し (関数ポインタ + user データ)

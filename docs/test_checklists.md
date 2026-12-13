@@ -1511,7 +1511,10 @@ Runtime の撮影は `Runtime.exe --warp --no-audio --font-embedded --width 960 
 ### InputField
 
 - [ ] `Runtime.exe --ui-demo`: 名前欄・パスワード欄 (`*`)・数値欄 (整数のみ受け付ける) に打てる。Backspace / Delete / ← / → / Home / End、Shift で選択、キーリピート。Enter で確定・Escape で元に戻る。長い文字が欄の中で横スクロールし、キャレットが見える
-- [ ] マウス: クリックの位置にキャレット、ドラッグで選択、Shift + クリックで選択を伸ばす
+- [ ] マウス: クリックの位置にキャレット、ドラッグで選択、Shift + クリックで選択を伸ばす。**`--font-embedded` なしの Runtime (システムフォントの構成) の `--ui-demo` でも**、名前欄をクリック・ドラッグした位置とキャレット・選択が一致する (最初のクリックは開いたままの Dropdown を閉じる)
+- [ ] **Create > UI > Input Field のフォント (ja / en)**: フォントアセット (.ttf) の無いプロジェクトでは Text / Placeholder の `UITextStyle.font` が空 (なし)、Inspector の UIInputField に黄色の「文字が既定フォントです」が出て (ホバーで理由)、GameView に描かれるとコンソールに WARN が **1 回だけ**。フォントアセットのあるプロジェクトでは、パスの昇順で先頭のフォントが Text と Placeholder に入り、注意も WARN も出ない
+- [ ] 空の欄 (`--ui-demo` の整数欄) で IME の変換を始めると、プレースホルダが消えて未確定文字だけが見える。取り消す・確定して空のままなら、プレースホルダがまた出る
+- [ ] Game ビューの解像度の一覧に「2560x1080 (21:9)」が出る (ja / en)
 - [ ] 複数行の欄 (「Enter で確定」と「Enter で改行」の 2 種を Create > UI > Input Field で作って lineType を変える): 改行・↑ ↓・折り返し・縦スクロール
 - [ ] 高 DPI (150%・200%) の Windows でも、キャレット・選択・折り返しの位置が文字とずれない (Runtime と GameView)
 - [ ] 編集中は Space が文字になり、フォーカスが他の要素へ移らない
@@ -1535,4 +1538,5 @@ Runtime の撮影は `Runtime.exe --warp --no-audio --font-embedded --width 960 
 
 ### 既知の制限 (確認の対象外)
 
+- **R10**: Text / Placeholder の `UITextStyle.font` を 0 に戻した InputField は、既定フォントに表が無く TTF で描く構成でマウス位置がずれる (WARN と Inspector の注意のみ)。対処はフォントアセットの指定
 - エディタで ImGui の入力欄に打っている間も、ゲームにキーのエッジ (Ctrl+A / Delete / 矢印) が届く (R9、M111 以前から)。ゲームが IME を要求する API は無い。Overflow の切り詰めは枠が 1 行未満でも先頭の 1 行を描く。詳細は [docs/ui-authoring.md](ui-authoring.md) の「既知の制限」と [ADR-044](adr/ADR-044-ugui-editing-text-events.md)

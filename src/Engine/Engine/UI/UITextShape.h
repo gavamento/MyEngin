@@ -53,6 +53,10 @@ AdvanceSource SimAdvanceSource(AssetID font);
 // 描画が使う出どころ。defaultFace = 既定フォントの実体 (内蔵 8x8 のときは nullptr)。
 // フォントアセットは sim と同じ。既定フォントは、表があれば表 (= sim と同じ)、無ければ実フォントからの導出
 AdvanceSource RenderAdvanceSource(AssetID font, const FontFace* defaultFace);
+// font 0 (既定フォント) の文字で、sim の送り幅 (表 / 固定メトリクス) と描画の送り幅 (実フォントからの導出) が食い違う構成か。
+// 既定フォントに表が無く (defaultTableEmpty)、描画が TTF を使っている (defaultFaceAvailable) ときだけ true。
+// InputField のクリック位置が描画された字とずれる構成の判定 (描画の WARN と Inspector の注意が共有する)
+bool InputFieldAdvanceMismatch(AssetID font, bool defaultTableEmpty, bool defaultFaceAvailable);
 
 // 太字の送り幅への加算 (行高の 1000 分率。5/100 = 50)。字間・行間と同じ整数の単位
 constexpr int32_t kBoldAdvanceMilli = 50;

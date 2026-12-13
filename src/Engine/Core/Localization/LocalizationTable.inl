@@ -329,6 +329,7 @@ MYE_STR(GameView_ResRatios,     "Aspect ratio",         "比率")
 MYE_STR(GameView_ResFixed,      "Fixed resolution",     "固定解像度")
 MYE_STR(GameView_ResUser,       "Custom",               "ユーザー定義")
 MYE_STR(GameView_ResPortrait,   "(portrait)",           "(縦持ち)")
+MYE_STR(GameView_ResUltrawide,  "(21:9)",               "(21:9)")
 MYE_STR(GameView_ResAdd,        "Add...",               "追加...")
 MYE_STR(GameView_ResAddTitle,   "Add a resolution",     "解像度を追加")
 MYE_STR(GameView_ResName,       "Name",                 "名前")
@@ -2089,6 +2090,11 @@ MYE_STR(Insp_UIEventsWarnNoValueWidget, "This element has no Toggle / Slider / S
                                   "この要素には Toggle / Slider / Scrollbar / Scroll Rect / Dropdown / Input Field が無いので、OnValueChanged は起きません")
 MYE_STR(Insp_UIEventsWarnNoInputField, "This element has no Input Field, so OnSubmit / OnEndEdit never fire",
                                   "この要素には Input Field が無いので、OnSubmit / OnEndEdit は起きません")
+// M111 review-1: 文字のフォントが 0 のときのずれの注意 (UIInputField)
+MYE_STR(Insp_InputFieldFontWarn,  "The text uses the default font",
+                                  "文字が既定フォントです")
+MYE_STR(Insp_InputFieldFontWarnTip, "The default font has no metrics table here, so mouse clicks will not line up with the glyphs. Assign a font asset to the Text and Placeholder UITextStyle.",
+                                  "既定フォントに文字幅の表が無いので、マウスのクリック位置が字とずれます。Text と Placeholder の UITextStyle にフォントアセットを指定してください。")
 // M75e: 自動レイアウトに上書きされている RectTransform の欄
 MYE_STR(Insp_UIDrivenGroupPos,    "Position is set by the parent Layout Group",
                                   "位置は親の Layout Group が決めています")

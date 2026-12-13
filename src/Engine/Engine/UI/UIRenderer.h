@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <DirectXMath.h>
@@ -80,6 +81,9 @@ public:
         return a;
     }
 
+    // 既定フォントが TTF で描かれているか (内蔵 8x8 / --font-embedded なら false)。Inspector の注意の判定用
+    bool HasDefaultFace() { return DefaultFace() != nullptr; }
+
     // ---- レイアウト補助 ----
     float LineHeight(float scale) const { return FontAtlas::kUILineH * scale; }
 
@@ -154,6 +158,11 @@ private:
     SdfFontAtlas* SdfFor(GraphicsDevice& device, AssetID font);
     // 既定フォントの実体 (TTF のとき)。内蔵 8x8 は nullptr
     const uitext::FontFace* DefaultFace();
+    // 変換中の未確定文字を差し込んで描く欄のプレースホルダ (PushInputFieldText の composing と同じ判定)。
+    // 空欄で IME の変換を始めたとき、sim の text は空のままなのでプレースホルダが残り、未確定文字と重なるのを防ぐ
+    void CollectComposingPlaceholders(World& world, std::vector<EntityID>& out) const;
+    // font 0 の InputField が表なしの既定フォントで描かれたとき、要素ごとにセッションで 1 回 WARN を出す
+    void WarnInputFieldFontOnce(World& world, EntityID owner);
 
     // UI の画像を補間あり (LINEAR + ミップ) で描くか。.meta の filter が 1 (linear) の画像だけ true。
     // auto (0) と point (2) は従来どおり POINT (ドット絵やくっきり見せたい枠はにじませない)。
@@ -182,6 +191,7 @@ private:
     bool defaultSdfTried_ = false;
     uitext::FontFace defaultFace_;
     bool defaultFaceTried_ = false;
+    std::unordered_set<uint64_t> warnedInputFonts_; // WARN 済みの InputField (index << 32 | generation)。走査しない
     std::unordered_map<uint64_t, std::unique_ptr<SdfFontAtlas>> assetSdf_; // 引くだけ (走査しない)
     uitext::ShapedText shaped_; // PushStyledText の作業領域
     std::string imeText_;       // M111m: SetImeComposition の値

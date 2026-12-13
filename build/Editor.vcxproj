@@ -182,6 +182,7 @@
     <ClCompile Include="..\src\Editor\Update\UpdateWindow.cpp" />
     <ClCompile Include="..\src\Editor\Update\UpdateWindowSelfTest.cpp" />
     <ClCompile Include="..\src\Editor\Widgets\CreateMenu.cpp" />
+    <ClCompile Include="..\src\Editor\Widgets\CreateMenuSelfTest.cpp" />
     <ClCompile Include="..\src\Editor\Widgets\CurveEditorWidget.cpp" />
     <ClCompile Include="..\src\Editor\Widgets\DiffView.cpp" />
     <ClCompile Include="..\src\Editor\Widgets\EditorComponentCatalog.cpp" />
@@ -386,6 +387,7 @@
     <ClInclude Include="..\src\Editor\Update\UpdateWindow.h" />
     <ClInclude Include="..\src\Editor\Update\UpdateWindowSelfTest.h" />
     <ClInclude Include="..\src\Editor\Widgets\CreateMenu.h" />
+    <ClInclude Include="..\src\Editor\Widgets\CreateMenuSelfTest.h" />
     <ClInclude Include="..\src\Editor\Widgets\CurveEditorWidget.h" />
     <ClInclude Include="..\src\Editor\Widgets\DiffView.h" />
     <ClInclude Include="..\src\Editor\Widgets\EditorComponentCatalog.h" />
