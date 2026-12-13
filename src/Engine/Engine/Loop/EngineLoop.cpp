@@ -3309,6 +3309,18 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                     prof::SetMemTag(prof::MemTag::Render);
                     transformSystem.Update(scene.GetWorld());
                     app.OnRenderViewsLate(ctx);
+                    // ビューの描画は自分の RT を結んだまま戻る。ImGui のバックエンドは出力先を結ばないので、
+                    // バックバッファへ戻さないと ImGui がビューの RT へ描かれ、画面が下地の色だけになる
+                    // (ビューの RT が RTV のままだと、ImGui::Image が読む SRV も D3D に外される)
+                    {
+                        ID3D11DeviceContext* dc = device.Context();
+                        dc->OMSetRenderTargets(1, &target.rtv, target.dsv);
+                        D3D11_VIEWPORT vp = {};
+                        vp.Width = static_cast<float>(target.width);
+                        vp.Height = static_cast<float>(target.height);
+                        vp.MaxDepth = 1.0f;
+                        dc->RSSetViewports(1, &vp);
+                    }
                     prof::SetMemTag(prof::MemTag::EditorUi);
                     lateRenderSec = clock.Now() - tLate;
                 }
