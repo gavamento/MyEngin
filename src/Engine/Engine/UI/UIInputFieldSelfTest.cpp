@@ -917,6 +917,131 @@ bool RunUIInputFieldSelfTest()
         check(pasteInto(kInputLineMultiSubmit, u"a\nb") == "a\nb", "input field: a paste into a multi line (Enter submits) keeps the newline");
     }
 
+    // (17) IME (M111m): 変換中の文字は表示専用で sim に入らない。取り込みの変換・Input の状態・差し込みの規則
+    {
+        const char16_t nihon[] = u"にほん"; // にほん
+        const std::string nihonUtf8 = "\xE3\x81\xAB\xE3\x81\xBB\xE3\x82\x93";
+        const auto units = [](const char16_t* s) { return reinterpret_cast<const uint16_t*>(s); };
+        Input probe;
+        probe.SetImeComposition(units(nihon), 3, 2);
+        check(probe.ImeCompositionUtf8() == nihonUtf8 && probe.ImeCompositionCursor() == 2,
+              "ime: a composition string is kept as UTF-8 with the cursor counted in code points");
+        const char16_t pair[] = u"\xD842\xDFB7" u"a"; // 𠮷a (サロゲートペア = 1 コードポイント)
+        probe.SetImeComposition(units(pair), 3, 2);
+        check(probe.ImeCompositionUtf8() == "\xF0\xA0\xAE\xB7" "a" && probe.ImeCompositionCursor() == 1,
+              "ime: a surrogate pair is one code point (4 UTF-8 bytes) and the cursor follows it");
+        const char16_t lone[] = u"\xD842" u"b";
+        probe.SetImeComposition(units(lone), 2, 2);
+        check(probe.ImeCompositionUtf8() == "\xEF\xBF\xBD" "b", "ime: a lone surrogate becomes U+FFFD (never a broken UTF-8)");
+        probe.SetImeComposition(units(nihon), 3, -1);
+        check(probe.ImeCompositionCursor() == 0, "ime: a negative cursor is treated as the start");
+        probe.SetImeComposition(nullptr, 0, 0);
+        check(probe.ImeCompositionUtf8().empty() && probe.ImeCompositionCursor() == 0, "ime: an empty composition clears the state");
+
+        // メッセージ: 信号が false なら素通し (エディタの ImGui の入力欄)、true なら受け持つ。hwnd が null でも落ちない
+        {
+            Input msgs;
+            int64_t result = 0;
+            const uint32_t kStart = 0x010D, kEnd = 0x010E, kComposition = 0x010F;
+            check(!msgs.HandleMessage(nullptr, kStart, 0, 0, result) && !msgs.HandleMessage(nullptr, kComposition, 0, 0x0008 /* GCS_COMPSTR */, result)
+                      && !msgs.HandleMessage(nullptr, kEnd, 0, 0, result),
+                  "ime: with no editing InputField the IME messages are left to the next handler");
+            msgs.SetTextInputActive(true);
+            check(msgs.HandleMessage(nullptr, kStart, 0, 0, result), "ime: an editing InputField takes WM_IME_STARTCOMPOSITION (no OS composition window)");
+            check(msgs.HandleMessage(nullptr, kComposition, 0, 0x0008, result) && msgs.CaptureSnapshot(0, InputSurface{}).charCount == 0,
+                  "ime: WM_IME_COMPOSITION is taken and does not push characters (the committed ones come as WM_CHAR)");
+            msgs.SetImeComposition(units(nihon), 3, 3);
+            check(msgs.HandleMessage(nullptr, kEnd, 0, 0, result) && msgs.ImeCompositionUtf8().empty(),
+                  "ime: WM_IME_ENDCOMPOSITION clears the composition");
+            msgs.HandleMessage(nullptr, kStart, 0, 0, result);
+            msgs.SetImeComposition(units(nihon), 3, 3);
+            msgs.SetTextInputActive(false); // 編集が終わった (信号が落ちた) 後でも、受け持った変換の終わりは面倒を見る
+            check(msgs.HandleMessage(nullptr, kEnd, 0, 0, result) && msgs.ImeCompositionUtf8().empty(),
+                  "ime: the end of a composition we took is handled even after the signal dropped");
+            check(msgs.ImeEnabled(), "ime: enabled by default");
+            msgs.SetImeComposition(units(nihon), 3, 3);
+            msgs.SetImeEnabled(nullptr, false);
+            check(!msgs.ImeEnabled() && msgs.ImeCompositionUtf8().empty(), "ime: disabling drops the composition");
+            msgs.SetImeEnabled(nullptr, true);
+            check(msgs.ImeEnabled(), "ime: enabling again");
+        }
+
+        // 変換中の文字は InputSnapshot にも sim にも入らない: スナップショットはビット一致、同じ打鍵でワールドハッシュも一致
+        {
+            Input plain;
+            Input composing;
+            composing.SetTextInputActive(true);
+            composing.SetImeComposition(units(nihon), 3, 3);
+            InputSurface surf;
+            surf.w = 1920;
+            surf.h = 1080;
+            const InputSnapshot a = plain.CaptureSnapshot(0, surf);
+            const InputSnapshot b = composing.CaptureSnapshot(0, surf);
+            check(std::memcmp(&a, &b, sizeof(a)) == 0 && b.charCount == 0,
+                  "ime: the snapshot (and so the .rep) is bit-identical with or without a composition");
+            const auto run = [&](bool withComposition) {
+                Bench bn;
+                Driver d;
+                d.actions = &actions;
+                Input in;
+                in.SetTextInputActive(true);
+                d.Click(bn.W(), bn.kAx, bn.kAy);
+                d.Type(bn.W(), u"ab");
+                for (int i = 0; i < 20; ++i) {
+                    if (withComposition) {
+                        in.SetImeComposition(units(nihon), 3, i % 4);
+                    }
+                    const InputSnapshot s = in.CaptureSnapshot(0, surf);
+                    char16_t chunk[9] = {};
+                    for (uint8_t k = 0; k < s.charCount; ++k) {
+                        chunk[k] = static_cast<char16_t>(s.chars[k]);
+                    }
+                    d.Type(bn.W(), chunk);
+                    in.ConsumeChars(s.charCount);
+                }
+                return HashWorld(bn.W());
+            };
+            check(run(false) == run(true), "ime: ticking with an unconfirmed composition does not change the world hash");
+        }
+
+        // 差し込み (描画専用): キャレット位置へ入れる、選択は置き換え、上限で切る、元の本文は触らない
+        {
+            UIInputFieldComponent f = {};
+            uiinput::AssignText(f.text, "abcd");
+            f.editing = true;
+            f.caret = 2;
+            f.selectionAnchor = 2;
+            uiinput::ComposedField cf;
+            check(!uiinput::BuildComposedField(f, "", 0, cf) && !uiinput::BuildComposedField(f, nullptr, 0, cf),
+                  "ime: an empty composition builds nothing");
+            check(uiinput::BuildComposedField(f, nihonUtf8.c_str(), 2, cf) && std::string(cf.field.text) == "ab" + nihonUtf8 + "cd"
+                      && cf.start == 2 && cf.end == 5 && cf.field.caret == 4 && cf.field.selectionAnchor == 4,
+                  "ime: the composition is inserted at the caret, the caret goes to the cursor inside it");
+            check(std::string(f.text) == "abcd" && f.caret == 2, "ime: the real text and caret are not touched");
+            f.caret = 3;
+            f.selectionAnchor = 1; // 選択 [1, 3)
+            check(uiinput::BuildComposedField(f, "X", 1, cf) && std::string(cf.field.text) == "aXd" && cf.start == 1 && cf.end == 2
+                      && cf.field.caret == 2,
+                  "ime: a selection is replaced by the composition (as the commit does)");
+            f.caret = 4;
+            f.selectionAnchor = 4;
+            f.characterLimit = 5;
+            check(uiinput::BuildComposedField(f, nihonUtf8.c_str(), 3, cf) && std::string(cf.field.text) == "abcd\xE3\x81\xAB"
+                      && cf.end - cf.start == 1 && cf.field.caret == 5,
+                  "ime: characterLimit cuts the composition (it would be refused on commit)");
+            f.characterLimit = 0;
+            uiinput::AssignText(f.text, std::string(250, 'a').c_str());
+            f.caret = 250;
+            f.selectionAnchor = 250;
+            check(uiinput::BuildComposedField(f, nihonUtf8.c_str(), 3, cf) && cf.end - cf.start == 1 && std::strlen(cf.field.text) == 253,
+                  "ime: the 255 byte limit cuts the composition at a code point boundary");
+            uiinput::AssignText(f.text, std::string(255, 'a').c_str());
+            f.caret = 255;
+            f.selectionAnchor = 255;
+            check(!uiinput::BuildComposedField(f, "x", 1, cf), "ime: a full field shows no composition");
+        }
+    }
+
     // (16) Create > UI > Input Field の子構成とプレハブ往復 (EntityRef が各インスタンスの子へ付け替わる)
     {
         Scene base;

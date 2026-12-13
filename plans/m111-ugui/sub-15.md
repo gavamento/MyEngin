@@ -29,3 +29,14 @@ spec 5. の 43〜45。
 ## 実装メモ (coder が追記)
 
 ## フィードバック履歴
+
+## 持ち越し (planner、sub-13 round 1)
+- 作者向け docs の InputField の節に「既知の制限」として、次の 3 点を書く。
+  - spec R9: エディタで ImGui の入力欄に打っている間も、ゲームにキーのエッジが届く。
+  - IME を要求する API は無い。
+  - 整数欄などでも IME は有効になる (uGUI と同じ)。
+- `docs/test_checklists.md` に、IME の手動項目を足す。
+  - 未確定の下線と候補窓 (Runtime / GameView)
+  - 編集していないときは IME が無効
+  - ImGui の欄の日本語入力が壊れていない
+  - 複数行・パスワードの欄、高 DPI

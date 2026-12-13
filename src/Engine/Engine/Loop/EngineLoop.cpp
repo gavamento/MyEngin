@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <optional>
@@ -2098,10 +2099,35 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
         // M111l: 貼り付け (Ctrl+V) を文字キューへ積むかは、メッセージの処理 (PumpMessages) の中で決まる。
         // 門は「前フレーム末に編集中の InputField がある」かつ「ゲームがキーボードを持つ」(エディタで ImGui の
         // 文字入力欄が使っている間は持たない)。入力欄を使わないゲームの Ctrl+V は何も読まない
-        input.SetTextInputActive(uiEditingAtFrameEnd && app.GameOwnsKeyboard());
+        const bool gameOwnsKeyboard = app.GameOwnsKeyboard();
+        const bool gameTextInput = uiEditingAtFrameEnd && gameOwnsKeyboard;
+        input.SetTextInputActive(gameTextInput);
+        // M111m: IME もこの信号で受け持つ。変換中の文字は Input が持ち、描画専用 (sim・.rep には入らない)。
+        // IME を使うのは「編集中の InputField」か「エディタの ImGui の文字入力」だけ。どちらでもなければ入力コンテキストを
+        // 外す = IME が ON のままでも WASD は WM_KEYDOWN でそのまま届く
+        ImGuiSetGameOwnsIme(gameTextInput);
+        input.SetImeEnabled(window.Hwnd(), uiEditingAtFrameEnd || !gameOwnsKeyboard);
+        {
+            // 前フレームの描画が見たキャレット (変換中は未確定の範囲) = 候補窓の位置。RT の px → ウィンドウのクライアント px。
+            // エディタでは GameView の画像の矩形へ、Runtime ではバックバッファ = クライアント全体
+            const UIRenderer::ImeAnchor anchor = uiRenderer.TakeImeAnchor();
+            InputRect area;
+            const bool hasArea = app.GameMouseArea(area);
+            if (gameTextInput && anchor.valid && anchor.rtW > 0 && anchor.rtH > 0 && (!hasArea || (area.w > 0 && area.h > 0))) {
+                const float sx = hasArea ? static_cast<float>(area.w) / static_cast<float>(anchor.rtW) : 1.0f;
+                const float sy = hasArea ? static_cast<float>(area.h) / static_cast<float>(anchor.rtH) : 1.0f;
+                InputRect px;
+                px.x = (hasArea ? area.x : 0) + static_cast<int32_t>(std::lround(anchor.x * sx));
+                px.y = (hasArea ? area.y : 0) + static_cast<int32_t>(std::lround(anchor.y * sy));
+                px.w = static_cast<int32_t>(std::lround(anchor.w * sx));
+                px.h = static_cast<int32_t>(std::lround(anchor.h * sy));
+                input.SetImeAnchor(window.Hwnd(), px);
+            }
+        }
         if (!window.PumpMessages()) {
             break;
         }
+        uiRenderer.SetImeComposition(input.ImeCompositionUtf8(), input.ImeCompositionCursor());
         if (deviceLost) {
             // ---- 復旧 (Lost → Recovering → Running / Fatal) ----
             // 復旧に失敗 / 打ち切りなら以降 D3D を呼ばずに致命停止する

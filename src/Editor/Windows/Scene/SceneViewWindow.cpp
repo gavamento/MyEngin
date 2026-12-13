@@ -322,7 +322,7 @@ void SceneViewWindow::RenderUiBoard(EngineContext& ctx)
         return;
     }
     ctx.uiRenderer->Render(ctx.scene->GetWorld(), *ctx.device, *ctx.shaders, *ctx.resources, boardRtv, boardW,
-                           boardH, &ctx.scene->UI(), uiBoardIn_.worldCtx);
+                           boardH, &ctx.scene->UI(), uiBoardIn_.worldCtx, /*imeTarget=*/false);
     uiBoard_.EndBoard(*ctx.device);
     uiBoard_.Composite(*ctx.device, *ctx.shaders, rt_.RTV(), rt_.DSV(), rt_.Width(), rt_.Height(), lastView_,
                        lastProj_, canvas.w, canvas.h);

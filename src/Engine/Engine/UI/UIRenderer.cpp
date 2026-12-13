@@ -578,9 +578,29 @@ void UIRenderer::PushInputFieldText(World& world, GraphicsDevice& device, Entity
         return;
     }
     const UITextStyleComponent style = uiinput::DisplayStyle(authoredStyle);
+    const uitext::AdvanceSource advance = uitext::RenderAdvanceSource(style.font, DefaultFace());
+    // M111m: 変換中の文字は、本文のコピーのキャレット位置 (選択があれば置き換え) へ差し込んで同じ組版に通す。
+    // text は変えない (sim には入らない)。差し込んだ範囲 = 下線、未確定の中のカーソル = キャレット
+    uiinput::ComposedField composed;
+    const bool composing = imeTarget_ && field->editing
+        && uiinput::BuildComposedField(*field, imeText_.c_str(), imeCursorCp_, composed);
+    const UIInputFieldComponent& shown = composing ? composed.field : *field;
+    std::string composedDisplay;
+    if (composing) {
+        uiinput::BuildDisplayText(shown, composedDisplay);
+    }
+    const std::string& shownDisplay = composing ? composedDisplay : display;
     uiinput::View view;
-    uiinput::LayoutView(*field, display, style, fontScale, rectW, rectH, align,
-                        uitext::RenderAdvanceSource(style.font, DefaultFace()), shaped_, view);
+    uiinput::LayoutView(shown, shownDisplay, style, fontScale, rectW, rectH, align, advance, shaped_, view);
+    std::vector<uiinput::ViewRect> compRects; // 未確定の範囲 (行ごと、スクロール前)
+    if (composing) {
+        UIInputFieldComponent range = composed.field;
+        range.selectionAnchor = composed.start;
+        range.caret = composed.end;
+        uiinput::View rangeView;
+        uiinput::LayoutView(range, shownDisplay, style, fontScale, rectW, rectH, align, advance, shaped_, rangeView);
+        compRects = std::move(rangeView.selection);
+    }
 
     const D3D11_RECT savedScissor = curScissor_;
     if (!hasXform_) {
@@ -602,11 +622,40 @@ void UIRenderer::PushInputFieldText(World& world, GraphicsDevice& device, Entity
                      r.h * canvasScale, 0, 0, 1, 1, faded(field->selectionColor));
         }
     }
-    PushStyledText(device, display.c_str(), style, rectW, rectH, originX, originY, fontScale, canvasScale, color,
+    PushStyledText(device, shownDisplay.c_str(), style, rectW, rectH, originX, originY, fontScale, canvasScale, color,
                    view.align, field->lineType != kInputLineSingle);
+    // 未確定の下線 (行の下端、行高の 7% で最低 1 px)
+    const float underlineH = std::max(1.0f, std::round(view.lineH * canvasScale * 0.07f));
+    for (const uiinput::ViewRect& r : compRects) {
+        if (r.w > 0.0f) {
+            PushQuad(whiteSrv_, false, originX + r.x * canvasScale,
+                     originY + (r.y + view.lineH) * canvasScale - underlineH, r.w * canvasScale, underlineH, 0, 0, 1, 1,
+                     color);
+        }
+    }
     if (uiinput::CaretVisible(*field) && field->caretWidth > 0.0f) {
         PushQuad(whiteSrv_, false, originX + view.caretX * canvasScale, originY + view.caretY * canvasScale,
                  field->caretWidth * canvasScale, view.lineH * canvasScale, 0, 0, 1, 1, faded(field->caretColor));
+    }
+    // 候補窓の位置 (EngineLoop が次フレーム頭に IME へ渡す)。変換中は未確定の範囲のうちカーソルの行、そうでなければ
+    // キャレット。矩形の外へスクロールで出ていても、見えている側へ収める必要はない (OS が画面内へ寄せる)
+    if (imeTarget_ && field->editing) {
+        float x0 = view.caretX;
+        float x1 = view.caretX;
+        for (const uiinput::ViewRect& r : compRects) {
+            if (r.y == view.caretY) {
+                x0 = r.x;
+                x1 = r.x + r.w;
+                break;
+            }
+        }
+        imeAnchor_.valid = true;
+        imeAnchor_.x = originX + x0 * canvasScale;
+        imeAnchor_.y = originY + view.caretY * canvasScale;
+        imeAnchor_.w = (x1 - x0) * canvasScale;
+        imeAnchor_.h = view.lineH * canvasScale;
+        imeAnchor_.rtW = renderW_;
+        imeAnchor_.rtH = renderH_;
     }
     curScissor_ = savedScissor;
 }
@@ -650,10 +699,16 @@ void UIRenderer::PrebakeStyledText(World& world, GraphicsDevice& device)
 void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& shaders,
                         RenderResources& resources, ID3D11RenderTargetView* rtv, int width,
                         int height, const UIInteractionState* ui,
-                        const uilayout::UIWorldContext* worldCtx)
+                        const uilayout::UIWorldContext* worldCtx, bool imeTarget)
 {
     if (!ready_ || width <= 0 || height <= 0) {
         return;
+    }
+    imeTarget_ = imeTarget;
+    renderW_ = width;
+    renderH_ = height;
+    if (imeTarget) {
+        imeAnchor_ = ImeAnchor{}; // 編集中の InputField を描いたときだけ PushInputFieldText が書く
     }
     ShaderProgram* prog = shaders.Get(shader_);
     if (!prog || !prog->valid) {
@@ -742,13 +797,21 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
             text = visText.text.c_str();
         }
         text = BakeSource(text, bakeStyle, bakeRich);
+        // M111m: 変換中の文字もこの欄の書体で焼く (編集中の欄に差し込んで描くので、全部の入力欄に対して焼いて構わない)
+        const char* imeBake = (inputText && imeTarget && !imeText_.empty()) ? imeText_.c_str() : nullptr;
         if (SdfFontAtlas* sdf = SdfFor(device, bakeStyle.font)) {
             sdf->EnsureText(text, bakeBudget_);
+            if (imeBake != nullptr) {
+                sdf->EnsureText(imeBake, bakeBudget_);
+            }
             if (bakeStyle.overflow == 2) {
                 sdf->EnsureText(kEllipsisBakeText, bakeBudget_);
             }
         } else {
             font_.EnsureText(text);
+            if (imeBake != nullptr) {
+                font_.EnsureText(imeBake);
+            }
             if (bakeStyle.overflow == 2) {
                 font_.EnsureText(kEllipsisBakeText);
             }

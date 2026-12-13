@@ -1,9 +1,14 @@
 #include "Engine/Platform/Input.h"
 
+#include <algorithm>
 #include <cstring>
 
 #include <Windows.h>
 #include <windowsx.h>
+
+#include <imm.h>
+// imm32 は Windows 標準 (再頒布 DLL 不要)。Engine.lib 経由で exe のリンクに伝播する
+#pragma comment(lib, "imm32.lib")
 
 #include <Xinput.h>
 // XInput9_1_0 は Win7+ で常在 (再頒布 DLL 不要)。Engine.lib 経由で exe のリンクに伝播する
@@ -18,6 +23,102 @@ void Input::SetKey(uint8_t vk, bool down)
     } else {
         keys_[vk >> 3] &= static_cast<uint8_t>(~(1u << (vk & 7)));
     }
+}
+
+void Input::SetImeComposition(const uint16_t* text, size_t length, int32_t cursorUnits)
+{
+    imeUtf8_.clear();
+    imeCursorCp_ = 0;
+    if (text == nullptr || length == 0) {
+        return;
+    }
+    length = (std::min)(length, kImeMaxUnits);
+    int32_t cp = 0;
+    bool cursorFound = false;
+    for (size_t i = 0; i < length; ++cp) {
+        if (!cursorFound && static_cast<int32_t>(i) >= cursorUnits) {
+            imeCursorCp_ = cp;
+            cursorFound = true;
+        }
+        uint32_t c = text[i++];
+        if (c >= 0xD800u && c <= 0xDBFFu && i < length && text[i] >= 0xDC00u && text[i] <= 0xDFFFu) {
+            c = 0x10000u + ((c - 0xD800u) << 10) + (text[i++] - 0xDC00u);
+        } else if (c >= 0xD800u && c <= 0xDFFFu) {
+            c = 0xFFFDu; // 片割れだけのサロゲートは置換文字へ (壊れた UTF-8 を作らない)
+        }
+        if (c < 0x80u) {
+            imeUtf8_.push_back(static_cast<char>(c));
+        } else if (c < 0x800u) {
+            imeUtf8_.push_back(static_cast<char>(0xC0u | (c >> 6)));
+            imeUtf8_.push_back(static_cast<char>(0x80u | (c & 0x3Fu)));
+        } else if (c < 0x10000u) {
+            imeUtf8_.push_back(static_cast<char>(0xE0u | (c >> 12)));
+            imeUtf8_.push_back(static_cast<char>(0x80u | ((c >> 6) & 0x3Fu)));
+            imeUtf8_.push_back(static_cast<char>(0x80u | (c & 0x3Fu)));
+        } else {
+            imeUtf8_.push_back(static_cast<char>(0xF0u | (c >> 18)));
+            imeUtf8_.push_back(static_cast<char>(0x80u | ((c >> 12) & 0x3Fu)));
+            imeUtf8_.push_back(static_cast<char>(0x80u | ((c >> 6) & 0x3Fu)));
+            imeUtf8_.push_back(static_cast<char>(0x80u | (c & 0x3Fu)));
+        }
+    }
+    if (!cursorFound) {
+        imeCursorCp_ = cp;
+    }
+}
+
+void Input::SetImeEnabled(void* hwnd, bool enabled)
+{
+    if (enabled == imeEnabled_) {
+        return;
+    }
+    imeEnabled_ = enabled;
+    imeAnchorValid_ = false;
+    const HWND h = static_cast<HWND>(hwnd);
+    if (enabled) {
+        if (h != nullptr) {
+            ImmAssociateContextEx(h, nullptr, IACE_DEFAULT);
+        }
+        return;
+    }
+    // 外す前に未確定を捨てる (残すと次に有効にしたとき古い文字が出る)
+    if (h != nullptr) {
+        if (const HIMC himc = ImmGetContext(h)) {
+            ImmNotifyIME(himc, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+            ImmReleaseContext(h, himc);
+        }
+        ImmAssociateContext(h, nullptr);
+    }
+    SetImeComposition(nullptr, 0, 0);
+    imeComposing_ = false;
+}
+
+void Input::SetImeAnchor(void* hwnd, const InputRect& rect)
+{
+    const HWND h = static_cast<HWND>(hwnd);
+    if (h == nullptr || !imeEnabled_) {
+        return;
+    }
+    if (imeAnchorValid_ && imeAnchor_.x == rect.x && imeAnchor_.y == rect.y && imeAnchor_.w == rect.w
+        && imeAnchor_.h == rect.h) {
+        return; // 動いていなければ IME へ送り直さない
+    }
+    if (const HIMC himc = ImmGetContext(h)) {
+        COMPOSITIONFORM composition = {};
+        composition.dwStyle = CFS_POINT;
+        composition.ptCurrentPos = { rect.x, rect.y };
+        ImmSetCompositionWindow(himc, &composition);
+        // 候補窓は未確定の文字の真下。未確定の範囲 (rcArea) には重ねない
+        CANDIDATEFORM candidate = {};
+        candidate.dwIndex = 0;
+        candidate.dwStyle = CFS_EXCLUDE;
+        candidate.ptCurrentPos = { rect.x, rect.y + rect.h };
+        candidate.rcArea = { rect.x, rect.y, rect.x + (std::max)(rect.w, 1), rect.y + rect.h };
+        ImmSetCandidateWindow(himc, &candidate);
+        ImmReleaseContext(h, himc);
+    }
+    imeAnchor_ = rect;
+    imeAnchorValid_ = true;
 }
 
 bool Input::HandleMessage(void* hwnd, uint32_t msg, uint64_t wparam, int64_t lparam, int64_t& result)
@@ -122,7 +223,55 @@ bool Input::HandleMessage(void* hwnd, uint32_t msg, uint64_t wparam, int64_t lpa
         }
         break;
     }
+    // ---- IME (M111m): 変換中の文字は表示専用。確定文字は DefWindowProc が WM_CHAR にして上の経路へ流す ----
+    // 編集中の InputField があるとき (textInputActive_) だけゲームが受け持つ。それ以外 (エディタの ImGui の入力欄) は
+    // 素通しにして、OS 標準の未確定表示に任せる。受け持つ間は DefWindowProc へ渡さない = OS が未確定を重ねて描かない
+    case WM_IME_STARTCOMPOSITION:
+        if (textInputActive_) {
+            imeComposing_ = true;
+            result = 0;
+            return true;
+        }
+        break;
+    case WM_IME_COMPOSITION: {
+        if (!textInputActive_ && !imeComposing_) {
+            break;
+        }
+        const uint32_t flags = static_cast<uint32_t>(lparam);
+        const HWND h = static_cast<HWND>(hwnd);
+        if (const HIMC himc = h != nullptr ? ImmGetContext(h) : nullptr) {
+            // 文字が変わった / カーソルだけ動いた (変換候補の選び直しなど) は同じ読み直しで済む
+            if ((flags & GCS_COMPSTR) != 0 || ((flags & GCS_CURSORPOS) != 0 && !imeUtf8_.empty())) {
+                wchar_t buf[kImeMaxUnits];
+                const LONG bytes = ImmGetCompositionStringW(himc, GCS_COMPSTR, buf, sizeof(buf));
+                const size_t units = bytes > 0 ? (std::min)(static_cast<size_t>(bytes) / sizeof(wchar_t), kImeMaxUnits) : 0;
+                const LONG cursor = ImmGetCompositionStringW(himc, GCS_CURSORPOS, nullptr, 0);
+                SetImeComposition(reinterpret_cast<const uint16_t*>(buf), units, cursor < 0 ? static_cast<int32_t>(units) : cursor);
+            } else {
+                SetImeComposition(nullptr, 0, 0); // 確定のみ / 取り消し
+            }
+            ImmReleaseContext(h, himc);
+        }
+        imeComposing_ = !imeUtf8_.empty();
+        if ((flags & GCS_RESULTSTR) != 0 && h != nullptr) {
+            // 確定文字列は DefWindowProc が WM_IME_CHAR → WM_CHAR にする (ここで積むと二重になる)
+            result = DefWindowProcW(h, WM_IME_COMPOSITION, static_cast<WPARAM>(wparam), static_cast<LPARAM>(lparam));
+        } else {
+            result = 0;
+        }
+        return true;
+    }
+    case WM_IME_ENDCOMPOSITION:
+        if (imeComposing_ || textInputActive_) {
+            SetImeComposition(nullptr, 0, 0);
+            imeComposing_ = false;
+            result = 0;
+            return true;
+        }
+        break;
     case WM_KILLFOCUS:
+        SetImeComposition(nullptr, 0, 0);
+        imeComposing_ = false;
         // フォーカス喪失中の KEYUP は届かないため全解除 (キー押しっぱなし防止)
         memset(keys_, 0, sizeof(keys_));
         buttons_ = 0;

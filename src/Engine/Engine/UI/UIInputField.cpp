@@ -619,6 +619,50 @@ void BuildDisplayText(const UIInputFieldComponent& f, std::string& out)
     out.push_back(kSentinel);
 }
 
+bool BuildComposedField(const UIInputFieldComponent& f, const char* compUtf8, int32_t compCursorCp, ComposedField& out)
+{
+    if (compUtf8 == nullptr || compUtf8[0] == '\0') {
+        return false;
+    }
+    out.field = f;
+    UIInputFieldComponent& g = out.field;
+    const int32_t n = Normalize(g);
+    const int32_t a = std::min(g.caret, g.selectionAnchor);
+    const int32_t b = std::max(g.caret, g.selectionAnchor);
+    const size_t b0 = ByteOffsetOf(g.text, a);
+    const size_t b1 = ByteOffsetOf(g.text, b);
+    const size_t len = TextLength(g.text);
+    // 選択を消した後の本文に入る分だけ取る (1 コードポイントずつ、バイト数と文字数の上限を見る)
+    const size_t roomBytes = kMaxTextBytes - (len - (b1 - b0));
+    const int32_t roomCps = g.characterLimit > 0 ? std::max(g.characterLimit - (n - (b - a)), 0) : INT32_MAX;
+    size_t takeBytes = 0;
+    int32_t takeCps = 0;
+    const char* p = compUtf8;
+    while (takeCps < roomCps) {
+        const char* q = p;
+        if (fontgeom::Utf8Next(q) == 0 || takeBytes + static_cast<size_t>(q - p) > roomBytes) {
+            break;
+        }
+        takeBytes += static_cast<size_t>(q - p);
+        ++takeCps;
+        p = q;
+    }
+    if (takeCps == 0) {
+        return false;
+    }
+    char text[kInputFieldTextBytes] = {};
+    std::memcpy(text, g.text, b0);
+    std::memcpy(text + b0, compUtf8, takeBytes);
+    std::memcpy(text + b0 + takeBytes, g.text + b1, len - b1);
+    std::memcpy(g.text, text, sizeof(text));
+    const int32_t cursor = a + std::clamp(compCursorCp, 0, takeCps);
+    g.caret = cursor;
+    g.selectionAnchor = cursor;
+    out.start = a;
+    out.end = a + takeCps;
+    return true;
+}
+
 bool CaretVisible(const UIInputFieldComponent& f)
 {
     return f.editing && ((std::max(f.idleTicks, 0) / kCaretBlinkTicks) % 2) == 0;

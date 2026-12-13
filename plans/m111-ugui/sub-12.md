@@ -1,7 +1,7 @@
 # sub-12: InputField のマウス選択・クリップボード・複数行
 
 - 依存: sub-11
-- 状態: OK (commit は司会が記入)
+- 状態: OK (commit c826edbe)
 - 往復: 2
 
 ## やること

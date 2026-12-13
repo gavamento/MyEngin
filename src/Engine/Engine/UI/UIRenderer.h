@@ -50,10 +50,35 @@ public:
     // ui は tick が確定した対話状態 (M70c、null = ハイライトなし = 編集中の GameView)。
     // worldCtx はワールド追従 UI の射影入力 (RenderSystem::lastViewProjNoJitter +
     // prevWorld/interpAlpha)。nullptr = 追従要素は描かない (screen UI は無関係)
+    // imeTarget = IME の表示と候補窓の位置の対象か (M111m)。ゲームの画面 (Runtime のバックバッファ / GameView) は true、
+    // シーンビューの UI 板のような別の見せ方は false (変換中の文字を出さず、候補窓の位置も上書きしない)
     void Render(World& world, GraphicsDevice& device, ShaderManager& shaders,
                 RenderResources& resources, ID3D11RenderTargetView* rtv, int width, int height,
                 const UIInteractionState* ui,
-                const uilayout::UIWorldContext* worldCtx = nullptr);
+                const uilayout::UIWorldContext* worldCtx = nullptr, bool imeTarget = true);
+
+    // ---- IME (M111m、描画専用) ----
+    // 編集中の InputField のキャレットへ差し込んで見せる変換中の文字 (UTF-8) と、その中のカーソル (コードポイント数)。
+    // 空 = 変換していない。EngineLoop が毎フレーム Input から渡す。sim には入らない
+    void SetImeComposition(const std::string& utf8, int32_t cursorCp) { imeText_ = utf8; imeCursorCp_ = cursorCp; }
+    // 直近の Render が見た編集中のキャレット (変換中なら未確定の範囲) の画面位置。RT の px (幅 rtW x 高さ rtH の中)。
+    // x / y = 未確定の先頭の左上、w = 幅、h = 行高。編集中の InputField が見えていなければ valid = false
+    struct ImeAnchor {
+        bool valid = false;
+        float x = 0.0f;
+        float y = 0.0f;
+        float w = 0.0f;
+        float h = 0.0f;
+        int rtW = 0;
+        int rtH = 0;
+    };
+    // 取り出して無効に戻す (次の Render が書くまで valid = false)。EngineLoop が次フレーム頭に 1 回読む
+    ImeAnchor TakeImeAnchor()
+    {
+        const ImeAnchor a = imeAnchor_;
+        imeAnchor_ = ImeAnchor{};
+        return a;
+    }
 
     // ---- レイアウト補助 ----
     float LineHeight(float scale) const { return FontAtlas::kUILineH * scale; }
@@ -159,6 +184,12 @@ private:
     bool defaultFaceTried_ = false;
     std::unordered_map<uint64_t, std::unique_ptr<SdfFontAtlas>> assetSdf_; // 引くだけ (走査しない)
     uitext::ShapedText shaped_; // PushStyledText の作業領域
+    std::string imeText_;       // M111m: SetImeComposition の値
+    int32_t imeCursorCp_ = 0;
+    ImeAnchor imeAnchor_;
+    bool imeTarget_ = false;    // 今の Render が IME の対象か
+    int renderW_ = 0;           // 今の Render の RT 寸法 (ImeAnchor に付ける)
+    int renderH_ = 0;
     int bakeBudget_ = 0;        // このフレームに SDF を焼いてよい残り字数
     // 先焼きを済ませた World とその Clear 回数 (読み込みのたびに World::Clear が走る)
     const World* prebakedWorld_ = nullptr;

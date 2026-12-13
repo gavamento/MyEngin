@@ -130,6 +130,18 @@ void Update(World& world, const InputSnapshot& in, uiinteract::TickEvents& event
 // 表示用の文字列。パスワードは文字数ぶんの '*'。★末尾に組版の番兵 (U+0001、幅 0) を 1 つ足す =
 // text が '\n' で終わるとき、最後の空行を組版が行として数える (キャレットの置き場になる)
 void BuildDisplayText(const UIInputFieldComponent& f, std::string& out);
+// IME の変換中 (未確定) の文字を見せるための表示専用のフィールド (M111m)。text は変えず、コピーに
+// 未確定の文字を差し込む: 選択範囲があれば確定のときと同じく置き換え、キャレット位置 (選択の先頭) へ入れる。
+// 255 バイトと characterLimit に収まらない分は後ろを切る。caret は未確定の中のカーソル (compCursorCp、
+// 未確定の先頭からのコードポイント数)、selectionAnchor は同じ位置。
+// start / end は未確定の範囲 (コードポイント位置、display の添字と同じ)。未確定が空 (切った結果も含む) なら false。
+// ★描画専用。sim は呼ばない (text も IME の状態も sim には入らない)
+struct ComposedField {
+    UIInputFieldComponent field;
+    int32_t start = 0;
+    int32_t end = 0;
+};
+bool BuildComposedField(const UIInputFieldComponent& f, const char* compUtf8, int32_t compCursorCp, ComposedField& out);
 // 点滅の位相。編集中で、idleTicks が見える側の半周期にあるとき true
 bool CaretVisible(const UIInputFieldComponent& f);
 // InputField の文字の書式。authored (textGraphic の UITextStyle、無ければ null) からリッチテキスト・Auto Size・

@@ -41,8 +41,8 @@
 | sub-09 | OK | 1 | f52fd2ea | Auto Size + Overflow |
 | sub-10 | OK | 1 | a980cd27 | リッチテキスト |
 | sub-11 | OK | 1 | bc613a01 | InputField 基本 |
-| sub-12 | 実装中 | 0 | | InputField マウス・選択・クリップボード・複数行 |
-| sub-13 | 未着手 | 0 | | IME |
+| sub-12 | OK | 2 | c826edbe | InputField マウス・選択・クリップボード・複数行 |
+| sub-13 | 実装中 | 0 | | IME |
 | sub-14 | 未着手 | 0 | | イベント配線 + ABI v38 |
 | sub-15 | 未着手 | 0 | | 文書・全体検証・版 0.95.4 |
 

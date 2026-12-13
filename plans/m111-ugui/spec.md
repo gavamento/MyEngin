@@ -112,6 +112,7 @@ A,B+18+19
 
 ### 後回し
 - 上の「やらない」のうち要望が出たもの。特に Rect Tool の複数選択、カーニング、フォールバックフォント。
+- ゲームが IME を要求する API。IME の文節ごとの強調表示 (sub-13 で判明)。
 
 ## 4. 仕様
 
@@ -278,6 +279,18 @@ A,B+18+19
     - caretWidth は uGUI では 1 px だが、ここでは 2 キャンバス単位にする。基準解像度 1920 で 0.5 倍に縮んでも消えないため。
 - Create > UI > Input Field: 根 (UIElement panel + Selectable + UIInputField + RectTransform 160x30 相当) + 子の Text (UITextStyle 付き) + 子の Placeholder (灰色・斜体なし) を作る (`UIWidgetFactory` に足す。プレハブ往復で EntityRef が再マップされる)。
 - **IME** (sub-13、表示専用・sim の外): Platform 層が WM_IME_STARTCOMPOSITION / COMPOSITION / ENDCOMPOSITION を扱い、未確定文字列 (UTF-16) を保持。確定文字は既存の WM_CHAR 経路。描画はキャレット位置に未確定文字列を下線付きで差し込んで見せる (text は変えない)。候補窓はキャレットの画面位置へ (`ImmSetCandidateWindow` / `ImmSetCompositionWindow`)。**InputField が編集中のときだけ IME を有効**、それ以外はゲームの窓の IME を無効にする (ゲームのキーを IME が食わない)。エディタの GameView でも同じ (ImGui の IME 処理と衝突しないこと)。
+  - (sub-13 round 1 で追記) 細目:
+    - IME の有効 / 無効は `uiEditingAtFrameEnd || !GameOwnsKeyboard()` で決める。エディタで ImGui の入力欄が文字入力を使っている間は IME を外さない (外すと ImGui の欄の日本語入力が壊れる)。Runtime では「編集中だけ」と同じ。
+    - 受け持ちと調停は次のとおり。
+      - 未確定の受け持ちは `Input::TextInputActive()` の間だけ。
+      - ImGui の IME 位置通知と WM_IME_COMPOSITION の転送は、ゲームが受け持つ間だけ止める (`ImGuiSetGameOwnsIme`)。
+      - SceneView の板は候補窓の位置を出さない (`Render(..., imeTarget=false)`)。
+    - 未確定の表示:
+      - 選択があれば、選択を置き換えて見せる (確定時の sim と同じ)。
+      - パスワード欄では未確定も '*' で見せる。
+      - 下線は未確定の全体に 1 本。文節ごとの強調はしない。
+    - IME はすべての contentType で有効にする。uGUI も同じで、InputField.cs (2017.2) 2254 行目で `imeCompositionMode = On` にし、contentType は見ていない。整数欄などで確定した全角文字は、受理の規則で捨てられる。
+    - ゲームが入力欄なしで IME を要求する API (自前のチャット欄など) は作らない (後回し)。
 
 ### 4.2 データ・保存形式・互換性
 - 新コンポーネント 3 つ (登録順 = サブ順): `UITextStyle` (sub-07、NoHash + UiAux)、`UIInputField` (sub-11、ハッシュ対象 + UiAux)、`UIEvents` (sub-14、NoHash + UiAux)。TypeId は着手時の末尾から (目安 103 / 104 / 105)。すべて `kComponentUiAux` 必須 (忘れると `IsUiOnlyEntity` が偽になり UI がワールド追従に落ちて消える)。
@@ -417,6 +430,10 @@ A (sub-01〜06) と B〜19 (sub-07〜14) は独立。司会は番号順に直列
 - R5 (sub-11): 文字キューは 1 tick 8 文字 (`Input.h:85-93`)。貼り付け (sub-12) で 255 バイトを積んだとき、キューが溢れずに後続 tick へ持ち越されるか (`ConsumeChars(n)` の挙動) を coder が確認。溢れるなら Platform 側のキューを広げる (InputSnapshot は変えない)。
 - R6 (sub-13): エディタの GameView では ImGui の Win32 バックエンドが IME を扱う。ゲームの InputField 編集中に ImGui 側が IME を奪わないか。奪うなら「GameView にフォーカスがある間は ImGui の IME 位置更新を止める」等の調停が要る。
 - R7 (sub-14): 宣言名の表 (`messageNames`) をホットリロードで再バインドすること (`kernelNames` と同じ扱い)。
+- R9 (sub-13 で判明、M111 以前からの挙動): エディタで ImGui の入力欄に文字を打っている間も、ゲームの sim にはキーのエッジ (Ctrl+A / Delete / 矢印など) が届く。編集中の GameView の InputField が巻き込まれて書き換わる。
+  - 原因: GameOwnsKeyboard は、貼り付け / IME の門にしか使っていない。
+  - 対処: M111 では直さず、別件にする。[ユーザーに聞ける]
+  - sub-15 の作者向け docs の「既知の制限」に書く。
 - R8: 番号の先取り — 別ブランチが先に master へ入れば TypeId / ABI / ADR は着手時の末尾から振り直す。
 
 ## 8. 変更履歴
@@ -463,3 +480,11 @@ A (sub-01〜06) と B〜19 (sub-07〜14) は独立。司会は番号順に直列
     - 信号は sub-13 の IME の有効 / 無効と共用する。
   - [逸脱を追認] コピーは、sim の値を ctx.uiClipboardOut 経由で渡す。GameOwnsKeyboard を新設した。改行・パスワード・↑↓・Shift + クリック・折り返し境界の細目を 4.1 19 に明記した。
 - 2026-12-13 sub-12 round 2: 貼り付けの門の信号名を `Input::TextInputActive` と記録した。sub-13 の IME もこれを読む。
+- 2026-12-13 sub-13 round 1:
+  - IME の細目を 4.1 19 に明記した。次はすべて追認した。
+    - 有効条件を広げたこと (ImGui の欄を壊さないため)
+    - ImGuiSetGameOwnsIme、imeTarget
+    - 選択の置き換え表示、パスワード欄の '*'
+    - 文節ごとの強調はしない、全 contentType で有効 (uGUI の出典付き)
+  - R9 (エディタで ImGui に打っている間もゲームへキーが届く) を別件として登録した。
+  - 後回しに 2 件を足した。
