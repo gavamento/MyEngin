@@ -190,9 +190,57 @@ bool UIRenderer::ImageUsesLinear(AssetID texture)
     return linear;
 }
 
+namespace uirender {
+
+bool ClipQuad(QuadPx& q, float cx, float cy, float cw, float ch)
+{
+    const float x0 = std::max(q.x, cx);
+    const float y0 = std::max(q.y, cy);
+    const float x1 = std::min(q.x + q.w, cx + cw);
+    const float y1 = std::min(q.y + q.h, cy + ch);
+    if (!(x1 > x0) || !(y1 > y0)) {
+        return false; // 矩形の外 (NaN もここで落ちる)
+    }
+    if (x0 == q.x && y0 == q.y && x1 == q.x + q.w && y1 == q.y + q.h) {
+        return true; // 収まっている: 値を作り直さない
+    }
+    // x1 > x0 は [q.x, q.x + q.w] の中なので q.w > 0 (q.h も同じ)
+    const float du = (q.u1 - q.u0) / q.w;
+    const float dv = (q.v1 - q.v0) / q.h;
+    const float u0 = q.u0 + (x0 - q.x) * du;
+    const float u1 = q.u0 + (x1 - q.x) * du;
+    const float v0 = q.v0 + (y0 - q.y) * dv;
+    const float v1 = q.v0 + (y1 - q.y) * dv;
+    q.x = x0;
+    q.y = y0;
+    q.w = x1 - x0;
+    q.h = y1 - y0;
+    q.u0 = u0;
+    q.u1 = u1;
+    q.v0 = v0;
+    q.v1 = v1;
+    return true;
+}
+
+} // namespace uirender
+
 void UIRenderer::PushQuad(ID3D11ShaderResourceView* srv, bool linear, float x, float y, float w,
                           float h, float u0, float v0, float u1, float v1, const XMFLOAT4& col)
 {
+    if (localClipOn_) {
+        uirender::QuadPx c{ x, y, w, h, u0, v0, u1, v1 };
+        if (!uirender::ClipQuad(c, localClip_[0], localClip_[1], localClip_[2], localClip_[3])) {
+            return;
+        }
+        x = c.x;
+        y = c.y;
+        w = c.w;
+        h = c.h;
+        u0 = c.u0;
+        v0 = c.v0;
+        u1 = c.u1;
+        v1 = c.v1;
+    }
     if (batches_.empty() || batches_.back().srv != srv || batches_.back().linear != linear
         || batches_.back().sdf || !SameScissor(batches_.back().scissor, curScissor_)) {
         Batch b;
@@ -329,6 +377,21 @@ SdfFontAtlas* UIRenderer::SdfFor(GraphicsDevice& device, AssetID font)
 void UIRenderer::PushSdfQuad(ID3D11ShaderResourceView* srv, float x, float y, float w, float h, float u0,
                              float v0, float u1, float v1, const XMFLOAT4& rect, const SdfStyleBlock& block)
 {
+    if (localClipOn_) {
+        // rect (グリフの UV 範囲) はそのまま。切るのは描く四角形と、それに合わせた UV だけ
+        uirender::QuadPx c{ x, y, w, h, u0, v0, u1, v1 };
+        if (!uirender::ClipQuad(c, localClip_[0], localClip_[1], localClip_[2], localClip_[3])) {
+            return;
+        }
+        x = c.x;
+        y = c.y;
+        w = c.w;
+        h = c.h;
+        u0 = c.u0;
+        v0 = c.v0;
+        u1 = c.u1;
+        v1 = c.v1;
+    }
     if (batches_.empty() || batches_.back().srv != srv || !batches_.back().sdf
         || !SameScissor(batches_.back().scissor, curScissor_)) {
         Batch b;
@@ -566,7 +629,7 @@ void UIRenderer::PushStyledSdf(SdfFontAtlas& sdf, const UITextStyleComponent& st
 
 // M111k: InputField の文字の要素。組版は共通の 1 本 (uiinput::LayoutView と PushStyledText が同じ入力で Shape を呼ぶ)。
 // 選択の矩形 → 文字 → キャレットの順 (選択は文字の下、キャレットは上)。矩形の外へはみ出す分 (横 / 縦のスクロール) は
-// シザーで切る。回転 / スケールのある要素は矩形が実位置でないので、切らない
+// シザーで切る。回転 / スケールのある要素は矩形が実位置でないので、変換前の座標で四角形ごと切る (M111q)
 void UIRenderer::PushInputFieldText(World& world, GraphicsDevice& device, EntityID owner,
                                     const UITextStyleComponent* authoredStyle, const std::string& display,
                                     float rectW, float rectH, const uilayout::UIRect& rectPx, float fontScale,
@@ -612,6 +675,14 @@ void UIRenderer::PushInputFieldText(World& world, GraphicsDevice& device, Entity
         curScissor_.top = std::max(curScissor_.top, own.top);
         curScissor_.right = std::max(curScissor_.left, std::min(curScissor_.right, own.right));
         curScissor_.bottom = std::max(curScissor_.top, std::min(curScissor_.bottom, own.bottom));
+    } else {
+        // M111q: 回転 / スケールのある欄は、変換後の画面で軸に沿わないのでシザーでは切れない。
+        // 変換前の座標 (rectPx はその座標) で四角形ごと切る
+        localClipOn_ = true;
+        localClip_[0] = rectPx.x;
+        localClip_[1] = rectPx.y;
+        localClip_[2] = rectPx.w;
+        localClip_[3] = rectPx.h;
     }
     const float originX = rectPx.x - view.scrollX * canvasScale;
     const float originY = rectPx.y - view.scrollY * canvasScale;
@@ -661,6 +732,7 @@ void UIRenderer::PushInputFieldText(World& world, GraphicsDevice& device, Entity
         imeAnchor_.rtH = renderH_;
     }
     curScissor_ = savedScissor;
+    localClipOn_ = false;
 }
 
 void UIRenderer::CollectComposingPlaceholders(World& world, std::vector<EntityID>& out) const

@@ -30,6 +30,24 @@ struct UIWorldContext;
 struct UIRect;
 }
 
+namespace uirender {
+// M111q: 四角形 (x, y, w, h) と UV (u0, v0)-(u1, v1)。回転 / スケールを掛ける前の実 px
+struct QuadPx {
+    float x = 0.0f;
+    float y = 0.0f;
+    float w = 0.0f;
+    float h = 0.0f;
+    float u0 = 0.0f;
+    float v0 = 0.0f;
+    float u1 = 1.0f;
+    float v1 = 1.0f;
+};
+// 四角形を軸に沿った矩形 [cx, cx + cw) × [cy, cy + ch) で切り、UV も同じ割合で縮める。何も残らなければ false、
+// 収まっていれば q をそのまま返す。回転 / スケールのある要素の欄内クリップ用: シザーは変換後の画面で軸に沿う
+// 矩形しか切れないが、変換前に切れば変換後も欄の形 (平行四辺形) で切れる
+bool ClipQuad(QuadPx& q, float cx, float cy, float cw, float ch);
+} // namespace uirender
+
 // ゲーム内 UI 描画 (M21)。UIElementComponent を screen-space クアッド (色/画像/テキスト) として
 // backbuffer / GameView RT に重ね描画する。矩形解決は uilayout (ヒットテスト / フォーカスナビと共有) で、
 // キャンバス単位で解いてから実 px へ uilayout::CanvasSize().scale を掛ける。
@@ -215,6 +233,10 @@ private:
     // hasXform_=false の要素は掛け算を通らない (恒等ゲート)
     bool hasXform_ = false;
     float xf_[6] = { 1, 0, 0, 1, 0, 0 }; // a b c d tx ty (UILayout.h の UIXform と同じ並び)
+    // M111q: 変換前の座標で四角形を切る矩形 (x y w h)。回転 / スケールのある InputField の欄内だけで立てる
+    // (変換の無い要素はシザーで切る)。PushQuad / PushSdfQuad が変換の前に uirender::ClipQuad を通す
+    bool localClipOn_ = false;
+    float localClip_[4] = { 0, 0, 0, 0 };
 };
 
 } // namespace mye

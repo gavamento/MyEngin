@@ -22,6 +22,7 @@
 #include "Engine/Engine/UI/UIFontMetricsCook.h"
 #include "Engine/Engine/UI/UILayout.h"
 #include "Engine/Engine/UI/UITextMetrics.h"
+#include "Engine/Engine/UI/UIRenderer.h" // uirender::ClipQuad (M111q)
 #include "Engine/Engine/UI/UITextShape.h"
 
 namespace mye {
@@ -676,6 +677,31 @@ bool RunUITextSelfTest()
         check(uitext::NetFontFingerprint() != uitext::ActiveFontMetrics().Hash(),
               "fingerprint: with font assets the net value differs from the metrics hash");
         uitext::SetActiveFontAssetsHash(savedHash);
+    }
+
+    // ---- 変換のある InputField の欄内クリップ (M111q、PR #10 の Codex 指摘) ----
+    // 回転 / スケールのある欄はシザーで切れないので、変換前の座標で四角形と UV を切る
+    {
+        uirender::QuadPx q{ 0.0f, 0.0f, 100.0f, 20.0f, 0.0f, 0.0f, 1.0f, 1.0f };
+        uirender::QuadPx inside = q;
+        check(uirender::ClipQuad(inside, -10.0f, -10.0f, 200.0f, 200.0f) && inside.x == 0.0f && inside.w == 100.0f
+                  && inside.u0 == 0.0f && inside.u1 == 1.0f && inside.v1 == 1.0f,
+              "clip quad: a quad inside the rect is returned unchanged");
+        uirender::QuadPx left = q;
+        check(uirender::ClipQuad(left, 25.0f, 5.0f, 50.0f, 100.0f) && left.x == 25.0f && left.w == 50.0f
+                  && left.y == 5.0f && left.h == 15.0f && std::fabs(left.u0 - 0.25f) < 1e-6f
+                  && std::fabs(left.u1 - 0.75f) < 1e-6f && std::fabs(left.v0 - 0.25f) < 1e-6f
+                  && std::fabs(left.v1 - 1.0f) < 1e-6f,
+              "clip quad: a quad crossing the rect is cut and its UV shrinks by the same ratio");
+        uirender::QuadPx flipped{ 10.0f, 0.0f, 10.0f, 10.0f, 0.8f, 0.0f, 0.4f, 1.0f };
+        check(uirender::ClipQuad(flipped, 15.0f, 0.0f, 100.0f, 100.0f) && flipped.x == 15.0f && flipped.w == 5.0f
+                  && std::fabs(flipped.u0 - 0.6f) < 1e-6f && std::fabs(flipped.u1 - 0.4f) < 1e-6f,
+              "clip quad: a reversed UV range is cut along the same direction");
+        uirender::QuadPx outside = q;
+        uirender::QuadPx touching = q;
+        check(!uirender::ClipQuad(outside, 200.0f, 0.0f, 50.0f, 50.0f)
+                  && !uirender::ClipQuad(touching, 100.0f, 0.0f, 50.0f, 50.0f),
+              "clip quad: a quad outside the rect (or only touching its edge) is dropped");
     }
 
     if (failCount == 0) {
