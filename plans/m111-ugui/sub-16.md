@@ -1,7 +1,7 @@
 # sub-16: review-1 の修正 (既定フォントの InputField、IME 中のプレースホルダ、21:9 の表記)
 
 - 依存: sub-15
-- 状態: OK (commit は司会が記入)
+- 状態: OK (commit 172ba706)
 - 往復: 1
 
 ## やること
