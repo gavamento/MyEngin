@@ -235,6 +235,17 @@ A,B+18+19
 - **宣言** `UI_MESSAGES(T, "OnStartClicked", "OnQuit")` (ScriptAPI.h、`COMPUTE_KERNELS` と同じ保留表の形)。`MyeScriptDesc` の末尾に `uint32_t messageNameCount; const char* const* messageNames;` を足す (ABI)。宣言は Inspector の候補のためで、**配達は宣言の有無に依らない** (宣言していない名前も onMessage に届く = 既存の SendScriptMessage と同じ)。
 - **Inspector**: UIEvents を件数分のブロックで描く: イベント種類 (コンボ)、呼び先 (エンティティ参照のピッカー、既存の EntityRef UI)、メッセージ名 (呼び先が持つスクリプトの宣言名のコンボ + 直接入力)、引数 (整数)。呼び先に onMessage を持つスクリプトが無い / 宣言に無い名前は黄色の注意アイコン + ツールチップ。「+」で追加 (4 件まで)、各行に「×」。
 - C# スクリプトは `OnMessage(from, nameHash, value)` で同じメッセージを受け取れる (Play の通常実行のときだけ、C# レーンの既存の制限どおり)。
+- (sub-14 round 1 で追記) 細目:
+  - 1 tick の中の発火順は、種別順 (clicked → changed → submitted → endEdited)、同じ要素の中では配線の並び順。
+    - Toggle を 1 回押すと OnClick と OnValueChanged が両方出る。
+    - submitted / endEdited が 1 tick に 1 要素なのは、編集できる欄がフォーカスの 1 つだけなので十分。配列にはしない。
+  - Inspector の「×」は件を空に戻すだけで、詰めない (Undo と発火順を安定させるため)。「+」は、最初の空き件に OnClick を入れる。
+  - API の戻り値:
+    - `GetInputText` は、InputField でない要素に -1 を返し、buf に "" を書く。
+    - `SetInputText` は、characterLimit を効かせる。失敗したら 0 を返す。編集中でない欄にも書ける (editing / originalText には触れない)。
+  - 受け手が無いときの WARN は、**呼び先に C# のスクリプトが付いているときだけ** 出さない。C# の OnMessage の有無は見えないので、偽陽性を避ける。
+    - C# ホストが Ready かどうかで全体を止めることはしない。止めると、エディタではほぼ常に WARN が出なくなる。
+    - HeadlessSim は WARN しない。
 
 #### 19. InputField (sub-11〜sub-13)
 - **UIInputField** (新コンポーネント、**ハッシュ対象** + UiAux): `text` String256 (UTF-8、**尾部ゼロ**)、`originalText` String256 (編集開始時の値、Escape で戻す)、`caret` / `selectionAnchor` int32 (コードポイント位置)、`editing` bool、`characterLimit` int32 (0 = 無制限。256 バイトの上限は常に効く)、`contentType` int32 (0 標準 / 1 整数 / 2 小数 / 3 英数字 / 4 パスワード)、`lineType` int32 (0 1 行 / 1 複数行・Enter で確定 / 2 複数行・Enter で改行)、`readOnly` bool、`restoreOnEscape` bool (既定 true)、`textGraphic` / `placeholder` EntityRef、`caretColor` / `selectionColor` Float4、`caretWidth` float、隠しフィールド (キーリピートの状態、最後に編集した tick)。
@@ -488,3 +499,7 @@ A (sub-01〜06) と B〜19 (sub-07〜14) は独立。司会は番号順に直列
     - 文節ごとの強調はしない、全 contentType で有効 (uGUI の出典付き)
   - R9 (エディタで ImGui に打っている間もゲームへキーが届く) を別件として登録した。
   - 後回しに 2 件を足した。
+- 2026-12-13 sub-14 round 1:
+  - イベント配線の細目を 4.1 18 に明記した: 発火順、×/+ の挙動、API の戻り値、WARN の抑止条件。
+  - WARN の抑止は、coder の「C# ホストが Ready なら出さない」を狭めて、呼び先単位にした。sub-15 のやること 0. で直す。
+  - 複数の欄が同じ tick に確定する件は、起こらない (編集はフォーカスの 1 欄だけ) として、配列にしない。

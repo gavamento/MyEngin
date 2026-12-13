@@ -522,6 +522,48 @@ bool AnyEditing(World& world)
     return found;
 }
 
+EntityID FirstEditing(World& world)
+{
+    EntityID first = kNullEntity;
+    const ComponentTypeId req[] = { UIInputFieldComponent::sTypeId };
+    world.ForEachArchetype(req, [&](Archetype& arch) {
+        const int fi = arch.FindTypeIndex(UIInputFieldComponent::sTypeId);
+        for (uint32_t row = 0; row < arch.Count(); ++row) {
+            const auto* f = static_cast<const UIInputFieldComponent*>(arch.GetPtr(fi, row));
+            const EntityID e = arch.EntityAt(row);
+            // アーキタイプの並びに依らず、index が最小のものを選ぶ
+            if (f->editing && (first.IsNull() || e.index < first.index) && IsEntityActive(world, e)
+                && !uiwidgets::IsUiHidden(world, e)) {
+                first = e;
+            }
+        }
+    });
+    return first;
+}
+
+bool SetText(World& world, EntityID e, const char* utf8)
+{
+    auto* f = world.IsAlive(e) ? world.GetComponent<UIInputFieldComponent>(e) : nullptr;
+    if (f == nullptr) {
+        return false;
+    }
+    if (utf8 == nullptr) {
+        utf8 = "";
+    }
+    // 文字数の上限 (コードポイント) で先に切る。255 バイトの上限は AssignText が持つ
+    size_t keep = std::strlen(utf8);
+    if (f->characterLimit > 0) {
+        keep = (std::min)(keep, ByteOffsetOf(utf8, f->characterLimit));
+    }
+    const std::string clipped(utf8, keep);
+    AssignText(f->text, clipped.c_str());
+    const int32_t n = CodePointCount(f->text);
+    f->caret = n;
+    f->selectionAnchor = n;
+    f->idleTicks = 0; // キャレットは見える側の位相から (編集と同じ)
+    return true;
+}
+
 void Update(World& world, const InputSnapshot& in, uiinteract::TickEvents& events, UIInteractionState& state)
 {
     std::vector<EntityID> fields;

@@ -2061,6 +2061,34 @@ MYE_STR(Insp_NativeSizeDriven,    "The size is set by the layout",    "サイズ
 MYE_STR(Insp_UiNavVisualize,      "Visualize navigation",     "ナビゲーションを表示")
 MYE_STR(Insp_UiNavVisualizeTip,   "Draws an arrow in the Scene view from every focusable UI element to where each arrow key moves the focus. Same switch as the Scene view's Nav toggle.",
                                   "上下左右キーでフォーカスが移る先を、フォーカスできる全 UI 要素からシーンビューに矢印で描きます。シーンビューの Nav と同じ切り替えです。")
+// M111n: UIEvents (UI のイベント配線) の Inspector
+MYE_STR(Insp_UIEventsHint,        "Sends a message to the target's script (OnMessage) when this element is clicked, changed or submitted.",
+                                  "この要素がクリックされた・値が変わった・確定されたときに、呼び先のスクリプトへメッセージ (OnMessage) を送ります。")
+MYE_STR(Insp_UIEventsEvent,       "Event",                      "イベント")
+MYE_STR(Insp_UIEventsTarget,      "Target",                     "呼び先")
+MYE_STR(Insp_UIEventsTargetSelf,  "(this element)",             "(この要素自身)")
+MYE_STR(Insp_UIEventsMessage,     "Message",                    "メッセージ名")
+MYE_STR(Insp_UIEventsValue,       "Value",                      "引数")
+MYE_STR(Insp_UIEventsPick,        "Pick one of the messages the target's scripts declare with UI_MESSAGES",
+                                  "呼び先のスクリプトが UI_MESSAGES で宣言したメッセージから選びます")
+MYE_STR(Insp_UIEventsNoDeclared,  "(no UI_MESSAGES declared on the target)",
+                                  "(呼び先に UI_MESSAGES の宣言が無い)")
+MYE_STR(Insp_UIEventsAdd,         "Add event",                  "イベントを追加")
+MYE_STR(Insp_UIEventsMax,         "An element has at most 4 events",
+                                  "1 つの要素に付けられるイベントは 4 件までです")
+MYE_STR(Insp_UIEventsRemove,      "Remove this event",          "このイベントを外す")
+MYE_STR(Insp_UIEventsMulti,       "Select a single element to edit its events",
+                                  "イベントを編集するには要素を 1 つだけ選んでください")
+MYE_STR(Insp_UIEventsWarnEmptyMessage, "The message name is empty, so this event does nothing",
+                                  "メッセージ名が空なので、このイベントは何もしません")
+MYE_STR(Insp_UIEventsWarnNoReceiver, "The target has no script with OnMessage, so nothing receives the message",
+                                  "呼び先に OnMessage を持つスクリプトが無いので、メッセージは誰にも届きません")
+MYE_STR(Insp_UIEventsWarnUndeclared, "'%s' is not declared with UI_MESSAGES in the target's scripts (it is still delivered to OnMessage)",
+                                  "'%s' は呼び先のスクリプトの UI_MESSAGES に宣言がありません (OnMessage には届きます)")
+MYE_STR(Insp_UIEventsWarnNoValueWidget, "This element has no Toggle / Slider / Scrollbar / Scroll Rect / Dropdown / Input Field, so OnValueChanged never fires",
+                                  "この要素には Toggle / Slider / Scrollbar / Scroll Rect / Dropdown / Input Field が無いので、OnValueChanged は起きません")
+MYE_STR(Insp_UIEventsWarnNoInputField, "This element has no Input Field, so OnSubmit / OnEndEdit never fire",
+                                  "この要素には Input Field が無いので、OnSubmit / OnEndEdit は起きません")
 // M75e: 自動レイアウトに上書きされている RectTransform の欄
 MYE_STR(Insp_UIDrivenGroupPos,    "Position is set by the parent Layout Group",
                                   "位置は親の Layout Group が決めています")

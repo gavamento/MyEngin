@@ -191,7 +191,8 @@ struct HeadlessSim::Impl : IEngineApp {
     {
         scenePath = PrepareStartScene(c, sceneOptions);
     }
-    void OnTick(EngineContext& c) override { c.simulateScripts = true; }
+    bool simulate = true; // SetSimulateScripts: false = エディタの編集中 (Play していない tick) を再現する
+    void OnTick(EngineContext& c) override { c.simulateScripts = simulate; }
 
     void BuildTickServices(int netRole);
 };
@@ -566,6 +567,8 @@ const std::wstring& HeadlessSim::SaveDir() const { return impl_->saveDir; }
 const NetRuntimeInfo& HeadlessSim::NetInfo() const { return impl_->netInfo; }
 compute::ComputeService& HeadlessSim::Compute() { return impl_->computeService; }
 ManagedHost& HeadlessSim::Managed() { return impl_->managedHost; }
+
+void HeadlessSim::SetSimulateScripts(bool simulate) { impl_->simulate = simulate; }
 
 bool HeadlessSim::ReloadGameLogic()
 {

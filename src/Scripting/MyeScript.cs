@@ -425,6 +425,11 @@ namespace MyeScripting
         protected static bool UIClicked(MyeEntity e) => (Engine.UIButtonState(e.Id) & 4u) != 0;
         protected static bool UIFocusedNow(MyeEntity e) => (Engine.UIButtonState(e.Id) & 8u) != 0;
         protected static MyeEntity UIFocusedElement() => new MyeEntity(Engine.UIGetFocused());
+        // InputField の本文 (v38、M111n)。255 バイトまで、InputField でなければ空文字。書き込み (SetInputText) は
+        // 本文がハッシュ対象なので C# には開けていない
+        protected static string GetInputText(MyeEntity e) => Engine.GetInputText(e.Id);
+        // いま編集中の InputField (無ければ IsAlive が false の MyeEntity)。複数あれば entity.index が最小のもの
+        protected static MyeEntity UIEditingInput() => new MyeEntity(Engine.UIEditingInput());
         // キャンバス座標 (基準 1920x1080、M70b) のマウス位置。UI の座標系はすべてこれ
         protected static MyeVec2 MouseCanvasPos()
         {

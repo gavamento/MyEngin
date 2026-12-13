@@ -2805,6 +2805,30 @@ struct UIInputFieldComponent {
     static inline ComponentTypeId sTypeId = kInvalidComponentType;
 };
 
+// ---- UI のイベント配線 (M111n、TypeId=105) ----
+// Unity の Button.onClick などに当たる。UI 要素の出来事 (クリック・値の変化・入力欄の確定・編集終了) を、
+// スクリプトメッセージ (SendScriptMessage と同じキュー) として target のスクリプトの OnMessage へ届ける。
+// 並びが配線の優先順で、1 要素 4 件まで。呼び先の宣言名は UI_MESSAGES (ScriptAPI.h) が Inspector の候補になる。
+// 描画・入力の authored データ (kComponentNoHash + kComponentUiAux)。発火の結果 (スクリプトが書く状態) はハッシュに載る。
+// message は 64 バイト全部を持つので、書くときは終端より後ろを 0 に保つ (Inspector / シーン読み込みが保つ)
+inline constexpr int kUIEventsMax = 4;
+inline constexpr int32_t kUIEventNone = 0;
+inline constexpr int32_t kUIEventClick = 1;        // OnClick: 要素を押して、その上で離した
+inline constexpr int32_t kUIEventValueChanged = 2; // OnValueChanged: Toggle / Slider / Scrollbar / ScrollRect / Dropdown / InputField の値が変わった
+inline constexpr int32_t kUIEventSubmit = 3;       // OnSubmit: InputField を Enter で確定した
+inline constexpr int32_t kUIEventEndEdit = 4;      // OnEndEdit: InputField の編集が終わった (確定・Escape・フォーカス移動)
+inline constexpr int32_t kUIEventKindCount = 5;    // 0..4 (Inspector のコンボの件数)
+struct UIEventsComponent {
+    struct Binding {
+        int32_t event = kUIEventNone;
+        int32_t value = 0;                // OnMessage の value (固定の整数引数)
+        EntityID target = kNullEntity;    // 呼び先。null = このコンポーネントを持つ要素自身
+        char message[64] = {};            // メッセージ名 (MyeNameHash の入力)。空の件は何もしない
+    };
+    Binding bindings[kUIEventsMax] = {};
+    static inline ComponentTypeId sTypeId = kInvalidComponentType;
+};
+
 class World;
 
 // エンティティが有効か。ActiveComponent が無ければ有効 / enabled==false なら無効。

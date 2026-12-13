@@ -5,6 +5,11 @@
 - 往復: 0
 
 ## やること
+0. (sub-14 round 1 からの持ち越し、should。コードの小修正なので、文書より先に行う)
+   - (a) 受け手が無いときの WARN の抑止を、「C# ホストが Ready」から「呼び先に C# のスクリプトが付いている」に狭める (spec 4.1 18)。selftest で、C++ の受け手も C# のスクリプトも無い呼び先に WARN が 1 回出ることを確かめる。
+   - (b) Inspector の UIEvents で、注意アイコンが付くと見出し「メッセージ名」が切れる (ja)。アイコンの有無で見出しの幅が変わらないようにする。例: アイコンを値の側に置く、見出しの列幅を固定する。ja / en を撮影して目視する。
+     - あわせて、UiEventDemo の登録フィールド名が Inspector で切れる (「確定した本文の…」) ので、短い名前にする。
+   - (c) R7: エディタで UiEventDemo の `UI_MESSAGES` に名前を 1 つ足し、ホットリロードすると、Inspector の ▼ の候補に出ることを手動で確かめる。結果を SELF_EVAL に書き、test_checklists の手動項目にも入れる。
 1. **ADR-044** (`docs/adr/ADR-044-ugui-editing-text-events.md`、番号は着手時の末尾から): 板方式 (別 RT 合成 vs 直接射影)、Rect Tool の出し方 (道具に依らず UI なら Rect Tool)、プリセットの矩形維持への変更、フォントアセットの送り幅をファイルから整数で導く (表ファイルとの比較)、sim と描画の組版を 1 本にした理由と既定フォントだけ残る非対称、旧経路を残して UITextStyle で切り替える (golden tol 0)、SDF とビットマップの効果の作り分け、イベント = スクリプトメッセージ (関数ポインタ表を却下)、InputField の表示を描画の上書きにした理由、クリップボード / IME を sim の外に置いた理由、ABI v38 の線引き (C# の Set を閉じる)。
 2. **engine_spec.md**: §6.11 / §6.12 の追記 (または新節「UI の編集とテキスト」)、§9 エディタ (シーンビューの板・Rect Tool・アンカー・ナビ表示・GameView 解像度)、CLI 一覧 (`--scene-view-ui`、`--ui-text-demo`)、ABI の表 (v38 = 212)、番号の表 (「after M111: ABI v38、TypeId <末尾>、SimSnapshot v82、ADR-044」)、検証表 (golden の枚数、`ui_text`)。§6.3 の D3D 許可リストに変更があればそこも。
 3. **作者向け docs** (例 `docs/ui-authoring.md`): シーンビューでの UI 編集 (板・選択・Rect Tool・アンカー・プリセットの修飾キー・ネイティブサイズ・ナビ表示)、フォントアセットの置き方とライセンス、UITextStyle の各項目、リッチテキストのタグ一覧、イベント配線と `UI_MESSAGES` の書き方 (C++ の例と C# の OnMessage)、InputField (内容の種類・複数行・クリップボード・IME・`UIEditingInput` でゲームの入力を止める例)。

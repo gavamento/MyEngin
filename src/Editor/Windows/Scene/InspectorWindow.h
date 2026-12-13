@@ -161,6 +161,10 @@ private:
                              const InspectorTargets& tg, const InspectorComponentRow& row, void* comp);
     void DrawComponentNotes(EngineContext& ctx, Selection& selection, UndoStack& undo,
                             const InspectorTargets& tg, const InspectorComponentRow& row);
+    // M111n: UIEvents (UI のイベント配線) の専用描画。DrawComponent から desc.name == "UIEvents" のとき、
+    // DrawComponentFields の代わりに呼ばれる (件ごとのブロック + 「+」「×」)
+    void DrawUIEventsBlocks(EngineContext& ctx, Selection& selection, UndoStack& undo,
+                            const InspectorTargets& tg, const InspectorComponentRow& row, void* comp);
     // M76g: ModalSound 節の末尾 (状態 / セル数 / 6 面ボタン / Export WAV)。
     // DrawComponentNotes から desc.name == "ModalSound" のときだけ呼ばれる
     void DrawModalSoundNotes(EngineContext& ctx, const InspectorTargets& tg, const InspectorComponentRow& row);
@@ -209,7 +213,7 @@ private:
                       const std::vector<void*>& comps, uint32_t fieldOffset);
     void DrawEntityRef(EngineContext& ctx, const FieldDesc& field, void* p, Selection& selection,
                        UndoStack& undo, const std::vector<uint64_t>& fids,
-                       const std::vector<void*>& comps, uint32_t fieldOffset);
+                       const std::vector<void*>& comps, uint32_t fieldOffset, const char* noneLabel = nullptr);
 
     // Add Component ポップアップの検索フィルタ (開くたびにクリア)
     char addComponentFilter_[64] = {};

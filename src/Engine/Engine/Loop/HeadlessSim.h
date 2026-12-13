@@ -102,6 +102,9 @@ public:
     compute::ComputeService& Compute();
     // C# スクリプトホスト。Init 済みにするのは selftest だけ (既定は未 Init = C# レーンは走らない)。Init した後は自分で SetTickContext / RunStartAndUpdate を回すこと
     ManagedHost& Managed();
+    // 以後の tick を「Play していない」(ctx.simulateScripts = false) にする / 戻す。既定は true (常時シミュレート)。
+    // エディタの編集中は UI のウィジェットもスクリプトも動かない、という門の検査 (selftest) 用
+    void SetSimulateScripts(bool simulate);
     // GameLogic.dll を今のビルド出力から読み直す (ホットリロード直後の状態を selftest が作る)。tick の合間に呼ぶこと
     bool ReloadGameLogic();
 

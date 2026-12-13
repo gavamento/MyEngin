@@ -1,7 +1,7 @@
 # sub-13: InputField の IME (未確定文字の表示と候補窓、有効/無効)
 
 - 依存: sub-11
-- 状態: OK (commit は司会が記入)
+- 状態: OK (commit 04fe39dd)
 - 往復: 1
 
 ## やること

@@ -2218,6 +2218,27 @@ void RegisterBuiltinComponents()
         MYE_JP("読み取り専用", MYE_FIELD(UIInputFieldComponent, readOnly, Bool)),
         MYE_JP("Escape で元に戻す", MYE_FIELD(UIInputFieldComponent, restoreOnEscape, Bool)),
     }, kComponentUiAux);
+
+    // M111n: UI のイベント配線 (TypeId=105、末尾 append)。**kComponentNoHash** + kComponentUiAux。
+    // 欄は件ごとに event{i} / target{i} / message{i} / value{i} (TwoBoneIK の chain{i}* と同じ平らな名前。Inspector は専用描画)
+#define MYE_UIEV_FIELD(i, member, ftype, label, ...)                                                                  \
+    ::mye::WithJp(::mye::FieldDesc{ .name = #member #i, .type = ::mye::FieldType::ftype,                              \
+                                    .offset = static_cast<uint32_t>(offsetof(UIEventsComponent, bindings)            \
+                                                                    + (i) * sizeof(UIEventsComponent::Binding)       \
+                                                                    + offsetof(UIEventsComponent::Binding, member)), \
+                                    __VA_ARGS__ },                                                                    \
+                  "配線 " #i " の" label)
+#define MYE_UIEV_BINDING(i)                                                                                           \
+    MYE_UIEV_FIELD(i, event, Int32, "イベント", .tooltip = "0 = none, 1 = OnClick, 2 = OnValueChanged, 3 = OnSubmit, 4 = OnEndEdit"), \
+    MYE_UIEV_FIELD(i, target, EntityRef, "呼び先", .tooltip = "entity whose scripts receive the message (none = this element)"), \
+    MYE_UIEV_FIELD(i, message, String64, "メッセージ名", .tooltip = "name passed to OnMessage as MyeNameHash(name)"), \
+    MYE_UIEV_FIELD(i, value, Int32, "引数", .tooltip = "fixed integer passed to OnMessage")
+    static_assert(sizeof(UIEventsComponent) == 4 * 80 && kUIEventsMax == 4, "MYE_UIEV_BINDING の並びを kUIEventsMax に合わせる");
+    RegisterComponent<UIEventsComponent>("UIEvents", {
+        MYE_UIEV_BINDING(0), MYE_UIEV_BINDING(1), MYE_UIEV_BINDING(2), MYE_UIEV_BINDING(3),
+    }, kComponentNoHash | kComponentUiAux);
+#undef MYE_UIEV_BINDING
+#undef MYE_UIEV_FIELD
 }
 
 } // namespace mye

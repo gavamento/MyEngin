@@ -324,6 +324,8 @@
     <ClCompile Include="..\src\Engine\Engine\Tilemap\TilemapSelfTest.cpp" />
     <ClCompile Include="..\src\Engine\Engine\Tilemap\TilemapSystem.cpp" />
     <ClCompile Include="..\src\Engine\Engine\UI\FontSelfTest.cpp" />
+    <ClCompile Include="..\src\Engine\Engine\UI\UIEvents.cpp" />
+    <ClCompile Include="..\src\Engine\Engine\UI\UIEventsSelfTest.cpp" />
     <ClCompile Include="..\src\Engine\Engine\UI\UIFontLibrary.cpp" />
     <ClCompile Include="..\src\Engine\Engine\UI\UIFontMetricsCook.cpp" />
     <ClCompile Include="..\src\Engine\Engine\UI\UIInputField.cpp" />
@@ -757,6 +759,7 @@
     <ClInclude Include="..\src\Engine\Engine\Tilemap\TilemapSystem.h" />
     <ClInclude Include="..\src\Engine\Engine\UI\FontSelfTest.h" />
     <ClInclude Include="..\src\Engine\Engine\UI\UIBoard.h" />
+    <ClInclude Include="..\src\Engine\Engine\UI\UIEvents.h" />
     <ClInclude Include="..\src\Engine\Engine\UI\UIFontLibrary.h" />
     <ClInclude Include="..\src\Engine\Engine\UI\UIFontMetricsCook.h" />
     <ClInclude Include="..\src\Engine\Engine\UI\UIGeometry.h" />

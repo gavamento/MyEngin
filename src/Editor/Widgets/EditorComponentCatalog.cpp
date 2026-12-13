@@ -110,6 +110,7 @@ const std::unordered_map<std::string, ComponentUiInfo>& Table()
         { "UIDropdown", { ICON_FA_SQUARE_CARET_DOWN, "UI", "ドロップダウン" } }, // M75g
         { "UIDropdownItem", { ICON_FA_LIST_UL, "UI", "ドロップダウンの項目" } }, // M75g
         { "UIInputField", { ICON_FA_I_CURSOR, "UI", "入力欄" } }, // M111k
+        { "UIEvents", { ICON_FA_LINK, "UI", "イベント配線" } }, // M111n
         // M82b: ナビメッシュ。ベイクした歩行面を持つ Surface (Agent / Obstacle 等は M82c 以降)
         { "NavMeshSurface", { ICON_FA_ROUTE, "Navigation", "ナビメッシュサーフェス" } },
         { "NavMeshAgent", { ICON_FA_PERSON_WALKING, "Navigation", "ナビメッシュエージェント" } }, // M82c

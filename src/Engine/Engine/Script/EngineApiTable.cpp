@@ -29,6 +29,7 @@
 #include "Engine/Engine/Scene/TagNames.h" // v20 TagIndex (名前 → 番号)
 #include "Engine/Engine/Scene/Tags.h"     // v20 タグ判定の唯一の実装
 #include "Engine/Engine/Script/ScriptKeys.h" // ToShared
+#include "Engine/Engine/UI/UIInputField.h" // v38 (M111n): GetInputText / SetInputText / UIEditingInput
 #include "Engine/Engine/UI/UIInteraction.h" // v16 (M70c): ヒットテスト/ナビの唯一の実装
 #include "Engine/Engine/UI/UILayout.h" // M51e: 矩形解決を描画と共有 (キャンバス座標のナビ矩形)
 #include "Engine/Engine/UI/UINav.h"    // v7 UIFocusNav (M37)
@@ -265,6 +266,37 @@ void FillComputeSlots(MyeEngineApi& out)
         }
         c->messageQueue->push_back(ScriptMessage{ from, target, nameHash, value });
         return 1;
+    };
+
+    // ---- v38 (M111n): InputField ----
+    // 本文は sim 状態 (UIInputField はハッシュ対象)。読む側は GetSceneName と同じ「実長を返す」規約
+    out.GetInputText = [](void* engine, MyeEntityId id, char* buf, int32_t cap) -> int32_t {
+        const auto* f = Sc(engine)->GetWorld().IsAlive(ToEngine(id))
+            ? Sc(engine)->GetWorld().GetComponent<UIInputFieldComponent>(ToEngine(id))
+            : nullptr;
+        if (f == nullptr) {
+            if (buf != nullptr && cap > 0) {
+                buf[0] = '\0';
+            }
+            return -1;
+        }
+        const int32_t len = static_cast<int32_t>(strnlen(f->text, sizeof(f->text)));
+        if (buf != nullptr && cap > 0) {
+            const int32_t copy = (len < cap - 1) ? len : (cap - 1);
+            std::memcpy(buf, f->text, static_cast<size_t>(copy));
+            buf[copy] = '\0';
+        }
+        return len;
+    };
+    out.SetInputText = [](void* engine, MyeEntityId id, const char* utf8) -> int {
+        // C# レーン (NoHash) からは書かせない — 本文はハッシュ対象 (SendScriptMessage と同じ規則)
+        if (Ctx(engine)->computeLane == compute::CallerKind::CSharp) {
+            return 0;
+        }
+        return uiinput::SetText(Sc(engine)->GetWorld(), ToEngine(id), utf8) ? 1 : 0;
+    };
+    out.UIEditingInput = [](void* engine) -> MyeEntityId {
+        return ToShared(uiinput::FirstEditing(Sc(engine)->GetWorld()));
     };
 }
 static_assert(sizeof(MyeNavPath) == sizeof(NavAgentPath) && offsetof(MyeNavPath, end) == offsetof(NavAgentPath, end)

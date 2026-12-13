@@ -158,7 +158,7 @@ struct SimRefs {
 // v80 (M97a): CharacterInputComponent (TypeId 99、hash 対象)。World 節のカラム生バイト
 // v81 (M89q): TwoBoneIKComponent の末尾に footMaxTilt (足首を地面の傾きに揃える上限)。World 節のカラム生バイト
 // v82 (M99f): RenderCullingComponent (TypeId 100、NoHash)。World 節のカラム生バイト
-// (M101 の CameraOwner = TypeId 101、M109 の RenderGroup = TypeId 102、M111g の UITextStyle = TypeId 103、M111k の UIInputField = TypeId 104 は上げていない: 末尾に足した新しい型は、
+// (M101 の CameraOwner = TypeId 101、M109 の RenderGroup = TypeId 102、M111g の UITextStyle = TypeId 103、M111k の UIInputField = TypeId 104、M111n の UIEvents = TypeId 105 は上げていない: 末尾に足した新しい型は、
 //  持つ物が居ない限り World 節の 1 バイトも変えず、持つ blob は旧版が型 ID の範囲検査で拒否する)
 inline constexpr uint32_t kSimSnapshotVersion = 82;
 

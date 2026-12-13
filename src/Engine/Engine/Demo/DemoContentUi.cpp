@@ -465,6 +465,44 @@ void BuildUiShowcaseScene(EngineContext& ctx)
             uiinput::AssignText(f->text, "secret99");
         }
         fields[2].GetComponent<UIInputFieldComponent>()->contentType = kInputContentInteger;
+
+        // ---- M111n: イベント配線 (UIEvents) ----
+        // 受け手は GameLogic の UiEventDemo (UiEventHandler に付く。DLL が無ければ付かない)。名前の入力欄 InputName は
+        // OnSubmit / OnEndEdit を送る (台本の Enter で確定)。★UIEvents を足すとアーキタイプが移るので、ポインタは取り直す
+        GameObject handler = s.CreateGameObject("UiEventHandler");
+        AttachScriptIfRegistered(s.GetWorld(), handler.Id(), "UiEventDemo");
+        const auto wire = [&](GameObject& go, int slot, int32_t event, const char* message, int32_t value) {
+            auto* ev = go.GetComponent<UIEventsComponent>();
+            if (ev == nullptr) {
+                ev = go.AddComponent<UIEventsComponent>();
+            }
+            UIEventsComponent::Binding& b = ev->bindings[slot];
+            b.event = event;
+            b.target = handler.Id();
+            b.value = value;
+            std::snprintf(b.message, sizeof(b.message), "%s", message);
+        };
+        wire(fields[0], 0, kUIEventSubmit, "OnNameSubmitted", 0);
+        wire(fields[0], 1, kUIEventEndEdit, "OnNameEnded", 0);
+
+        // 配線ボタン: 押すと同じ tick に 2 件が並び順どおり届く。★座標は入力台本 (UiDemoScriptInput) と対:
+        // (380,580)-(580,636)。Toggle の箱 (右端 354) と DEFAULT ORDER 100 の箱 (左端 600) の間
+        GameObject wired = panel("WiredButton", nullptr, 0.0f, 0.0f, 380.0f, 580.0f, 200.0f, 56.0f,
+                                 { 0.62f, 0.32f, 0.30f, 1.0f }, 0);
+        {
+            auto* el = wired.GetComponent<UIElementComponent>();
+            el->kind = 2;
+            el->fontScale = 2.0f;
+            std::snprintf(el->text, sizeof(el->text), "%s", "WIRED");
+        }
+        wired.AddComponent<UISelectableComponent>();
+        wire(wired, 0, kUIEventClick, "OnWiredClicked", 7);
+        wire(wired, 1, kUIEventClick, "OnWiredSecond", -1);
+        // SOLO の Toggle: 値が変わるたびに OnWiredChanged (台本で on → off → on の 3 回)
+        GameObject solo = s.Find("ToggleSolo");
+        if (solo) {
+            wire(solo, 0, kUIEventValueChanged, "OnWiredChanged", 0);
+        }
     }
 }
 
@@ -595,7 +633,10 @@ void UiDemoScriptInput(uint64_t tick, InputSnapshot& lane0)
         { 572, 576, 1384, 1038, 1050, 1038, 0, 0 },        { 576, 579, 1050, 1038, 1050, 1038, 1, 0 },
         { 579, 582, 1050, 1038, 1050, 1038, 0, 0 },
         { 582, 583, 1050, 1038, 1050, 1038, 0, 0, 0, u'x' }, { 583, 585, 1050, 1038, 1050, 1038, 0, 0 },
-        { 585, 587, 1050, 1038, 1050, 1038, 0, kVkEscape }, { 587, 600, 1050, 1038, 1050, 1038, 0, 0 },
+        { 585, 587, 1050, 1038, 1050, 1038, 0, kVkEscape }, { 587, 589, 1050, 1038, 1050, 1038, 0, 0 },
+        // ---- M111n: 配線ボタン WIRED (480,608) の中心。押して離す = clicked → UIEvents の 2 件が同じ tick に届く ----
+        { 589, 592, 1050, 1038, 480, 608, 0, 0 },          { 592, 596, 480, 608, 480, 608, 1, 0 },
+        { 596, 600, 480, 608, 480, 608, 0, 0 },
     };
     constexpr uint64_t kStart = 30;   // シーンが落ち着くまで待つ
     constexpr uint64_t kPeriod = 600; // 1 周 600 tick (入力欄の台本が最後に付く。replay は kStart + 1 周 = 630 tick 以上で全部通る)

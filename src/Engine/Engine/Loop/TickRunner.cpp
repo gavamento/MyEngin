@@ -61,6 +61,7 @@
 #include "Engine/Engine/Animation/SkinningSystem.h"
 #include "Engine/Engine/Scene/TransformSystem.h"
 #include "Engine/Engine/Session/SessionTypes.h" // M81b: ApplySystemInput
+#include "Engine/Engine/UI/UIEvents.h"      // M111n: UI のイベント配線の発火
 #include "Engine/Engine/UI/UIInteraction.h" // M70c: UI 対話の評価 (スクリプト層より前)
 #include "Engine/Engine/UI/UIWidgets.h"     // M75f: Toggle / Slider の値の更新
 #include "Engine/Engine/Vfx/VfxRenderer.h"
@@ -242,6 +243,43 @@ static void DeliverScriptMessages(std::vector<ScriptMessage>* queue, std::vector
         queue->clear();
     }
     batch->clear();
+}
+
+// M111n: UI のイベント配線 (UIEvents) の発火を SendScriptMessage と同じキューへ積む。呼ぶのは uiwidgets::Update の直後
+// (simulateScripts の門の中)。配達は同じ tick の Update の直後 (DeliverScriptMessages)。キューの上限は SendScriptMessage と同じで、
+// 超えた分は捨てる。呼び先が無い / 受け手が無い配線は、その要素ごとに 1 回だけ WARN する (ログだけ。sim には触れない)
+static void QueueUiEvents(TickServices& ts, World& world, const UIInteractionState& ui,
+                          const uiinteract::TickEvents& events, const ScriptHost& scripts,
+                          const ManagedHost& managed)
+{
+    if (ts.messageQueue == nullptr) {
+        return;
+    }
+    std::vector<uievents::Fired> fired;
+    uievents::Collect(world, ui, events, fired);
+    size_t dropped = 0;
+    for (const uievents::Fired& f : fired) {
+        if (ts.uiEventWarned != nullptr && !ts.resim) {
+            // 受け手の判定: C# のスクリプトが載っているときは中身を見られないので、C++ 側に無くても警告しない
+            const bool noReceiver = !f.targetAlive
+                || (!scripts.EntityHasMessageHandler(f.target) && !managed.IsReady());
+            const uint64_t key = (static_cast<uint64_t>(f.from.index) << 32) | f.from.generation;
+            if (noReceiver && ts.uiEventWarned->insert(key).second) {
+                MYE_LOG_WARN("[ui] UIEvents on '%s': %s", world.GetName(f.from),
+                             f.targetAlive ? "the target has no script with OnMessage (the message goes nowhere)"
+                                           : "the target entity no longer exists");
+            }
+        }
+        if (ts.messageQueue->size() >= kScriptMessageQueueMax) {
+            ++dropped;
+            continue;
+        }
+        ts.messageQueue->push_back(ScriptMessage{ ToShared(f.from), ToShared(f.target), f.nameHash, f.value });
+    }
+    if (dropped > 0) {
+        MYE_LOG_WARN("[ui] %zu UI event message(s) dropped: the script message queue is full (%zu)", dropped,
+                     kScriptMessageQueueMax);
+    }
 }
 
 // アニメイベント (disturb) からかき乱しのインパルスを組む。向きはエンティティの回転で回す
@@ -428,6 +466,8 @@ void RunOneTick(TickServices& ts)
     // (simulateScripts) を通し、スクリプト層より前に置く。TimeControl のポーズ (stepSim) では止めない
     if (ctx.simulateScripts) {
         uiwidgets::Update(scene.GetWorld(), ctx.Input(), uiEvents, scene.UI());
+        // M111n: この tick の UI の出来事を UIEvents の配線どおりにメッセージへ (配達は Update の直後)
+        QueueUiEvents(ts, scene.GetWorld(), scene.UI(), uiEvents, scriptHost, managedHost);
         // M111l: Ctrl+C / X の選択範囲。sim は値を渡すだけで、クリップボードへ書くのは EngineLoop (フレーム末)。
         // 再シム (シークなどで過去の tick をなぞり直す) の出力は捨てる
         if (!ts.resim && !uiEvents.clipboardOut.empty()) {

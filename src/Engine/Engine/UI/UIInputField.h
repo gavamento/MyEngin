@@ -119,6 +119,12 @@ TickOutcome ApplyEditTick(UIInputFieldComponent& f, const InputSnapshot& in, con
 EntityID EditingField(World& world, EntityID focused);
 // 編集中の InputField が 1 つでもあるか (Active で hidden でない)。EngineLoop が Platform の文字入力の信号を作るのに使う。読むだけ
 bool AnyEditing(World& world);
+// 編集中の InputField (Active で hidden でない) のうち entity.index が最小のもの。無ければ kNullEntity (ABI の UIEditingInput)
+EntityID FirstEditing(World& world);
+// スクリプトからの本文の差し替え (ABI の SetInputText)。characterLimit と 255 バイトで切り詰め (多バイトの途中で切らない)、
+// 終端より後ろを 0 にし、キャレットと選択の起点は末尾へ。editing / originalText は触らない。OnValueChanged は出さない
+// (state.changed を立てない = 書いたスクリプト自身が結果を知っている)。e が InputField でなければ false
+bool SetText(World& world, EntityID e, const char* utf8);
 
 // 全 InputField を entity.index 順に 1 tick 進める (uiwidgets::Update から呼ぶ)。
 //   開始: pressBegan がこの根 / フォーカス中の Submit (開始した tick は何も読まない)

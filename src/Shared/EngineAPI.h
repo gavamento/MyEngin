@@ -65,7 +65,11 @@
 // v35 (M96d): かき乱しフィールド — FieldAddImpulse / FieldSample (SetFeelOutputScale の次の 2 本 = 202)
 // v36 (M101): レーン別マウス — GetMouseDeltaFor (FieldSample の次の 1 本 = 203)。
 //             あわせて CameraOwner コンポーネント (描画するカメラをマシンのレーンで選ぶ) を追加
-#define MYE_API_VERSION 37u
+// v37: カメラごとの fxstack パス上書き — SetCameraFxFloat / SetCameraFxVector / ClearCameraFxProperty /
+//             ClearCameraFxPass / ClearCameraFxOverrides / WasCameraFxPassDrawn (GetMouseDeltaFor の次の 6 本 = 209)
+// v38 (M111n): InputField — GetInputText / SetInputText / UIEditingInput (WasCameraFxPassDrawn の次の 3 本 = 212) +
+//             MyeScriptDesc 末尾の messageNames (UI_MESSAGES = Inspector の UI イベント配線の候補)
+#define MYE_API_VERSION 38u
 
 // v30 (M93) OnlineMemberFlags のビット
 #define MYE_ONLINE_MEMBER_OWNER 1u    // 部屋を作った人 (ホスト = サーバを動かしている人)
@@ -1189,6 +1193,20 @@ struct MyeEngineApi {
     int (*ClearCameraFxPass)(void*, MyeEntityId, const char*);
     int (*ClearCameraFxOverrides)(void*, MyeEntityId);
     int (*WasCameraFxPassDrawn)(void*, MyeEntityId, const char*);
+
+    // ---- v38 (M111n): InputField ----
+    // GetInputText: InputField の本文 (UTF-8) を buf へ。戻り値は NUL を除く実バイト数で、cap が足りなくても実長を返す
+    //   (GetSceneName と同じ規約。buf へは min(実長, cap-1) バイト + NUL。切れた位置はバイト単位 = 多バイト文字の途中もあり得る)。
+    //   buf == null / cap <= 0 なら長さだけ。id が生きている InputField でなければ -1 (buf があれば空文字を書く)。
+    //   本文は sim 状態 (ハッシュ対象) なので、登録フィールドへ書き戻してよい。C# から呼べる
+    int32_t (*GetInputText)(void* engine, MyeEntityId id, char* buf, int32_t cap);
+    // SetInputText: InputField の本文を差し替える。characterLimit と 255 バイトで切り詰め (多バイトの途中で切らない)、
+    //   終端より後ろは 0。キャレットと選択の起点は末尾へ。編集中かどうか・編集開始時の値は触らず、OnValueChanged も出さない。
+    //   戻り値 1 = 書いた、0 = id が InputField でない / null / C# レーンからの呼び出し (hash 対象の状態を NoHash レーンから動かさない、v30 と同じ規則)
+    int (*SetInputText)(void* engine, MyeEntityId id, const char* utf8);
+    // UIEditingInput: いま編集中 (キャレットが出ている) の InputField の根。複数あれば entity.index が最小のもの。無ければ null id。
+    //   ゲームがキー入力を譲る判断 (編集中は移動や攻撃のキーを読まない) に使う。読み取りなので C# から呼べる
+    MyeEntityId (*UIEditingInput)(void* engine);
 };
 
 // スクリプトの各コールバックに渡されるコンテキスト (POD)

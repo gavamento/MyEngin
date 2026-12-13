@@ -6,6 +6,7 @@
 #include <cstring>
 #include <memory>
 #include <optional>
+#include <set>
 
 #include "Engine/Core/Asset/AssetGuidResolver.h" // v8 PlayMusic の生クリップ経路 (GUID → 実パス)
 #include "Engine/Engine/Scene/SortingLayers.h" // M94: 2D のソート層の表
@@ -293,6 +294,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     std::vector<EffectSpawnRequest> effectQueue; // PlayEffect の spawn 要求 (tick 末に消費、M32f)
     std::vector<ScriptMessage> messageQueue; // SendScriptMessage の積み先 (同じ tick の配達点で drain、v30 M93e)
     std::vector<ScriptMessage> messageBatch; // 配達の作業領域 (queue と swap)
+    std::set<uint64_t> uiEventWarned;        // M111n: WARN 済みの UIEvents の要素 (ログだけに効く)
     std::vector<DebugLineCmd> debugLines; // DebugDrawLine (v7)。tick 頭クリア → 描画で消費
     // M93e (dogfooding #11): --debug-draw-log の書き先。開けなければ WARN して無効 (sim には無関係)
     std::ofstream debugDrawLog;
@@ -1058,6 +1060,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     tickServices.effectQueue = &effectQueue;
     tickServices.messageQueue = &messageQueue; // v33 (M93e)
     tickServices.messageBatch = &messageBatch;
+    tickServices.uiEventWarned = &uiEventWarned;
     tickServices.debugLines = &debugLines;
     tickServices.debugDrawLog = debugDrawLog.is_open() ? &debugDrawLog : nullptr; // M93e
     tickServices.audioQueue = &audioQueue;

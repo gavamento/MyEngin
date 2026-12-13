@@ -18,4 +18,7 @@ bool RunUITextSelfTest();
 // M111k: InputField の編集規則・表示の配置・Create 構成 (UIInputFieldSelfTest.cpp)。RunUISelfTest の末尾から呼ぶ
 bool RunUIInputFieldSelfTest();
 
+// M111n: UIEvents の発火と GetInputText / SetInputText / UIEditingInput (UIEventsSelfTest.cpp)。RunUISelfTest の末尾から呼ぶ
+bool RunUIEventsSelfTest();
+
 } // namespace mye
