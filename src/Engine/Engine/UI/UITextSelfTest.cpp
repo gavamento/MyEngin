@@ -353,6 +353,10 @@ bool RunUITextSelfTest()
             shapeRect("Hello World Hello World", autoSt, true, 100.0f, 40.0f, 0, t);
             check(t.fontScale >= 0.5f && t.size.h <= 40.0f && t.size.lines >= 2,
                   "autosize: with wrap the text breaks into lines and the height decides");
+            // 折り返しても 1 文字は行頭に必ず置かれるので、幅も見る ('W' は 8 x s。10 幅なら 1.25 まで。PR #10 の Codex 指摘)
+            shapeRect("W", autoSt, true, 10.0f, 40.0f, 0, t);
+            check(approx(t.fontScale, 1.25f) && t.size.w <= 10.0f,
+                  "autosize: with wrap a single glyph wider than the box still shrinks the text");
             UITextStyleComponent swapped = autoSt;
             swapped.fontScaleMin = 3.0f;
             swapped.fontScaleMax = 1.0f;
@@ -396,7 +400,7 @@ bool RunUITextSelfTest()
                                     uitext::ShapeForRender(str, 1.0f, st, wrap != 0, rw, rh, 0, nullptr, o);
                                     const auto fits = [&](float s) {
                                         const uitext::TextSize m = uitext::Measure(str, s, plainSt, wrap != 0, rw);
-                                        return m.h <= rh && (wrap != 0 || m.w <= rw);
+                                        return m.h <= rh && m.w <= rw; // 折り返しても 1 文字は箱を超えうる
                                     };
                                     // 0.01 刻みの整数で比べる (探索と同じ float の作り方)
                                     const int centi = static_cast<int>(std::lround(o.fontScale * 100.0f));

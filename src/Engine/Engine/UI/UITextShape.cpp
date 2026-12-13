@@ -47,13 +47,11 @@ void AutoSizeRange(const UITextStyleComponent& style, int32_t& lo, int32_t& hi)
     hi = std::max(lo, toCenti(style.fontScaleMax));
 }
 
-// 組版の大きさが矩形に収まるか。折り返さないときだけ幅も見る (折り返すなら幅は箱で決まる)
-bool AutoSizeFits(const TextSize& size, bool wrap, float rectW, float rectH)
+// 組版の大きさが矩形に収まるか。折り返すときも幅を見る: Shape は行頭の 1 文字を必ず置くので、1 文字が
+// 箱より広いと折り返しても収まらない (それ以外の行は、折る判定と同じ式の行幅なので箱の幅を超えない)
+bool AutoSizeFits(const TextSize& size, float rectW, float rectH)
 {
-    if (size.h > rectH) {
-        return false;
-    }
-    return wrap || size.w <= rectW;
+    return size.h <= rectH && size.w <= rectW;
 }
 
 ShapeInput MakeInput(const char* utf8, float fontScale, const UITextStyleComponent& style, bool wrap,
@@ -764,7 +762,7 @@ void ShapeStyled(const char* utf8, float fontScale, const UITextStyleComponent& 
                 const int32_t mid = lo + (hi - lo + 1) / 2;
                 probeIn.fontScale = static_cast<float>(mid) / 100.0f;
                 Shape(probeIn, advance, probe);
-                if (AutoSizeFits(probe.size, wrap, rectW, rectH)) {
+                if (AutoSizeFits(probe.size, rectW, rectH)) {
                     lo = mid;
                 } else {
                     hi = mid - 1;
