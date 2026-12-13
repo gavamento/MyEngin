@@ -46,6 +46,9 @@ struct QuadPx {
 // 収まっていれば q をそのまま返す。回転 / スケールのある要素の欄内クリップ用: シザーは変換後の画面で軸に沿う
 // 矩形しか切れないが、変換前に切れば変換後も欄の形 (平行四辺形) で切れる
 bool ClipQuad(QuadPx& q, float cx, float cy, float cw, float ch);
+// 軸に沿った矩形 (x, y, w, h) を 2x3 変換 xf (a b c d tx ty) に通した四隅を囲む、軸に沿った矩形に置き換える。
+// 回転 / スケールのある InputField の IME 候補窓の位置用 (描いたキャレットと同じ変換に通す)
+void XformRectBounds(const float xf[6], float& x, float& y, float& w, float& h);
 } // namespace uirender
 
 // ゲーム内 UI 描画 (M21)。UIElementComponent を screen-space クアッド (色/画像/テキスト) として

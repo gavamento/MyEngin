@@ -222,6 +222,29 @@ bool ClipQuad(QuadPx& q, float cx, float cy, float cw, float ch)
     return true;
 }
 
+void XformRectBounds(const float xf[6], float& x, float& y, float& w, float& h)
+{
+    const float cornersX[4] = { x, x + w, x + w, x };
+    const float cornersY[4] = { y, y, y + h, y + h };
+    float minX = 0.0f;
+    float minY = 0.0f;
+    float maxX = 0.0f;
+    float maxY = 0.0f;
+    for (int i = 0; i < 4; ++i) {
+        // PushQuad の頂点の変換と同じ式
+        const float px = xf[0] * cornersX[i] + xf[2] * cornersY[i] + xf[4];
+        const float py = xf[1] * cornersX[i] + xf[3] * cornersY[i] + xf[5];
+        minX = i == 0 ? px : std::min(minX, px);
+        minY = i == 0 ? py : std::min(minY, py);
+        maxX = i == 0 ? px : std::max(maxX, px);
+        maxY = i == 0 ? py : std::max(maxY, py);
+    }
+    x = minX;
+    y = minY;
+    w = maxX - minX;
+    h = maxY - minY;
+}
+
 } // namespace uirender
 
 void UIRenderer::PushQuad(ID3D11ShaderResourceView* srv, bool linear, float x, float y, float w,
@@ -728,6 +751,10 @@ void UIRenderer::PushInputFieldText(World& world, GraphicsDevice& device, Entity
         imeAnchor_.y = originY + view.caretY * canvasScale;
         imeAnchor_.w = (x1 - x0) * canvasScale;
         imeAnchor_.h = view.lineH * canvasScale;
+        if (hasXform_) {
+            // M111q: 回転 / スケールのある欄は、描いたキャレットと同じ変換に通した位置へ候補窓を出す
+            uirender::XformRectBounds(xf_, imeAnchor_.x, imeAnchor_.y, imeAnchor_.w, imeAnchor_.h);
+        }
         imeAnchor_.rtW = renderW_;
         imeAnchor_.rtH = renderH_;
     }

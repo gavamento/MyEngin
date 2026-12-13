@@ -702,6 +702,18 @@ bool RunUITextSelfTest()
         check(!uirender::ClipQuad(outside, 200.0f, 0.0f, 50.0f, 50.0f)
                   && !uirender::ClipQuad(touching, 100.0f, 0.0f, 50.0f, 50.0f),
               "clip quad: a quad outside the rect (or only touching its edge) is dropped");
+
+        // IME 候補窓の位置: 描いたキャレットと同じ変換に通した四隅の外接矩形
+        const float scale2[6] = { 2.0f, 0.0f, 0.0f, 2.0f, 10.0f, 20.0f };
+        float ax = 5.0f, ay = 6.0f, aw = 3.0f, ah = 4.0f;
+        uirender::XformRectBounds(scale2, ax, ay, aw, ah);
+        check(ax == 20.0f && ay == 32.0f && aw == 6.0f && ah == 8.0f,
+              "ime anchor: a scaled field moves and scales the anchor like the caret quad");
+        const float rot90[6] = { 0.0f, 1.0f, -1.0f, 0.0f, 0.0f, 0.0f }; // (x, y) → (-y, x)
+        float bx = 1.0f, by = 2.0f, bw = 3.0f, bh = 4.0f;
+        uirender::XformRectBounds(rot90, bx, by, bw, bh);
+        check(bx == -6.0f && by == 1.0f && bw == 4.0f && bh == 3.0f,
+              "ime anchor: a rotated field uses the bounding box of the rotated caret");
     }
 
     if (failCount == 0) {
