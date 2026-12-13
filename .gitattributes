@@ -59,3 +59,8 @@ external/openssl/lib/*.lib binary
 *.pdf binary
 *.pyc binary
 *.rep binary
+
+# フォント (M111g): 改行変換させない (.ttf の 1 バイトが fingerprint と描画に効く)
+*.ttf binary
+*.ttc binary
+*.otf binary

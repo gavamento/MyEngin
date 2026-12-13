@@ -18,6 +18,26 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 
 namespace mye {
 
+namespace {
+
+bool gGameOwnsIme = false;
+// ImGui 既定の Platform_SetImeDataFn (ImmSetCompositionWindow / ImmSetCandidateWindow)。Init で控える
+void (*gDefaultSetImeData)(ImGuiContext*, ImGuiViewport*, ImGuiPlatformImeData*) = nullptr;
+
+void SetImeDataUnlessGameOwns(ImGuiContext* ctx, ImGuiViewport* viewport, ImGuiPlatformImeData* data)
+{
+    if (!gGameOwnsIme && gDefaultSetImeData != nullptr) {
+        gDefaultSetImeData(ctx, viewport, data);
+    }
+}
+
+} // namespace
+
+void ImGuiSetGameOwnsIme(bool owns)
+{
+    gGameOwnsIme = owns;
+}
+
 bool ImGuiRenderer::Init(Win32Window& window, GraphicsDevice& device, const ImGuiInitOptions& opts)
 {
     IMGUI_CHECKVERSION();
@@ -62,7 +82,21 @@ bool ImGuiRenderer::Init(Win32Window& window, GraphicsDevice& device, const ImGu
         return false;
     }
 
+    // IME の位置の通知は、ゲームの InputField が受け持つ間は止める (ImGui の Context ごとに 1 回だけ差し替える)
+    {
+        ImGuiPlatformIO& platformIo = ImGui::GetPlatformIO();
+        if (platformIo.Platform_SetImeDataFn != &SetImeDataUnlessGameOwns) {
+            gDefaultSetImeData = platformIo.Platform_SetImeDataFn;
+            platformIo.Platform_SetImeDataFn = &SetImeDataUnlessGameOwns;
+        }
+    }
+
     window.AddMsgHandler([](void* hwnd, uint32_t msg, uint64_t wparam, int64_t lparam, int64_t& result) {
+        // ゲームが IME を受け持つ間の WM_IME_COMPOSITION は Input が読む。ImGui へ渡すと確定文字の WM_CHAR を
+        // 先に作って「消費済み」にしてしまい、Input が未確定の更新を受けられない
+        if (gGameOwnsIme && msg == WM_IME_COMPOSITION) {
+            return false;
+        }
         const LRESULT r = ImGui_ImplWin32_WndProcHandler(
             static_cast<HWND>(hwnd), msg, static_cast<WPARAM>(wparam), static_cast<LPARAM>(lparam));
         if (r != 0) {

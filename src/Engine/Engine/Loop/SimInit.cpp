@@ -38,6 +38,7 @@
 #include "Engine/Engine/Session/Provenance.h"
 #include "Engine/Engine/UI/UILayout.h"
 #include "Engine/Engine/UI/UIProjectSettings.h"
+#include "Engine/Engine/UI/UIFontLibrary.h" // M111g: フォントアセットの fingerprint
 #include "Engine/Engine/UI/UITextMetrics.h"
 #include "Engine/Platform/InputActions.h"
 #include "Engine/Platform/PathUtil.h"
@@ -148,6 +149,13 @@ void InitSimProjectState(const std::wstring& assetsRoot)
         if (!fm.Empty()) {
             MYE_LOG_INFO("[ui] font metrics: %s (%u glyphs, hash 0x%016llx)", fm.FontName().c_str(),
                          fm.GlyphCount(), static_cast<unsigned long long>(fm.Hash()));
+        }
+        // M111g: フォントアセット (assets 以下の .ttf / .ttc) の (パス, バイト列) の畳み込み。UITextStyle.font が
+        // sim の計測に効くので、ネットの入口照合へ加える。フォントアセットが無ければ 0 = 照合値は今と同じ
+        const uint64_t fontAssets = uitext::ComputeFontAssetsHash(assetsRoot);
+        uitext::SetActiveFontAssetsHash(fontAssets);
+        if (fontAssets != 0) {
+            MYE_LOG_INFO("[ui] font assets hash 0x%016llx", static_cast<unsigned long long>(fontAssets));
         }
     }
     // 汎用タグ: 名前の表を tick より前に読んでおく (スクリプトの TagIndex が tick 中に表を
@@ -262,7 +270,7 @@ void FillSessionConfigFromProject(SessionConfig& cfg, const EngineConfig& config
     cfg.configBits = BuildSessionConfigBits(config);
     cfg.referenceW = static_cast<uint32_t>(uilayout::DefaultCanvasDesc().referenceW);
     cfg.referenceH = static_cast<uint32_t>(uilayout::DefaultCanvasDesc().referenceH);
-    cfg.fontMetricsHash = uitext::ActiveFontMetrics().Hash();
+    cfg.fontMetricsHash = uitext::NetFontFingerprint();
 }
 
 SimProvenance BuildRunProvenance(const DllReloader& dllReloader, const std::wstring& assetsRoot,

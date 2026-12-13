@@ -318,6 +318,8 @@ GameObject CreateUIButton(EngineContext& ctx, const char* name)
     el->color = { 0.22f, 0.27f, 0.38f, 1.0f };
     el->focusable = 1; // 生成したボタンは既定でパッドナビ候補
     std::snprintf(el->text, sizeof(el->text), "Button");
+    // M111g: 文字の書式 (SDF の共通組版)。UIElement のポインタを使い終えてから足す (アーキタイプ移動で無効になる)
+    obj.AddComponent<UITextStyleComponent>();
     return obj;
 }
 
@@ -328,6 +330,7 @@ GameObject CreateUIText(EngineContext& ctx, const char* name)
     auto* el = obj.AddComponent<UIElementComponent>();
     el->kind = 1;
     std::snprintf(el->text, sizeof(el->text), "Text");
+    obj.AddComponent<UITextStyleComponent>(); // M111g: 上と同じ (フォントは既定 = 空)
     return obj;
 }
 
@@ -402,6 +405,18 @@ GameObject CreateUIScrollView(EngineContext& ctx, const char* name)
 GameObject CreateUIDropdown(EngineContext& ctx, const char* name)
 {
     return uiwidgets::CreateDropdown(*ctx.scene, name);
+}
+
+// M111k: 入力欄 (構成の正本は uiwidgets::CreateInputField)。
+// 文字のフォントは、プロジェクトのフォントアセットのうち正規化パスの昇順で先頭 (無ければ 0 = 既定フォント)。
+// 既定フォントに表が無い構成でも、キャレット位置が描画された字と一致するようにするため (spec D28)
+GameObject CreateUIInputField(EngineContext& ctx, const char* name)
+{
+    AssetID font;
+    if (ctx.assetDb != nullptr) {
+        font.value = ctx.assetDb->FirstGuidOfType(AssetType::Font);
+    }
+    return uiwidgets::CreateInputField(*ctx.scene, name, 1.0f, font);
 }
 
 GameObject RecordCreate(EngineContext& ctx, Selection& selection, UndoStack& undo, const char* label,
@@ -565,6 +580,8 @@ void DrawCreateMenuItems(EngineContext& ctx, Selection& selection, UndoStack& un
                      &CreateUIScrollView);
         CreateUIItem(ctx, selection, undo, parent, Tr(StrId::Create_UIDropdown), "Dropdown",
                      &CreateUIDropdown);
+        CreateUIItem(ctx, selection, undo, parent, Tr(StrId::Create_UIInputField), "Input Field",
+                     &CreateUIInputField); // M111k
         ImGui::Separator(); // M75e: 自動レイアウトの器
         CreateUIItem(ctx, selection, undo, parent, Tr(StrId::Create_UIHLayout),
                      "Horizontal Layout Group", &CreateUIHorizontalLayout);

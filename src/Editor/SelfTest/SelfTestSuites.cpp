@@ -45,6 +45,7 @@
 #include "Editor/Tools/NavEditorSelfTest.h"
 #include "Editor/Tools/PatrolRouteEditSelfTest.h"
 #include "Editor/Undo/UndoSelfTest.h"
+#include "Editor/Widgets/CreateMenuSelfTest.h"
 #include "Editor/Windows/Look/LookSelfTest.h"
 #include "Engine/Core/Diagnostics/ProfilerSelfTest.h"
 #include "Engine/Core/Ecs/EcsSelfTest.h"
@@ -170,6 +171,7 @@ const SelfTestSuite kSuites[] = {
     { "render", mye::RunRenderSelfTest, SelfTestTier::Fast, "" },
     { "physics", mye::RunPhysicsSelfTest, SelfTestTier::Full, "" },
     { "ui", mye::RunUISelfTest, SelfTestTier::Fast, "" },
+    { "createmenu", mye::RunCreateMenuSelfTest, SelfTestTier::Fast, "M111: Create > UI > Input Field のフォントの選び方 (パス昇順の先頭 / 無ければ 0)" },
     { "animatorcontroller", mye::RunAnimatorControllerSelfTest, SelfTestTier::Fast, "" },
     { "assetdatabase", mye::RunAssetDatabaseSelfTest, SelfTestTier::Fast, "" },
     { "texturecook", mye::RunTextureCookSelfTest, SelfTestTier::Fast, "" },

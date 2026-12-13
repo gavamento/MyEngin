@@ -1155,7 +1155,22 @@
     <ClCompile Include="..\src\Engine\Engine\UI\FontSelfTest.cpp">
       <Filter>Engine\UI</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\Engine\Engine\UI\UIEvents.cpp">
+      <Filter>Engine\UI</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Engine\Engine\UI\UIEventsSelfTest.cpp">
+      <Filter>Engine\UI</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Engine\Engine\UI\UIFontLibrary.cpp">
+      <Filter>Engine\UI</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\Engine\Engine\UI\UIFontMetricsCook.cpp">
+      <Filter>Engine\UI</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Engine\Engine\UI\UIInputField.cpp">
+      <Filter>Engine\UI</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Engine\Engine\UI\UIInputFieldSelfTest.cpp">
       <Filter>Engine\UI</Filter>
     </ClCompile>
     <ClCompile Include="..\src\Engine\Engine\UI\UIInteraction.cpp">
@@ -1170,6 +1185,9 @@
     <ClCompile Include="..\src\Engine\Engine\UI\UIProjectSettings.cpp">
       <Filter>Engine\UI</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\Engine\Engine\UI\UIRectEditSelfTest.cpp">
+      <Filter>Engine\UI</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\Engine\Engine\UI\UIRenderer.cpp">
       <Filter>Engine\UI</Filter>
     </ClCompile>
@@ -1180,6 +1198,12 @@
       <Filter>Engine\UI</Filter>
     </ClCompile>
     <ClCompile Include="..\src\Engine\Engine\UI\UITextMetrics.cpp">
+      <Filter>Engine\UI</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Engine\Engine\UI\UITextSelfTest.cpp">
+      <Filter>Engine\UI</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Engine\Engine\UI\UITextShape.cpp">
       <Filter>Engine\UI</Filter>
     </ClCompile>
     <ClCompile Include="..\src\Engine\Engine\UI\UIWidgetFactory.cpp">
@@ -1377,6 +1401,9 @@
     <ClCompile Include="..\src\Engine\Renderer\Passes\TerrainPass.cpp">
       <Filter>Renderer\Passes</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\Engine\Renderer\Passes\UiBoardPass.cpp">
+      <Filter>Renderer\Passes</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\Engine\Renderer\Passes\WaterPass.cpp">
       <Filter>Renderer\Passes</Filter>
     </ClCompile>
@@ -1465,6 +1492,9 @@
       <Filter>Renderer\Text</Filter>
     </ClCompile>
     <ClCompile Include="..\src\Engine\Renderer\Text\FontFiles.cpp">
+      <Filter>Renderer\Text</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Engine\Renderer\Text\SdfFontAtlas.cpp">
       <Filter>Renderer\Text</Filter>
     </ClCompile>
     <ClCompile Include="..\src\Engine\Renderer\Texture\ImageDiff.cpp">
@@ -2427,10 +2457,22 @@
     <ClInclude Include="..\src\Engine\Engine\UI\FontSelfTest.h">
       <Filter>Engine\UI</Filter>
     </ClInclude>
+    <ClInclude Include="..\src\Engine\Engine\UI\UIBoard.h">
+      <Filter>Engine\UI</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Engine\Engine\UI\UIEvents.h">
+      <Filter>Engine\UI</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Engine\Engine\UI\UIFontLibrary.h">
+      <Filter>Engine\UI</Filter>
+    </ClInclude>
     <ClInclude Include="..\src\Engine\Engine\UI\UIFontMetricsCook.h">
       <Filter>Engine\UI</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Engine\UI\UIGeometry.h">
+      <Filter>Engine\UI</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Engine\Engine\UI\UIInputField.h">
       <Filter>Engine\UI</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Engine\UI\UIInteraction.h">
@@ -2448,6 +2490,9 @@
     <ClInclude Include="..\src\Engine\Engine\UI\UIProjectSettings.h">
       <Filter>Engine\UI</Filter>
     </ClInclude>
+    <ClInclude Include="..\src\Engine\Engine\UI\UIRectEdit.h">
+      <Filter>Engine\UI</Filter>
+    </ClInclude>
     <ClInclude Include="..\src\Engine\Engine\UI\UIRenderer.h">
       <Filter>Engine\UI</Filter>
     </ClInclude>
@@ -2458,6 +2503,9 @@
       <Filter>Engine\UI</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Engine\UI\UITextMetrics.h">
+      <Filter>Engine\UI</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Engine\Engine\UI\UITextShape.h">
       <Filter>Engine\UI</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Engine\UI\UIWidgetFactory.h">
@@ -2685,6 +2733,9 @@
     <ClInclude Include="..\src\Engine\Renderer\Passes\TerrainPass.h">
       <Filter>Renderer\Passes</Filter>
     </ClInclude>
+    <ClInclude Include="..\src\Engine\Renderer\Passes\UiBoardPass.h">
+      <Filter>Renderer\Passes</Filter>
+    </ClInclude>
     <ClInclude Include="..\src\Engine\Renderer\Passes\WaterPass.h">
       <Filter>Renderer\Passes</Filter>
     </ClInclude>
@@ -2806,6 +2857,9 @@
       <Filter>Renderer\Text</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Renderer\Text\FontGeometry.h">
+      <Filter>Renderer\Text</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Engine\Renderer\Text\SdfFontAtlas.h">
       <Filter>Renderer\Text</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Engine\Renderer\Texture\ImageDiff.h">

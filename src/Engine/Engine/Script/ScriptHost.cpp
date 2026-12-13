@@ -278,6 +278,37 @@ bool ScriptHost::IsScriptComponent(ComponentTypeId type) const
     return false;
 }
 
+bool ScriptHost::HasMessageHandler(ComponentTypeId type) const
+{
+    for (const ScriptType& t : types_) {
+        if (t.componentId == type) {
+            return t.onMessage != nullptr;
+        }
+    }
+    return false;
+}
+
+bool ScriptHost::EntityHasMessageHandler(EntityID e) const
+{
+    World& world = scene_->GetWorld();
+    for (const ScriptType& t : types_) {
+        if (t.onMessage != nullptr && world.GetComponentRaw(e, t.componentId) != nullptr) {
+            return true;
+        }
+    }
+    return false;
+}
+
+const std::vector<std::string>* ScriptHost::MessageNames(ComponentTypeId type) const
+{
+    for (const ScriptType& t : types_) {
+        if (t.componentId == type) {
+            return &t.messageNames;
+        }
+    }
+    return nullptr;
+}
+
 ScriptHost::ScriptType* ScriptHost::FindType(const char* name)
 {
     for (ScriptType& t : types_) {
@@ -398,6 +429,13 @@ bool ScriptHost::LoadModule(const std::wstring& dllPath)
         type->onCollisionExit = sd.onCollisionExit;
         type->onBreak = sd.onBreak;
         type->onMessage = sd.onMessage; // v33 (M93e)
+        // v38 (M111n): 宣言名は文字列ごとコピー。無くなった宣言もここで消える (ホットリロードで宣言を外した場合)
+        type->messageNames.clear();
+        for (uint32_t k = 0; k < sd.messageNameCount && sd.messageNames != nullptr; ++k) {
+            if (sd.messageNames[k] != nullptr) {
+                type->messageNames.emplace_back(sd.messageNames[k]);
+            }
+        }
     }
 
     // 新 DLL に無くなった型: ロジックを外す (状態は残す — 復活したら再バインドされる)
@@ -417,6 +455,7 @@ bool ScriptHost::LoadModule(const std::wstring& dllPath)
             t.onCollisionExit = nullptr;
             t.onBreak = nullptr;
             t.onMessage = nullptr;
+            t.messageNames.clear();
             // ★construct も外す。旧 DLL の関数が registry に残ると、この型を持つエンティティのアーキタイプ
             //   移動 (AddRow) だけで解放済みのコードを呼ぶ。null の型は ConstructComponent がゼロで埋める
             const ComponentDesc& desc = ComponentRegistry::Get().Desc(t.componentId);

@@ -454,6 +454,10 @@ struct EngineContext {
     // EngineConfig::renderSceneToBackbuffer の写し (読み取り専用)。true の実行は viewKey 1 をバックバッファの
     // 描画に使うので、エディタの左右比較 (viewKey 1 を借りる) は使えない
     bool renderSceneToBackbuffer = true;
+    // M111l: InputField の Ctrl+C / Ctrl+X でコピーされた文字列 (UTF-8)。sim (TickRunner) が書き、EngineLoop が
+    // フレーム末にクリップボードへ書いて空に戻す。★sim 状態ではない (ハッシュにもスナップショットにも入らない。
+    // 検証・ネット・撮影ではクリップボードへ書かずに捨てる)
+    std::string uiClipboardOut;
     uint64_t frameIndex = 0;  // 描画フレーム数
     uint64_t tickIndex = 0;   // 累計固定 tick 数 (シミュレーション時間 = tickIndex * fixedDt)
     float fixedDt = 1.0f / 60.0f;
@@ -493,6 +497,11 @@ public:
     virtual void OnTick(EngineContext&) {}        // 固定 tick 毎 (spec 5.3 フェーズ 3 スロット)
     virtual void OnRenderViews(EngineContext&) {} // フェーズ 6: 独自 RT への描画 (エディタの SceneView 等)
     virtual void OnImGui(EngineContext&) {}       // 描画フレーム毎 (spec 5.3 フェーズ 8)
+    // フェーズ 8 の OnImGui の後、ImGui を画面へ描く前 (ImGui が有効なときだけ)。true を返したフレームは
+    // WorldMatrix を更新し直してから OnRenderViewsLate を呼ぶ。ImGui の中の編集 (ギズモ等) を同じフレームの
+    // 独自 RT の絵に載せるための口 (エディタの SceneView)。RT の作り直しはここでしない (ImGui が SRV を握っている)
+    virtual bool WantsRenderViewsLate(EngineContext&) { return false; }
+    virtual void OnRenderViewsLate(EngineContext&) {}
     virtual void OnShutdown(EngineContext&) {}
     // デバイス消失からの復旧 (M88)。Lost: アプリが持つ GPU オブジェクト (RT・ImTextureID 等) を
     // 手放す。旧デバイスは使えない (D3D を呼んではいけない)。Restored: 新デバイスで作り直す
@@ -505,6 +514,10 @@ public:
     // マウスのボタン / ホイールをレーン 0 から捨て、カーソルロックも範囲の中央へ固定する。
     // エディタは Game ビューの画像を返す (w/h = 0 = どこも受け取らない)
     virtual bool GameMouseArea(InputRect&) { return false; }
+    // ゲームがキーボードを持っているか。false の間は、貼り付け (Ctrl+V) を文字キューへ積まず、InputField の
+    // コピーもクリップボードへ書かない (エディタで ImGui の文字入力欄が Ctrl+C / V を使っているとき二重にしない)。
+    // 判定の値は前フレームまでのもの (メッセージの処理はフレーム頭)
+    virtual bool GameOwnsKeyboard() { return true; }
 };
 
 // メインループ (engine_spec.md 5.3)。sim は 60Hz 固定 tick で、構造変更の適用は tick 末

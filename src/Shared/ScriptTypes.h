@@ -76,6 +76,10 @@ struct MyeScriptDesc {
     // v30 (M93e、null 可): スクリプト間メッセージ。SendScriptMessage (EngineAPI.h) が target へ積んだ
     // (from, nameHash, value) を、同じ tick の配達点 (Update の直後 / LateUpdate の直後) で受け取る
     void (*onMessage)(void* state, MyeUpdateContext* ctx, MyeEntityId from, uint64_t nameHash, int32_t value);
+    // v38 (M111n): このスクリプトが OnMessage で受け付ける名前の表 (UI_MESSAGES)。Inspector の UI イベント配線の候補と
+    // 「宣言に無い名前」の注意に使うだけで、配達は宣言に依らない (宣言していない名前も OnMessage に届く)
+    uint32_t messageNameCount;
+    const char* const* messageNames;
 };
 
 // BT タスクの戻り値 (BtResult と同値)

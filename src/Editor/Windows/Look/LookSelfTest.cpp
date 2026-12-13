@@ -435,6 +435,81 @@ bool RunLookSelfTest()
         EditorSettings oldFile;
         oldFile.Load(settingsDir.wstring());
         check(!oldFile.lookInSceneView && oldFile.snapScale == 0.25f, "settings: an older file without the key keeps the default off");
+
+        // M111: シーンビューの UI 板の表示 (既定 ON。OFF にしたら保存して次の起動でも OFF)
+        check(oldFile.sceneViewShowUi, "settings: an older file without sceneViewShowUi keeps the board shown");
+        oldFile.sceneViewShowUi = false;
+        oldFile.Save();
+        EditorSettings boardOff;
+        boardOff.Load(settingsDir.wstring());
+        check(!boardOff.sceneViewShowUi && boardOff.snapScale == 0.25f,
+              "settings: sceneViewShowUi = off survives a save / load round trip");
+
+        // M111e: ナビゲーションの可視化 (既定 OFF。ON にしたら保存して次の起動でも ON)
+        check(!boardOff.uiNavVisualize, "settings: an older file without uiNavVisualize keeps the nav arrows off");
+        boardOff.uiNavVisualize = true;
+        boardOff.Save();
+        EditorSettings navOn;
+        navOn.Load(settingsDir.wstring());
+        check(navOn.uiNavVisualize && !navOn.sceneViewShowUi,
+              "settings: uiNavVisualize = on survives a save / load round trip");
+
+        // M111f: Game ビューの解像度プリセット (既定 Free。選択とユーザー定義は往復で残り、壊れた項目だけ捨てる)
+        check(navOn.gameViewPreset == "free" && navOn.gameViewUserPresets.empty(),
+              "settings: an older file without gameViewPreset keeps Free and no custom entries");
+        navOn.gameViewPreset = "user:Phone";
+        navOn.gameViewUserPresets.push_back({ "Phone", true, 1080, 2340 });
+        navOn.gameViewUserPresets.push_back({ "Wide", false, 32, 9 });
+        navOn.Save();
+        EditorSettings resOn;
+        resOn.Load(settingsDir.wstring());
+        check(resOn.gameViewPreset == "user:Phone" && resOn.gameViewUserPresets.size() == 2
+                  && resOn.gameViewUserPresets[0].name == "Phone" && resOn.gameViewUserPresets[0].fixedResolution
+                  && resOn.gameViewUserPresets[0].w == 1080 && resOn.gameViewUserPresets[0].h == 2340
+                  && !resOn.gameViewUserPresets[1].fixedResolution && resOn.gameViewUserPresets[1].w == 32,
+              "settings: the Game view preset and custom entries survive a save / load round trip");
+        {
+            std::ofstream((settingsDir / "editor_settings.json"), std::ios::trunc)
+                << "{\"gameViewUserPresets\":[{\"name\":\"\",\"w\":4,\"h\":3},{\"name\":\"Big\",\"w\":9000,\"h\":3},"
+                   "{\"name\":\"A\",\"w\":4,\"h\":3},{\"name\":\"A\",\"w\":5,\"h\":4},{\"name\":\"B\",\"w\":\"x\",\"h\":4}]}";
+        }
+        EditorSettings brokenRes;
+        brokenRes.Load(settingsDir.wstring());
+        check(brokenRes.gameViewUserPresets.size() == 1 && brokenRes.gameViewUserPresets[0].name == "A"
+                  && brokenRes.gameViewUserPresets[0].w == 4,
+              "settings: custom entries with an empty name, an out-of-range size, a duplicate name or a wrong type are dropped");
+        check(ResolveGameViewPreset(resOn, "user:Phone").kind == GameViewPresetKind::Fixed
+                  && ResolveGameViewPreset(resOn, "res:1920x1080").h == 1080
+                  && ResolveGameViewPreset(resOn, "user:Gone").kind == GameViewPresetKind::Free
+                  && ResolveGameViewPreset(resOn, "ratio:21:9").w == 21,
+              "game view: ids resolve to built-in / custom presets and an unknown id falls back to Free");
+        check(CanAddGameViewUserPreset(resOn, "New", 100, 100) && !CanAddGameViewUserPreset(resOn, "Phone", 100, 100)
+                  && !CanAddGameViewUserPreset(resOn, "", 100, 100) && !CanAddGameViewUserPreset(resOn, "X", 0, 100)
+                  && !CanAddGameViewUserPreset(resOn, "X", 100, 8193),
+              "game view: a custom entry needs a unique non-empty name and a size of 1..8192");
+    }
+
+    // M111f: 解像度プリセットの表示とRTの大きさ
+    {
+        const GameViewLayout freeL = ComputeGameViewLayout(GameViewFreePreset(), 800.0f, 450.0f);
+        check(freeL.imageW == 800.0f && freeL.renderW == 800 && freeL.renderH == 450 && freeL.shrink == 1.0f,
+              "game view: Free fills the panel and the RT equals it");
+        const GameViewLayout ratioL = ComputeGameViewLayout(ResolveGameViewPreset(EditorSettings{}, "ratio:1:1"), 800.0f, 450.0f);
+        check(ratioL.imageW == 450.0f && ratioL.imageH == 450.0f && ratioL.renderW == 450 && ratioL.renderH == 450,
+              "game view: a ratio letterboxes the panel and the RT equals the image");
+        const GameViewPreset fhd = ResolveGameViewPreset(EditorSettings{}, "res:1920x1080");
+        const GameViewLayout shrunk = ComputeGameViewLayout(fhd, 960.0f, 600.0f);
+        check(shrunk.renderW == 1920 && shrunk.renderH == 1080 && shrunk.imageW == 960.0f && shrunk.imageH == 540.0f
+                  && shrunk.shrink == 0.5f,
+              "game view: a fixed resolution keeps the RT size and shrinks the image to fit with the aspect kept");
+        const GameViewLayout portrait = ComputeGameViewLayout(ResolveGameViewPreset(EditorSettings{}, "res:1080x1920"), 960.0f, 480.0f);
+        check(portrait.renderW == 1080 && portrait.renderH == 1920 && portrait.imageH == 480.0f && portrait.imageW == 270.0f,
+              "game view: a portrait resolution is limited by the panel height");
+        const GameViewLayout actual = ComputeGameViewLayout(ResolveGameViewPreset(EditorSettings{}, "res:1280x720"), 4000.0f, 3000.0f);
+        check(actual.imageW == 1280.0f && actual.imageH == 720.0f && actual.shrink == 1.0f,
+              "game view: a panel larger than the resolution shows it at 1:1 (never enlarged)");
+        const GameViewLayout empty = ComputeGameViewLayout(fhd, 0.0f, 0.0f);
+        check(empty.imageW == 0.0f && empty.renderW == 1920, "game view: a zero-size panel gives an empty image");
     }
 
     // ============ 9b) 対象カメラの切替・消失で、変更のある試しを黙って捨てない ============

@@ -266,11 +266,47 @@ inline void BindKernelDeclaration(MyeScriptDesc& desc)
     }
 }
 
+// UI_MESSAGES の保留表 (v38)。KernelDeclaration と同じ作りで、REGISTER_SCRIPT の前後どちらでも効く
+struct MessageDeclaration {
+    const char* scriptName;
+    uint32_t count;
+    const char* const* names;
+};
+
+inline std::vector<MessageDeclaration>& MessageDeclarations()
+{
+    static std::vector<MessageDeclaration> declarations;
+    return declarations;
+}
+
+inline void BindMessageDeclaration(MyeScriptDesc& desc)
+{
+    for (const MessageDeclaration& decl : MessageDeclarations()) {
+        if (strcmp(decl.scriptName, desc.name) == 0) {
+            desc.messageNameCount = decl.count;
+            desc.messageNames = decl.names;
+        }
+    }
+}
+
 struct Registrar {
     explicit Registrar(const MyeScriptDesc& d)
     {
         Registry().push_back(d);
         BindKernelDeclaration(Registry().back());
+        BindMessageDeclaration(Registry().back());
+    }
+};
+
+struct MessageDeclRegistrar {
+    MessageDeclRegistrar(const char* scriptName, const char* const* names, uint32_t count)
+    {
+        MessageDeclarations().push_back({ scriptName, count, names });
+        for (MyeScriptDesc& desc : Registry()) {
+            if (strcmp(desc.name, scriptName) == 0) {
+                BindMessageDeclaration(desc);
+            }
+        }
     }
 };
 
@@ -453,6 +489,15 @@ struct BtTaskRegistrar {
     static const char* const T##_mye_kernel_names[] = { __VA_ARGS__ };                           \
     static const ::mye_script_detail::KernelDeclRegistrar T##_mye_kernel_decl(                   \
         #T, T##_mye_kernel_names, (uint32_t)(sizeof(T##_mye_kernel_names) / sizeof(const char*)))
+
+// このスクリプトが OnMessage で受け付けるメッセージ名の宣言 (v38)。REGISTER_SCRIPT の前後どちらでもよい。
+//   UI_MESSAGES(Menu, "OnStartClicked", "OnQuit");
+// Inspector の UIEvents (UI イベント配線) が呼び先のメッセージ名の候補を出すのと、宣言に無い名前の注意に使うだけで、
+// 配達は宣言に依らない。名前は OnMessage の nameHash == MyeNameHash("OnStartClicked") で見分ける
+#define UI_MESSAGES(T, ...)                                                                      \
+    static const char* const T##_mye_message_names[] = { __VA_ARGS__ };                          \
+    static const ::mye_script_detail::MessageDeclRegistrar T##_mye_message_decl(                 \
+        #T, T##_mye_message_names, (uint32_t)(sizeof(T##_mye_message_names) / sizeof(const char*)))
 
 // BT のタスク (v27)。フィールドは REGISTER_SCRIPT と同じ書き方で、BT エディタのノードのパラメータになる。
 // T の状態は木のノードのインスタンスごとにエンジンが持つ (BT 節に入る = 巻き戻しとリプレイの被覆内)
@@ -909,6 +954,24 @@ inline bool MyeLoadPersist(const MyeUpdateContext& ctx, int slot)
 inline int32_t MyeGetSceneName(const MyeUpdateContext& ctx, char* buf, int32_t cap)
 {
     return ctx.api->GetSceneName(ctx.api->engine, buf, cap);
+}
+
+// ---- v38 (M111n): InputField ----
+// InputField の本文 (UTF-8) を buf へ。戻り値は NUL を除く実バイト数 (cap 不足でも実長)、InputField でなければ -1。
+// ★本文は sim 状態なので、登録フィールドへ書き戻してよい
+inline int32_t MyeGetInputText(const MyeUpdateContext& ctx, MyeEntityId id, char* buf, int32_t cap)
+{
+    return ctx.api->GetInputText(ctx.api->engine, id, buf, cap);
+}
+// 本文の差し替え。上限 (characterLimit / 255 バイト) で切り詰め、キャレットは末尾、OnValueChanged は出ない
+inline bool MyeSetInputText(const MyeUpdateContext& ctx, MyeEntityId id, const char* utf8)
+{
+    return ctx.api->SetInputText(ctx.api->engine, id, utf8) != 0;
+}
+// いま編集中の InputField の根 (無ければ index が無効な id)。ゲームのキー入力を譲る判断に使う
+inline MyeEntityId MyeUIEditingInput(const MyeUpdateContext& ctx)
+{
+    return ctx.api->UIEditingInput(ctx.api->engine);
 }
 
 // ---- v18: 開発中の実行か ----

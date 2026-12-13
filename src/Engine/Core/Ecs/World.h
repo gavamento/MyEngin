@@ -126,6 +126,9 @@ public:
     // generation は保持・加算されるため、古いハンドルが誤って新エンティティに
     // 一致することはない
     void Clear();
+    // Clear した回数。描画側が「シーンを読み込んだ (World の中身が入れ替わった)」を見分けるための表示専用の値
+    // (sim の状態でもハッシュ対象でもない)
+    uint32_t ClearCount() const { return clearCount_; }
 
     // カメラごとの fxstack パス上書き (表示専用。コンポーネントではないのでシリアライズされない)。
     // stack が前回と違えば状態を作り直す。エンティティ破棄 / Clear で消える
@@ -220,6 +223,7 @@ private:
     EntityID firstRoot_ = kNullEntity;       // ルートの兄弟リスト先頭 (生成順 = 既定の兄弟順)
     int iterationDepth_ = 0;
     bool hierarchyDirty_ = true;
+    uint32_t clearCount_ = 0; // Clear() の回数 (描画側の読み込み検出用。ハッシュ・スナップショットの対象外)
     uint32_t aliveCount_ = 0;
     Pcg32 rng_;
 

@@ -32,6 +32,8 @@ struct HeadlessSimSetup {
     bool systemInput = false;
     // 非空なら、セーブの置き場をここへ差し替える (空 = <base>\save_server)。同じ exe から検証を同時に回すときの分離用
     std::wstring saveDirOverride;
+    // true: UIEvents の「受け手が無い」WARN を出す (検証用。既定は出さない)
+    bool warnUiEvents = false;
 };
 
 struct HeadlessVerifyResult {
@@ -102,6 +104,9 @@ public:
     compute::ComputeService& Compute();
     // C# スクリプトホスト。Init 済みにするのは selftest だけ (既定は未 Init = C# レーンは走らない)。Init した後は自分で SetTickContext / RunStartAndUpdate を回すこと
     ManagedHost& Managed();
+    // 以後の tick を「Play していない」(ctx.simulateScripts = false) にする / 戻す。既定は true (常時シミュレート)。
+    // エディタの編集中は UI のウィジェットもスクリプトも動かない、という門の検査 (selftest) 用
+    void SetSimulateScripts(bool simulate);
     // GameLogic.dll を今のビルド出力から読み直す (ホットリロード直後の状態を selftest が作る)。tick の合間に呼ぶこと
     bool ReloadGameLogic();
 

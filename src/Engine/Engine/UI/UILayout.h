@@ -132,6 +132,28 @@ RectTransformComponent FromLegacyRect(int anchor, float x, float y, float w, flo
 //   違わず、golden 4 枚の不変はこの順序に掛かっている
 UIRect RectFromTransform(const RectTransformComponent& rt, const UIRect& base, float scale);
 
+// RectFromTransform の逆 (Rect Tool / アンカー編集)。解決済みの矩形 rect (未回転・e が属するキャンバスの単位)
+// を保つ anchoredPosition / sizeDelta を、アンカー・pivot・基準矩形から逆算する。
+// scale <= 0 は 1 扱い (RectFromTransform の scale は距離スケール。要素の RectTransform.scale ではない)
+struct RectSolve {
+    DirectX::XMFLOAT2 anchoredPosition = { 0.0f, 0.0f };
+    DirectX::XMFLOAT2 sizeDelta = { 0.0f, 0.0f };
+};
+RectSolve RectToTransform(const UIRect& rect, const UIRect& parentRect, DirectX::XMFLOAT2 anchorMin,
+                          DirectX::XMFLOAT2 anchorMax, DirectX::XMFLOAT2 pivot, float scale);
+
+// アンカープリセット (Inspector の 4x4) を rt へ書く。col / row = 0:左・上 1:中央 2:右・下 3:伸縮。
+// 修飾なし = アンカーだけ変えて解決済み矩形 resolvedRect を保つ。setPivot = pivot もプリセットの点 (伸縮軸は 0.5)
+// にする (矩形は保つ)。setPosition = 位置もプリセットへ: 固定軸は anchoredPosition 0 (pivot がアンカー点)、
+// 伸縮軸は端の余白 0 (sizeDelta 0・anchoredPosition 0)。rotation / scale は触らない。
+// resolvedRect / parentRect は rt の持ち主の属するキャンバスの単位、scale は RectFromTransform と同じ距離スケール
+void ApplyAnchorPreset(RectTransformComponent& rt, int presetCol, int presetRow, bool setPivot, bool setPosition,
+                       const UIRect& resolvedRect, const UIRect& parentRect, float scale);
+
+// Set Native Size: anchorMax = anchorMin にして sizeDelta を画像の寸法 (1 px = 1 キャンバス単位) にする。
+// anchoredPosition と pivot はそのまま
+void ApplyNativeSize(RectTransformComponent& rt, float width, float height);
+
 // 2x3 アフィン (M75a: rotation / scale)。p' = (a*x + c*y + tx, b*x + d*y + ty)。
 // 描画は 4 頂点に掛け、ヒットテストは点を逆変換してローカル軸平行矩形で判定する。
 // ★rotation == 0 && scale == (1,1) の要素 (と祖先) は hasXform=false で通さない (恒等ゲート)
@@ -195,6 +217,12 @@ UIResolved Resolve(World& world, EntityID e, int screenW, int screenH,
 // ★scalar 演算のみ (SIMD 禁止 = Debug/Release ビット一致)。カメラ不在は false。
 // ★screenW/H にはキャンバス寸法を渡す (実画面と同じアスペクト = sim と描画の射影が一致する)
 bool BuildSimWorldContext(World& world, int screenW, int screenH, UIWorldContext& out);
+
+// e の矩形を解くときの基準 (親フレーム) を out へ返す。out.rect = 基準矩形 (親の未回転矩形 / キャンバス全面)、
+// out.scale = 距離スケール、out.hasXform / xform = 親から継承する変換 (e 自身の回転は含まない)。
+// Rect Tool が「マウス → 親フレーム」へ戻すのに使う。Canvas 要素・ワールド追従の要素・親が隠れているときは false
+bool ResolveParentFrame(World& world, EntityID e, int screenW, int screenH, const UIWorldContext* wc,
+                        LayoutScratch* scratch, UIResolved& out);
 
 // 互換ラッパ: Resolve().rect (visible=false は {0,0,0,0} = 「隠れている」表現に合流)。
 // 回転/スケールのある要素は変換後の AABB (ナビ / クリップ / GameView / ABI GetUIRect が読む)

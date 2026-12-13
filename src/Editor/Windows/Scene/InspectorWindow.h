@@ -34,6 +34,7 @@ namespace mye {
 
 struct FieldDesc;
 struct ComponentDesc;
+struct EditorSettings;
 class UndoStack;
 // Deep-Modal (M76g)。ModalFeatureMap/DmNetHeader の定義は ModalAudio.h 経由で既に見えている
 // (Engine/Engine/Modal/ModalTypes.h / ModalFeatureMap.h) — ModalSoundComponent だけは
@@ -120,11 +121,26 @@ public:
     void OnImGui(EngineContext& ctx, Selection& selection, UndoStack& undo,
                  AssetPreviewCache& preview, bool inPlayMode);
 
+    // 作者が見ているキャンバスの寸法 (板と同じ uiboard::BoardCanvas。EditorApp が毎フレーム渡す)。
+    // アンカープリセットが「見えている矩形を保つ」ための基準。0 以下は基準解像度
+    void SetAuthoringCanvas(int w, int h)
+    {
+        authoringCanvasW_ = w;
+        authoringCanvasH_ = h;
+    }
+
+    // UISelectable の「ナビゲーションを表示」が読み書く個人設定 (所有は EditorApp。null なら切替を出さない)
+    void SetEditorSettings(EditorSettings* settings) { editorSettings_ = settings; }
+
     // AI の変更の強調 (M104m2): フィールド・コンポーネントの印と Before のツールチップ。所有は EditorApp。null なら何も出さない
     void SetChangeOverlay(const SceneChangeOverlay* overlay) { changeMarks_.SetOverlay(overlay); }
     const InspectorChangeMarks& ChangeMarks() const { return changeMarks_; }
 
 private:
+    int authoringCanvasW_ = 0;
+    int authoringCanvasH_ = 0;
+    EditorSettings* editorSettings_ = nullptr;
+
     // アセット選択時の表示 (M40c): 名前/種別/GUID + テクスチャは Import Settings 編集
     void DrawAssetInspector(EngineContext& ctx, Selection& selection, UndoStack& undo, AssetPreviewCache& preview);
 
@@ -145,6 +161,10 @@ private:
                              const InspectorTargets& tg, const InspectorComponentRow& row, void* comp);
     void DrawComponentNotes(EngineContext& ctx, Selection& selection, UndoStack& undo,
                             const InspectorTargets& tg, const InspectorComponentRow& row);
+    // M111n: UIEvents (UI のイベント配線) の専用描画。DrawComponent から desc.name == "UIEvents" のとき、
+    // DrawComponentFields の代わりに呼ばれる (件ごとのブロック + 「+」「×」)
+    void DrawUIEventsBlocks(EngineContext& ctx, Selection& selection, UndoStack& undo,
+                            const InspectorTargets& tg, const InspectorComponentRow& row, void* comp);
     // M76g: ModalSound 節の末尾 (状態 / セル数 / 6 面ボタン / Export WAV)。
     // DrawComponentNotes から desc.name == "ModalSound" のときだけ呼ばれる
     void DrawModalSoundNotes(EngineContext& ctx, const InspectorTargets& tg, const InspectorComponentRow& row);
@@ -193,7 +213,7 @@ private:
                       const std::vector<void*>& comps, uint32_t fieldOffset);
     void DrawEntityRef(EngineContext& ctx, const FieldDesc& field, void* p, Selection& selection,
                        UndoStack& undo, const std::vector<uint64_t>& fids,
-                       const std::vector<void*>& comps, uint32_t fieldOffset);
+                       const std::vector<void*>& comps, uint32_t fieldOffset, const char* noneLabel = nullptr);
 
     // Add Component ポップアップの検索フィルタ (開くたびにクリア)
     char addComponentFilter_[64] = {};

@@ -1,4 +1,8 @@
 #pragma once
+#include <string>
+#include <vector>
+
+#include "Editor/App/EditorSettings.h"
 #include "Engine/Engine/Loop/EngineLoop.h"
 #include "Engine/Engine/UI/UILayout.h" // ワールド追従 UI の射影コンテキスト
 #include "Engine/Renderer/Device/RenderTexture.h"
@@ -30,10 +34,44 @@ float CompareSplitFromMouse(float mouseX, float imageLeft, float imageWidth);
 InputRect GameMouseAreaFor(const InputRect& imageRect, bool compare, bool dividerHoveredLastFrame, bool dividerPressed,
                            bool pressedOutsideImage);
 
+// ---- 解像度プリセット (M111) ----
+enum class GameViewPresetKind {
+    Free,  // 表示領域いっぱい
+    Ratio, // 縦横比 w:h に黒帯で合わせる (RT = 表示寸法)
+    Fixed, // RT = w x h。表示は縦横比を保ってパネルに収める (縮小のみ)
+};
+struct GameViewPreset {
+    std::string id; // EditorSettings::gameViewPreset に保存する値
+    GameViewPresetKind kind = GameViewPresetKind::Free;
+    int w = 0;
+    int h = 0;
+    bool user = false;
+};
+inline constexpr int kGameViewMaxDimension = 8192; // ユーザー定義の幅・高さの上限
+// 組み込みの並び (Free を除く)。Ratio と Fixed が連続し、Ratio が先
+const std::vector<GameViewPreset>& GameViewBuiltinPresets();
+GameViewPreset GameViewFreePreset();
+GameViewPreset GameViewUserPresetToPreset(const EditorSettings::GameViewUserPreset& user);
+// id から解く。組み込み・ユーザー定義のどれでもなければ Free
+GameViewPreset ResolveGameViewPreset(const EditorSettings& settings, const std::string& id);
+// 追加できるか (名前が空・既存のユーザー定義と重複・寸法が 1..8192 の外なら false)
+bool CanAddGameViewUserPreset(const EditorSettings& settings, const std::string& name, int w, int h);
+// 表示の大きさと RT の大きさ (ImGui に依存しない)
+struct GameViewLayout {
+    float imageW = 0.0f;
+    float imageH = 0.0f;
+    int renderW = 0;
+    int renderH = 0;
+    float shrink = 1.0f; // 表示 / RT。1 未満 = 縮小表示 (Fixed だけ)
+};
+GameViewLayout ComputeGameViewLayout(const GameViewPreset& preset, float availW, float availH);
+
 // ゲームカメラ (シーン内の CameraComponent) 視点の表示 (engine_spec.md 9 章)
 class GameViewWindow {
 public:
     bool open = true; // 閉じる / 再表示 (タブ [x] と Window メニューに連動)
+    // 解像度プリセットの選択と一覧の保存先 (所有は EditorApp)。null なら Free のまま (保存しない)
+    void SetEditorSettings(EditorSettings* settings) { settings_ = settings; }
     void OnRenderViews(EngineContext& ctx);
     // ルック窓の試し (M109f)。OnRenderViews の前に毎フレーム渡す。null = 試し無し。
     // 指す先は次の Update までルック窓のセッションが持つ。試し中は左上に「試し中」の印を出す。
@@ -57,6 +95,16 @@ public:
     // 直近の OnImGui で描いたゲーム画像の矩形 (メインウィンドウのクライアント px、2026-09-14)。
     // IEngineApp::GameMouseArea の中身。見えていない (閉じた / タブの裏) ときは w = h = 0
     InputRect GameArea() const { return gameArea_; }
+    // 最後に描いたゲーム画像 (RT) の寸法。シーンビューの UI 板がキャンバスの縦横比を揃えるのに使う。
+    // 一度も描いていない (デバイス復旧で手放した後を含む) と false
+    bool LastRenderSize(int& outW, int& outH) const
+    {
+        outW = rt_.Width();
+        outH = rt_.Height();
+        return rt_.IsValid();
+    }
+    // 最後に描いたフレームのワールド追従 UI の射影 (UI 板が GameView と同じ位置へ載せる)。描いていなければ null
+    const uilayout::UIWorldContext* LastUiWorldContext() const { return uiWcValid_ ? &uiWc_ : nullptr; }
 
 private:
     InputRect gameArea_;
@@ -78,7 +126,12 @@ private:
     // OnRenderViews で採ったワールド追従 UI の射影 (OnImGui のアウトラインが同フレームで読む)
     uilayout::UIWorldContext uiWc_;
     bool uiWcValid_ = false;
-    int aspectMode_ = 0;    // 0=Free 1=16:9 2=4:3 3=1:1 (レターボックス)
+    EditorSettings* settings_ = nullptr;
+    // 「追加...」ポップアップの入力
+    char addName_[64] = {};
+    bool addFixed_ = false;
+    int addW_ = 16;
+    int addH_ = 9;
     bool showStats_ = true; // 統計オーバーレイ (FPS/entities/tick)
 };
 

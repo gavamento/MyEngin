@@ -97,6 +97,7 @@ constexpr TypeFilterEntry kTypeFilters[] = {
     { AssetType::Terrain, StrId::Terrain_AssetType },
     { AssetType::PhysMat, StrId::Asset_PhysMat }, // M59a1
     { AssetType::Feel, StrId::Asset_Feel },       // M94d
+    { AssetType::Font, StrId::Type_Font },        // M111g
     { AssetType::NavFilter, StrId::Asset_NavFilter }, // M84c
     { AssetType::BehaviorTree, StrId::Asset_BehaviorTree }, // M85
     { AssetType::Blackboard, StrId::Asset_Blackboard },     // M85
@@ -176,6 +177,8 @@ const char* TileLabel(AssetType type, const std::wstring& ext, const std::wstrin
         return "physmat"; // .physmat.json (M59a1)
     case AssetType::Feel:
         return "feel"; // .feel.json (M94d)
+    case AssetType::Font:
+        return "font"; // .ttf .ttc (M111g)
     case AssetType::NavFilter:
         return "navfilter"; // .navfilter.json (M84c)
     case AssetType::BehaviorTree:

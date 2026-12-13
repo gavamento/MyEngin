@@ -9,14 +9,20 @@
 
 #include "Editor/ChangeTracking/RemovedEntityGhosts.h" // M104r: 削除されたエンティティのゴースト (GPU の型は持たない)
 #include "Editor/Widgets/EditorWidgets.h" // M47b追補: ToolbarFlow (ツールバー折り返し)
+#include "Editor/Windows/Scene/UiRectTool.h" // M111c: UI 板の上の Rect Tool
 #include "Engine/Engine/Asset/TerrainEdit.h" // M58f: 地形ブラシ
 #include "Engine/Engine/Loop/EngineLoop.h"
 #include "Engine/Renderer/Passes/EditorLinePass.h"
 #include "Engine/Renderer/Passes/GhostMeshPass.h" // M72i: 分岐のゴーストのメッシュ
 #include "Engine/Renderer/Passes/PickingPass.h"
+#include "Engine/Renderer/Passes/UiBoardPass.h" // M111: UI 板
 #include "Engine/Renderer/Device/RenderTexture.h"
 
 namespace mye {
+
+namespace uilayout {
+struct UIWorldContext;
+}
 
 struct Selection;
 class World;
@@ -38,8 +44,16 @@ public:
     // 2D モード (正射影 + XY 正面)。レイアウト保存の対象で、シーンには保存しない。
     // 切り替えの副作用 (カメラ姿勢の退避と復元) は次の OnRenderViews が SyncMode2d で行う
     bool mode2d = false;
-    void OnRenderViews(EngineContext& ctx, Selection& selection); // フェーズ 6: RT へ描画 + 補助線
+    // フェーズ 6 (ImGui より前): 描画の準備。カメラ行列・RT の大きさ・UI 板を出すかを決める。描画はしない
+    void OnRenderViews(EngineContext& ctx, Selection& selection);
     void OnImGui(EngineContext& ctx, Selection& selection, UndoStack& undo, EditorSettings& settings);
+    // OnImGui の後 (IEngineApp::OnRenderViewsLate): 準備したカメラで RT へ描く + 補助線。
+    // ImGui の中の編集 (ギズモ・Rect Tool・点の編集) が同じフレームの絵に載る。呼ぶ前に WorldMatrix を更新しておくこと
+    void RenderLate(EngineContext& ctx, Selection& selection);
+    // このフレームに RenderLate で描くか (準備済み + このフレームの OnImGui でも見えていた)
+    bool WantsLateRender() const;
+    // 準備したシーンを描けなくなった (アセット編集の開始・終了で描く対象が変わった) ときに描画を取りやめる
+    void CancelLateRender();
     // デバイス復旧 (M88): RT と遅延 Init のパスを手放す。次の OnRenderViews / ピック要求で作り直される
     void ReleaseGpu();
 
@@ -49,6 +63,24 @@ public:
     // M109: ルックを表示 (EditorSettings::lookInSceneView) が ON のときの重ね。EditorApp が毎フレーム渡す。
     // null = 従来どおり。Lit 以外の表示モードでは描画側へ渡さない。試し (isTrial) のときは左上に「試し中」の印を出す
     void SetLook(const LookOverride* look) { look_ = look; }
+
+    // M111: UI 板の入力。EditorApp が OnRenderViews の前に毎フレーム渡す。
+    //   show = EditorSettings::sceneViewShowUi。gameW/H = GameView が最後に描いた RT の寸法 (0 = 未描画 → 基準解像度)。
+    //   worldCtx = GameView の最後のワールド追従 UI の射影 (null なら追従要素は板に出ない)
+    struct UiBoardInput {
+        bool show = true;
+        int gameW = 0;
+        int gameH = 0;
+        const uilayout::UIWorldContext* worldCtx = nullptr;
+    };
+    void SetUiBoardInput(const UiBoardInput& in) { uiBoardIn_ = in; }
+    // 直近の OnRenderViews で板を描くと決めたか。決めたなら板のキャンバス寸法 (= ワールド寸法)
+    bool UiBoardDrawn() const { return uiBoardDrawn_; }
+    int UiBoardCanvasW() const { return uiBoardCanvasW_; }
+    int UiBoardCanvasH() const { return uiBoardCanvasH_; }
+    // --scene-view-ui: 2D モードにして板全体が収まる位置へカメラを置き、Scene タブを前面に出す。
+    // 人がカメラを触る (ホイール・右/中ボタン・F) までは、毎フレーム板全体が収まる位置へ合わせ直す
+    void ShowUiBoardView();
 
     // ビュー中心をピッキングして選択する (自動テスト用 — --pick-test)。ヒットで true
     bool PickAtCenter(EngineContext& ctx, Selection& selection);
@@ -219,6 +251,16 @@ private:
     // 戻り値 = 左ボタンを窓に渡した (= ピッキング / ギズモへ流さない)
     bool HandleTilePaint(EngineContext& ctx, const ImVec2& imgPos, const ImVec2& size);
     void FocusOnSelection(EngineContext& ctx, Selection& selection);
+    // M111: 選択中の UI ノードの枠を板の上に ImGui の前景で描く (主選択 = 太線)
+    // skipPrimaryFrame = 主選択の実線の枠は描かない (Rect Tool が点線で描く)
+    void DrawUiSelectionFrames(EngineContext& ctx, const Selection& selection, const ImVec2& imgPos,
+                               const ImVec2& size, bool skipPrimaryFrame);
+    // M111c: Rect Tool への入力 (描いた view / proj、板のキャンバス寸法)
+    UiRectTool::View MakeRectToolView(const ImVec2& imgPos, const ImVec2& size) const;
+    // M111: カーソルのレイと板 (z = 0) の交点に当たる UI 要素を手前から cands へ。当たりがあれば true。
+    // outBoardDepth = 交点の NDC 深度 (メッシュのピックとの手前比較用)
+    bool PickUiBoard(EngineContext& ctx, const ImVec2& imgPos, const ImVec2& size, std::vector<EntityID>& cands,
+                     float& outBoardDepth) const;
     // カーソル位置のワールドレイ (origin + 正規化 dir)。ビュー行列が特異なら false
     bool MouseRay(const ImVec2& imgPos, const ImVec2& size, DirectX::XMFLOAT3& origin,
                   DirectX::XMFLOAT3& dir) const;
@@ -233,14 +275,19 @@ private:
     int desiredW_ = 0;
     int desiredH_ = 0;
     // 直近の OnImGui でビューが実際に見えていたか (閉じた / タブの裏 = false)。
-    // ★OnRenderViews は OnImGui より**前**に走るので「前フレームの可視性」で判定する。
+    // ★OnRenderViews は OnImGui より**前**に走るので「前フレームの可視性」で判定する
+    //   (RenderLate では同じフレームの可視性になる)。
     //   これが無いと、見えていないビューも毎フレーム GBuffer + RT の全パスを描いていた
     bool shownLastFrame_ = false;
     const LookOverride* look_ = nullptr; // SetLook (M109)
 
-    // 描画に使った view/proj (ギズモがピクセル一致するよう OnRenderViews で保存)
+    // 描画に使った view/proj (ギズモがピクセル一致するよう OnRenderViews で保存し、RenderLate もこれで描く)
     DirectX::XMFLOAT4X4 lastView_ = {};
     DirectX::XMFLOAT4X4 lastProj_ = {};
+    // OnRenderViews で決めたカメラの残り (camPos_ は OnImGui の HandleCamera が動かすので別に持つ)
+    DirectX::XMFLOAT3 preparedCamPos_ = { 0.0f, 0.0f, 0.0f };
+    float preparedFarZ_ = 0.0f;
+    bool prepared_ = false; // このフレームの OnRenderViews が行列まで決めた (RenderLate が消費する)
 
     // ギズモ状態
     ImGuizmo::OPERATION gizmoOp_ = ImGuizmo::TRANSLATE;
@@ -306,7 +353,7 @@ private:
     float frustumFar_ = 25.0f;    // 視錐台の**表示上の**打ち切り距離 (実 farZ が小さければそちら)
     ToolbarFlow toolbarFlow_;     // M47b追補: パネルが狭いときのツールバー折り返し
     RenderTexture previewRt_;
-    bool previewValid_ = false;   // 直近の OnRenderViews でプレビューを描けたか
+    bool previewValid_ = false;   // 直近の RenderLate でプレビューを描けたか
     std::string previewLabel_;    // プレビュー窓とバナーに出す対象カメラの名前
     // 操縦ドラッグ中の Undo 記録 (ドラッグ全体で 1 エントリ = ギズモと同じ流儀)。
     // 対象 fileId を控えるのは、記録の途中で対象が消えても同じ相手で閉じるため
@@ -321,8 +368,24 @@ private:
     int ghostsOmitted_ = 0;
     int ghostsUndrawable_ = 0;
     TilePaletteWindow* tilePalette_ = nullptr; // M94l: 所有は EditorApp
+    // ---- UI 板 (M111) ----
+    // 板用 RT の確保と合成は UiBoardPass。ここは寸法の決定と描く順序だけ持つ
+    UiBoardInput uiBoardIn_;
+    bool uiBoardDrawn_ = false;
+    bool uiBoardUpscaled_ = false;   // 板 RT が 2 倍の最中か (ヒステリシスの状態)
+    int uiBoardCanvasW_ = 0;
+    int uiBoardCanvasH_ = 0;
+    bool uiBoardFit_ = false;        // ShowUiBoardView: 人がカメラを触るまで、板全体が収まる位置へ毎フレーム合わせる
+    ImVec2 lastPickClick_ = ImVec2(0.0f, 0.0f); // 直前の左クリックの画面位置 (重なりの巡回に使う)
+    bool lastPickClickValid_ = false;
+    UiRectTool rectTool_;            // M111c: 主選択が画面 UI ノードのときのハンドルとドラッグ
+    bool rectToolHoldsMouse_ = false; // このフレーム Rect Tool が左ボタンを掴んでいる (Alt オービットを止める)
+    int frontTabFrames_ = 0;         // >0 の間、毎フレーム Scene タブを前面へ要求する (ShowUiBoardView)
+    void RenderUiBoard(EngineContext& ctx);
+    UiBoardPass uiBoard_;    // 遅延 Init。ghostMesh_ の後・lines_ の前に合成する
     PickingPass picking_;    // クリック選択 (遅延 Init)
     EditorLinePass lines_;   // グリッド/ワイヤ/アウトライン (遅延 Init)
+    EditorLinePass gridLines_;   // M111: グリッド専用 (UI 板より先に描く)
     GhostMeshPass ghostMesh_; // M72i: 分岐のゴーストの半透明メッシュ (遅延 Init)。線より先に描く
 };
 

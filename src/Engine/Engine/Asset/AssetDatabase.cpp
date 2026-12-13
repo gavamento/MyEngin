@@ -147,6 +147,9 @@ AssetType AssetDatabase::ClassifyPath(const std::wstring& path)
     if (EndsWith(s, ".hlsl") || EndsWith(s, ".hlsli")) {
         return AssetType::Shader;
     }
+    if (EndsWith(s, ".ttf") || EndsWith(s, ".ttc")) {
+        return AssetType::Font; // M111g
+    }
     if (EndsWith(s, ".cs")) {
         return AssetType::Script;
     }
@@ -184,6 +187,7 @@ const char* AssetDatabase::TypeName(AssetType t)
     case AssetType::Tilemap: return "tilemap";
     case AssetType::SpriteShape: return "spriteshape";
     case AssetType::Feel: return "feel";
+    case AssetType::Font: return "font";
     case AssetType::Unknown:
     default: return "unknown";
     }
@@ -219,6 +223,7 @@ AssetType AssetDatabase::ParseTypeName(const std::string& s)
     if (s == "tilemap") return AssetType::Tilemap;
     if (s == "spriteshape") return AssetType::SpriteShape;
     if (s == "feel") return AssetType::Feel;
+    if (s == "font") return AssetType::Font;
     return AssetType::Unknown;
 }
 
@@ -464,6 +469,21 @@ std::wstring AssetDatabase::PathForGuid(uint64_t guid) const
 {
     auto it = byGuid_.find(guid);
     return it == byGuid_.end() ? std::wstring() : it->second;
+}
+
+uint64_t AssetDatabase::FirstGuidOfType(AssetType type) const
+{
+    const std::wstring* bestKey = nullptr;
+    for (const auto& kv : typeByPath_) {
+        if (kv.second == type && (bestKey == nullptr || kv.first < *bestKey)) {
+            bestKey = &kv.first;
+        }
+    }
+    if (bestKey == nullptr) {
+        return 0;
+    }
+    const auto it = byPath_.find(*bestKey);
+    return it == byPath_.end() ? 0 : it->second;
 }
 
 namespace {

@@ -69,6 +69,9 @@ public:
     void OnTick(EngineContext& ctx) override;
     void OnRenderViews(EngineContext& ctx) override;
     void OnImGui(EngineContext& ctx) override;
+    // SceneView の描画は OnImGui の後 (ギズモ・Rect Tool で動かした物を同じフレームの絵に載せる)
+    bool WantsRenderViewsLate(EngineContext& ctx) override;
+    void OnRenderViewsLate(EngineContext& ctx) override;
     // M56f: 焼いたプローブ束を**デバイスより先に**解放する。ComPtr のデストラクタ任せに
     // すると EditorApp の破棄 (= device.Shutdown の後) まで生き残る。
     // ★同じ問題は preview_ (AssetPreviewCache) にもあるが、そちらはここで解放していない
@@ -80,6 +83,8 @@ public:
     void OnDeviceFatal(EngineContext& ctx, const DeviceFatalInfo& info) override;
     // Game ビューの画像だけがゲームの画面 (2026-09-14。範囲外のクリックはゲームに渡さない)
     bool GameMouseArea(InputRect& out) override;
+    // ImGui の文字入力欄が使っている間は、ゲームの InputField へ Ctrl+V / Ctrl+C を渡さない
+    bool GameOwnsKeyboard() override;
 
     bool saveSceneOnStart = false; // --save-scene-on-start (シーンリロード検証用)
     // M98d: 起動時に更新を自動確認してよいか (EditorMain が対話起動のときだけ立てる。CI / 検証の起動では通信しない)
@@ -94,6 +99,7 @@ public:
     float perfRate = 0.0f;         // --perf-rate N (>0 でデモエミッタの放出数を上書き — 性能計測用)
     int perfMax = 0;               // --perf-max N
     bool startDeferred = false;    // --deferred (起動時から Deferred パス — 検証用)
+    bool sceneViewUi = false;      // --scene-view-ui (M111: Scene タブを前面・2D モード・UI 板の全体が収まる位置)
     bool openAnimPreview = false;  // --anim-preview NAME (M89n: NAME を選んでプレビュー窓を開く)
     int32_t animPreviewTick = -1;  // --anim-preview-tick N (M89n: 再生を止めてこの tick を表示。-1 = 再生)
     std::string selectName;        // --select NAME (起動時に名前でエンティティを選択 — ギズモ検証用)
@@ -194,6 +200,9 @@ private:
 
     std::unique_ptr<ActorEdit> actorEdit_; // 非 null = 編集モード中
     TransformSystem actorTransform_;       // ミニシーンの WorldMatrix はエンジン tick が回さない
+    // OnRenderViews で SceneView の準備に使ったシーン (アセット編集のミニシーン or 本シーン)。
+    // OnImGui で編集の開始・終了が起きると描く対象が変わるので、OnRenderViewsLate で突き合わせる
+    const Scene* sceneViewPreparedScene_ = nullptr;
 
     Selection selection_;
     UndoStack undo_;

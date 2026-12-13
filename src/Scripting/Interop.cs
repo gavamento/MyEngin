@@ -297,7 +297,7 @@ namespace MyeScripting
         // 版がずれると全スロットが黙って別関数を指すため、静的照合 (規則 11) だけでは
         // 「C++ 側だけ更新して build_managed.bat を忘れた」古い MyeScripting.dll を捕まえられない。
         // ★MYE_API_VERSION を上げたらここも同時に上げる (規則 11-e が機械照合する)
-        internal const uint kExpectedApiVersion = 37u;
+        internal const uint kExpectedApiVersion = 38u;
 
         public uint Version;
         public void* Engine;
@@ -558,6 +558,11 @@ namespace MyeScripting
         public delegate* unmanaged<void*, MyeEntityId, byte*, int> ClearCameraFxPass;
         public delegate* unmanaged<void*, MyeEntityId, int> ClearCameraFxOverrides;
         public delegate* unmanaged<void*, MyeEntityId, byte*, int> WasCameraFxPassDrawn;
+        // v38 (M111n): InputField。GetInputText / UIEditingInput は読み取りなので C# から使える。
+        // SetInputText は C# レーンからは常に 0 (本文はハッシュ対象 = NoHash レーンから動かさない) — 位置のためだけに載せる
+        public delegate* unmanaged<void*, MyeEntityId, byte*, int, int> GetInputText;
+        public delegate* unmanaged<void*, MyeEntityId, byte*, int> SetInputText;
+        public delegate* unmanaged<void*, MyeEntityId> UIEditingInput;
     }
 
     // ネイティブ ManagedHost が保持する関数ポインタ表。Bootstrap がここに書き込む。
@@ -1338,6 +1343,17 @@ namespace MyeScripting
             => _api == null ? 0u : _api->UIButtonState(_api->Engine, id);
         public static MyeEntityId UIGetFocused()
             => _api == null ? default : _api->UIGetFocused(_api->Engine);
+        // v38 (M111n): InputField の本文 (読み取り)。SetInputText は本文がハッシュ対象なので包まない (UISetFocused と同じ理由)。
+        // 本文は 255 バイトまで。InputField でなければ空文字
+        public static string GetInputText(MyeEntityId id)
+        {
+            if (_api == null) return string.Empty;
+            byte* buf = stackalloc byte[256];
+            int n = _api->GetInputText(_api->Engine, id, buf, 256);
+            return n <= 0 ? string.Empty : System.Text.Encoding.UTF8.GetString(buf, n < 255 ? n : 255);
+        }
+        public static MyeEntityId UIEditingInput()
+            => _api == null ? MyeEntityId.Null : _api->UIEditingInput(_api->Engine);
         public static void MouseCanvasPos(out float x, out float y)
         {
             x = 0.0f; y = 0.0f;

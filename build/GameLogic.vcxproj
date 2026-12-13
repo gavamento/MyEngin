@@ -73,6 +73,7 @@
     <ClCompile Include="..\src\GameLogic\Scripts\SchemaHealthDemo.cpp" />
     <ClCompile Include="..\src\GameLogic\Scripts\Spawner.cpp" />
     <ClCompile Include="..\src\GameLogic\Scripts\UIButtonDemo.cpp" />
+    <ClCompile Include="..\src\GameLogic\Scripts\UiEventDemo.cpp" />
     <ClCompile Include="..\src\GameLogic\Scripts\VehicleDemoDriver.cpp" />
     <ClCompile Include="..\src\GameLogic\Scripts\WalkerDemo.cpp" />
     <ClCompile Include="..\src\GameLogic\Scripts\WatcherFpsCamera.cpp" />

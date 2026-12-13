@@ -49,4 +49,10 @@ private:
 // Point にしたら描き終えたところで Linear に戻すこと (戻さないと同じ ImDrawList の後続の画像が Point のまま)
 void ImGuiDrawListSetPointSampling(ImDrawList* drawList, bool point);
 
+// ゲームの InputField が IME を受け持つか (M111m)。true の間、ImGui の Win32 バックエンドは IME に触らない:
+// 変換位置の設定 (Platform_SetImeDataFn) とメッセージ (WM_IME_COMPOSITION) を止める。
+// ゲームが候補窓の位置と変換中の文字の表示を持つので、ImGui が古い位置で上書きしたり、確定文字を先に
+// 横取りしたりしないため。EngineLoop が毎フレーム頭に Input::TextInputActive を渡す。メインスレッド専用
+void ImGuiSetGameOwnsIme(bool owns);
+
 } // namespace mye

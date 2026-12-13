@@ -7,11 +7,17 @@
 // 評価はキャンバス座標で行い、描画とヒットテストは uilayout の同じ関数を通る。マウス位置は
 // InputSnapshot のゲーム面 px を uilayout::CanvasOfInput で換算する (窓の大きさに依らない)。
 #include <cstdint>
+#include <string>
+#include <vector>
 
 #include "Engine/Core/Ecs/EntityID.h"
 
 namespace mye {
 
+namespace uilayout {
+struct UIWorldContext;
+class LayoutScratch;
+}
 class World;
 struct InputSnapshot;
 class InputActions;
@@ -81,6 +87,18 @@ inline constexpr float kDragThresholdSurfPx = 10.0f;
 // ABI の UIHitTest もこの関数を呼ぶ (ヒットテストの規則は 1 本)
 EntityID HitTest(World& world, int canvasW, int canvasH, float x, float y);
 
+// 点に当たる全 active UIElement を手前から順に out へ入れる (out は先に空にする)。
+// 候補の述語と順序キーは HitTest と同じ 1 本 (worldCtx が null なら out[0] == HitTest の結果)。
+// エディタ専用 (sim から呼ばない)。worldCtx = 描いた絵と同じワールド追従 UI の射影 (null = sim 用の構築)
+void HitTestAll(World& world, int canvasW, int canvasH, float x, float y, std::vector<EntityID>& out,
+                const uilayout::UIWorldContext* worldCtx = nullptr);
+
+// e が FindNextFocus の候補集合に入るか (Active・フォーカス候補・hidden でない・モーダル範囲内・可視矩形が正)。
+// FindNextFocus の候補の述語そのもので、エディタのナビ可視化も呼ぶ (条件の写しを持たせない)。
+// wc / scratch は FindNextFocus と同じく BuildSimWorldContext の結果と走査 1 回ぶんのメモ (null 可)
+bool IsNavMember(World& world, int canvasW, int canvasH, const uilayout::UIWorldContext* wc,
+                 uilayout::LayoutScratch* scratch, EntityID e);
+
 // current から dir (uinav::NavDir) 方向の次のフォーカス候補。候補が無ければ current。
 // current が候補に無ければ「最初の候補」へ吸着する (フォーカス不在からの入りぐち)
 EntityID FindNextFocus(World& world, int canvasW, int canvasH, EntityID current, int dir);
@@ -96,6 +114,17 @@ struct TickEvents {
     // M75g: この tick にドラッグ閾値を越え、ドラッグを ScrollRect が引き取った (pressed がその ScrollRect に
     // 移っている)。ドラッグの起点はこの tick のポインタ位置 (Unity の OnBeginDrag と同じ)
     EntityID scrollDragBegan = kNullEntity;
+    // ---- M111k: InputField ----
+    // この tick に新しく押されたキー (VK のビット列。今 tick で押されていて前 tick で押されていない)。編集のキーのエッジ
+    uint8_t keyEdges[32] = {};
+    bool pointerPressEdge = false;     // マウスの左ボタンがこの tick に押された (空き地を押しても立つ = 編集を終える条件)
+    EntityID submitTarget = kNullEntity; // UINavSubmit を受けたフォーカス中の要素 (編集中は止めるので立たない)。編集の開始
+    // uiwidgets::Update (uiinput::Update) が書く。sub-14 の OnSubmit / OnEndEdit が読む
+    EntityID submitted = kNullEntity;  // Enter で確定した InputField
+    EntityID endEdited = kNullEntity;  // 編集が終わった InputField (確定・Escape・フォーカス移動・他を押した)
+    // M111l: Ctrl+C / Ctrl+X でコピーされた選択範囲 (UTF-8)。空 = この tick は無い。クリップボードへ書くのは
+    // sim の外 (TickRunner が EngineContext::uiClipboardOut へ渡し、EngineLoop がフレーム末に書く)
+    std::string clipboardOut;
 };
 
 // 1 tick 分の評価。スクリプト層より前に 1 回だけ呼ぶ (TickRunner)。

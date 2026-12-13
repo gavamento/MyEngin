@@ -123,6 +123,8 @@ if exist cache\golden_acoustic.rep.mismatch.txt (
 if exist cache\golden_ui.rep.mismatch.txt (
     set DIAGFOUND=1
     rem 期待側の撮り直しは記録と同じ引数 (台本込み) でないと入力がずれる
+    rem 台本は 630 tick 要るので、録り直しも 660 tick 以上にする (不一致が 600 以降でも期待側のダンプに届く)
+    if %TICKS% LSS 660 set TICKS=660
     call :diagnose "cache\golden_ui.rep" "--ui-demo --ui-demo-input"
 )
 if exist cache\golden_fracture.rep.mismatch.txt (
@@ -321,6 +323,8 @@ rem   配線ミスが記録側と検証側で対称に起きて一致してし�
 rem   検証側には渡さない (台本の入力は .rep に記録済み)
 rem シーンはコードから毎回組み直す (保存済みが残っていると Editor はそちらをロードする)
 :job_ui
+rem M111l: 台本 (UiDemoScriptInput) は kStart 30 + 1 周 600 = 630 tick。入力欄の台本が最後に付くので 660 tick 回す
+if %TICKS% LSS 660 set TICKS=660
 if exist cache\ui_showcase.scene.json del /q cache\ui_showcase.scene.json
 call :chain cache\golden_ui.rep "--ui-demo --ui-demo-input" "--ui-demo"
 exit /b %ERRORLEVEL%

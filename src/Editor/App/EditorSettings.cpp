@@ -46,6 +46,33 @@ void EditorSettings::Load(const std::wstring& dir)
         particleCpuSimd = root.value("particleCpuSimd", particleCpuSimd);
         feelMuteCamera = root.value("feelMuteCamera", feelMuteCamera);
         lookInSceneView = root.value("lookInSceneView", lookInSceneView);
+        sceneViewShowUi = root.value("sceneViewShowUi", sceneViewShowUi);
+        uiNavVisualize = root.value("uiNavVisualize", uiNavVisualize);
+        gameViewPreset = root.value("gameViewPreset", gameViewPreset);
+        if (root.contains("gameViewUserPresets") && root["gameViewUserPresets"].is_array()) {
+            gameViewUserPresets.clear();
+            for (const nlohmann::json& item : root["gameViewUserPresets"]) {
+                // 壊れた 1 件で他を失わない。寸法は 1..8192、名前は空と重複を捨てる (id が名前なので一意でないと選べない)
+                if (!item.is_object() || !item.contains("name") || !item["name"].is_string()
+                    || !item.contains("w") || !item["w"].is_number_integer()
+                    || !item.contains("h") || !item["h"].is_number_integer()) {
+                    continue;
+                }
+                GameViewUserPreset preset;
+                preset.name = item["name"].get<std::string>();
+                preset.fixedResolution = item.contains("fixed") && item["fixed"].is_boolean() && item["fixed"].get<bool>();
+                preset.w = item["w"].get<int>();
+                preset.h = item["h"].get<int>();
+                bool duplicate = false;
+                for (const GameViewUserPreset& other : gameViewUserPresets) {
+                    duplicate = duplicate || other.name == preset.name;
+                }
+                if (!preset.name.empty() && !duplicate && preset.w >= 1 && preset.w <= 8192 && preset.h >= 1
+                    && preset.h <= 8192) {
+                    gameViewUserPresets.push_back(std::move(preset));
+                }
+            }
+        }
         if (root.contains("feelPins") && root["feelPins"].is_array()) {
             feelPins.clear();
             for (const nlohmann::json& item : root["feelPins"]) {
@@ -169,6 +196,16 @@ void EditorSettings::Save() const
     root["particleCpuSimd"] = particleCpuSimd;
     root["feelMuteCamera"] = feelMuteCamera;
     root["lookInSceneView"] = lookInSceneView;
+    root["sceneViewShowUi"] = sceneViewShowUi;
+    root["uiNavVisualize"] = uiNavVisualize;
+    root["gameViewPreset"] = gameViewPreset;
+    {
+        nlohmann::json presets = nlohmann::json::array();
+        for (const GameViewUserPreset& preset : gameViewUserPresets) {
+            presets.push_back({ { "name", preset.name }, { "fixed", preset.fixedResolution }, { "w", preset.w }, { "h", preset.h } });
+        }
+        root["gameViewUserPresets"] = presets;
+    }
     {
         nlohmann::json pins = nlohmann::json::array();
         for (const FeelPin& pin : feelPins) {

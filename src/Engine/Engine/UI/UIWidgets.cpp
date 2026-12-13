@@ -10,6 +10,7 @@
 
 #include "Engine/Core/Ecs/Components.h"
 #include "Engine/Core/Ecs/World.h"
+#include "Engine/Engine/UI/UIInputField.h" // M111k: InputField の編集と表示用の文字
 #include "Engine/Engine/UI/UIInteraction.h"
 #include "Engine/Engine/UI/UILayout.h"
 #include "Engine/Engine/UI/UILayoutGroup.h" // LayoutScratch
@@ -117,7 +118,7 @@ public:
     }
 
     // e の未回転フレームでのポインタ位置と e の矩形
-    bool Local(EntityID e, float& lx, float& ly, uilayout::UIRect& rect)
+    bool Local(EntityID e, float& lx, float& ly, uilayout::UIRect& rect, float* scale = nullptr)
     {
         const uilayout::UIResolved r = uilayout::Resolve(world_, e, canvas_.w, canvas_.h, wc_, &scratch_);
         if (!r.visible) {
@@ -136,6 +137,9 @@ public:
             uilayout::XformPoint(inv, x, y, lx, ly);
         }
         rect = r.rect;
+        if (scale != nullptr) {
+            *scale = r.scale;
+        }
         return true;
     }
 
@@ -851,7 +855,8 @@ bool IsWidgetRoot(World& world, EntityID e)
         || world.GetComponent<UISliderComponent>(e) != nullptr
         || world.GetComponent<UIScrollbarComponent>(e) != nullptr
         || world.GetComponent<UIDropdownComponent>(e) != nullptr
-        || world.GetComponent<UIDropdownItemComponent>(e) != nullptr;
+        || world.GetComponent<UIDropdownItemComponent>(e) != nullptr
+        || world.GetComponent<UIInputFieldComponent>(e) != nullptr;
 }
 
 const UISelectableComponent& SelectableOf(World& world, EntityID e)
@@ -1156,8 +1161,11 @@ EntityID DragScrollTarget(World& world, EntityID pressed)
         return kNullEntity;
     }
     if (world.GetComponent<UISliderComponent>(pressed) != nullptr
-        || world.GetComponent<UIScrollbarComponent>(pressed) != nullptr) {
-        return kNullEntity; // 自分でドラッグを受けるウィジェット (Unity の IDragHandler を持つ)
+        || world.GetComponent<UIScrollbarComponent>(pressed) != nullptr
+        || world.GetComponent<UIInputFieldComponent>(pressed) != nullptr) {
+        // 自分でドラッグを受けるウィジェット (Unity の IDragHandler を持つ)。InputField はドラッグで文字を選ぶ
+        // (M111l)。引き取ると選択が閾値の所で止まり、親の ScrollRect が代わりに動く
+        return kNullEntity;
     }
     if (!IsInModalScope(world, pressed)) {
         return kNullEntity; // 開いた Dropdown の Blocker はドラッグを受けない
@@ -1299,9 +1307,30 @@ bool IsDropdownItemRoot(World& world, EntityID e)
     return d != nullptr && d->expanded;
 }
 
-void Update(World& world, const InputSnapshot& in, const uiinteract::TickEvents& events,
+bool PointerInElement(World& world, const InputSnapshot& in, EntityID e, PointerInRect& out)
+{
+    PointerFrame frame(world, in);
+    float lx = 0.0f;
+    float ly = 0.0f;
+    uilayout::UIRect rect;
+    float scale = 1.0f;
+    if (!frame.Local(e, lx, ly, rect, &scale)) {
+        return false;
+    }
+    out.x = lx - rect.x;
+    out.y = ly - rect.y;
+    out.w = rect.w;
+    out.h = rect.h;
+    out.scale = scale;
+    return true;
+}
+
+void Update(World& world, const InputSnapshot& in, uiinteract::TickEvents& events,
             UIInteractionState& state)
 {
+    // ---- InputField (M111k): 編集の開始 / 終了と編集中の入力。Escape を受けたら events.cancel を落とす ----
+    // ★Dropdown より前 (Escape を InputField が受けたとき、開いた Dropdown を巻き添えで閉じない)
+    uiinput::Update(world, in, events, state);
     // ---- Toggle: clicked はマウスの「掴んだ要素の上で離した」と Submit の合流先 (Evaluate) ----
     if (RefAlive(world, state.clicked) && IsInteractable(world, state.clicked)
         && world.GetComponent<UIToggleComponent>(state.clicked) != nullptr) {
@@ -1474,6 +1503,35 @@ void CollectVisualOverrides(World& world, const UIInteractionState* ui,
             }
         });
     }
+    // M111k: InputField。文字の要素は表示用の文字 (パスワードは '*') へ差し替え、空でないときはプレースホルダを隠す
+    // (空ならプレースホルダ自身の文字がそのまま出る)
+    {
+        const ComponentTypeId req[] = { UIInputFieldComponent::sTypeId };
+        world.ForEachArchetype(req, [&](Archetype& arch) {
+            const int fi = arch.FindTypeIndex(UIInputFieldComponent::sTypeId);
+            for (uint32_t row = 0; row < arch.Count(); ++row) {
+                const EntityID e = arch.EntityAt(row);
+                const auto* f = static_cast<const UIInputFieldComponent*>(arch.GetPtr(fi, row));
+                if (!IsEntityActive(world, e)) {
+                    continue;
+                }
+                if (RefAlive(world, f->textGraphic)) {
+                    VisualOverride v;
+                    v.e = f->textGraphic;
+                    v.flags = kVisText | kVisInputText;
+                    v.inputOwner = e;
+                    uiinput::BuildDisplayText(*f, v.text);
+                    out.push_back(v);
+                }
+                if (RefAlive(world, f->placeholder) && f->text[0] != '\0') {
+                    VisualOverride v;
+                    v.e = f->placeholder;
+                    v.flags = kVisHidden;
+                    out.push_back(v);
+                }
+            }
+        });
+    }
 }
 
 VisualOverride MergedOverrideFor(const std::vector<VisualOverride>& overrides, EntityID e)
@@ -1494,6 +1552,9 @@ VisualOverride MergedOverrideFor(const std::vector<VisualOverride>& overrides, E
         }
         if ((v.flags & kVisText) != 0) {
             merged.text = v.text;
+        }
+        if ((v.flags & kVisInputText) != 0) {
+            merged.inputOwner = v.inputOwner;
         }
     }
     return merged;

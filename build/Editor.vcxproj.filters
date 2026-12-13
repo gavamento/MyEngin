@@ -495,6 +495,9 @@
     <ClCompile Include="..\src\Editor\Widgets\CreateMenu.cpp">
       <Filter>Widgets</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\Editor\Widgets\CreateMenuSelfTest.cpp">
+      <Filter>Widgets</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\Editor\Widgets\CurveEditorWidget.cpp">
       <Filter>Widgets</Filter>
     </ClCompile>
@@ -667,6 +670,15 @@
       <Filter>Windows\Scene</Filter>
     </ClCompile>
     <ClCompile Include="..\src\Editor\Windows\Scene\TileAssetInspector.cpp">
+      <Filter>Windows\Scene</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Editor\Windows\Scene\UiNavVisualizer.cpp">
+      <Filter>Windows\Scene</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Editor\Windows\Scene\UiRectTool.cpp">
+      <Filter>Windows\Scene</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Editor\Windows\Scene\UiRectToolGeometry.cpp">
       <Filter>Windows\Scene</Filter>
     </ClCompile>
     <ClCompile Include="..\src\Editor\Windows\Sprite\SpriteEditModel.cpp">
@@ -1098,6 +1110,9 @@
     <ClInclude Include="..\src\Editor\Widgets\CreateMenu.h">
       <Filter>Widgets</Filter>
     </ClInclude>
+    <ClInclude Include="..\src\Editor\Widgets\CreateMenuSelfTest.h">
+      <Filter>Widgets</Filter>
+    </ClInclude>
     <ClInclude Include="..\src\Editor\Widgets\CurveEditorWidget.h">
       <Filter>Widgets</Filter>
     </ClInclude>
@@ -1258,6 +1273,15 @@
       <Filter>Windows\Scene</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Editor\Windows\Scene\TileAssetInspector.h">
+      <Filter>Windows\Scene</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Editor\Windows\Scene\UiNavVisualizer.h">
+      <Filter>Windows\Scene</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Editor\Windows\Scene\UiRectTool.h">
+      <Filter>Windows\Scene</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Editor\Windows\Scene\UiRectToolGeometry.h">
       <Filter>Windows\Scene</Filter>
     </ClInclude>
     <ClInclude Include="..\src\Editor\Windows\Sprite\SpriteEditModel.h">

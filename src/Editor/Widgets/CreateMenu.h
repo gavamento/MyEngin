@@ -45,6 +45,7 @@ GameObject CreateUISlider(EngineContext& ctx, const char* name);           // M7
 GameObject CreateUIScrollbar(EngineContext& ctx, const char* name);        // M75g (子構成込み)
 GameObject CreateUIScrollView(EngineContext& ctx, const char* name);       // M75g (子構成込み)
 GameObject CreateUIDropdown(EngineContext& ctx, const char* name);         // M75g (子構成込み)
+GameObject CreateUIInputField(EngineContext& ctx, const char* name);       // M111k (子構成込み)
 
 // 生成操作を 1 つの Undo エントリとして記録し、生成物を選択する。
 GameObject RecordCreate(EngineContext& ctx, Selection& selection, UndoStack& undo, const char* label,

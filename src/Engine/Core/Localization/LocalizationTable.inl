@@ -323,6 +323,24 @@ MYE_STR(Console_AutoScroll,   "Auto-scroll", "自動スクロール")
 
 // ---- ゲームビュー (M47b) ----
 MYE_STR(GameView_Stats,       "Stats", "統計")
+// ---- ゲームビューの解像度 (M111) ----
+MYE_STR(GameView_ResFree,       "Free",                 "フリー")
+MYE_STR(GameView_ResRatios,     "Aspect ratio",         "比率")
+MYE_STR(GameView_ResFixed,      "Fixed resolution",     "固定解像度")
+MYE_STR(GameView_ResUser,       "Custom",               "ユーザー定義")
+MYE_STR(GameView_ResPortrait,   "(portrait)",           "(縦持ち)")
+MYE_STR(GameView_ResUltrawide,  "(21:9)",               "(21:9)")
+MYE_STR(GameView_ResAdd,        "Add...",               "追加...")
+MYE_STR(GameView_ResAddTitle,   "Add a resolution",     "解像度を追加")
+MYE_STR(GameView_ResName,       "Name",                 "名前")
+MYE_STR(GameView_ResKind,       "Kind",                 "種類")
+MYE_STR(GameView_ResKindRatio,  "Aspect ratio",         "比率")
+MYE_STR(GameView_ResKindFixed,  "Fixed resolution",     "固定解像度")
+MYE_STR(GameView_ResWidth,      "Width",                "幅")
+MYE_STR(GameView_ResHeight,     "Height",               "高さ")
+MYE_STR(GameView_ResNameInUse,  "The name is empty or already used.", "名前が空か、既に使われています")
+MYE_STR(GameView_ResShrunk,     "Scaled down",          "縮小")
+MYE_STR(GameView_ResDeleteTip,  "Delete the selected custom resolution.", "選択中のユーザー定義を削除します")
 
 // ---- 検索 (M47b) ----
 MYE_STR(Search_Entities,      "Entities", "エンティティ")
@@ -767,6 +785,13 @@ MYE_STR(SceneView_Mode2DTip,  "2D mode: orthographic XY front view. Wheel = zoom
 MYE_STR(SceneView_Grid,       "Grid",       "グリッド")
 MYE_STR(SceneView_Gizmos,     "Gizmos",     "ギズモ")
 MYE_STR(SceneView_Ghosts,     "Ghosts",     "ゴースト")
+MYE_STR(SceneView_Ui,         "UI",         "UI")
+MYE_STR(SceneView_UiTip,      "Shows the in-game UI as a board in the XY plane (bottom-left = world origin, 1 canvas unit = 1 world unit). The board's aspect follows the Game view.",
+                              "ゲーム内 UI を XY 平面の板として表示します (左下 = ワールド原点、1 キャンバス単位 = 1 ワールド単位)。板の縦横比は Game ビューに合わせます。")
+MYE_STR(SceneView_UiNav,      "Nav",        "ナビ")
+MYE_STR(SceneView_UiNavTip,   "Draws arrows on the UI board showing where each arrow key moves the focus (the same answer the game gives).",
+                              "UI 板の上に、上下左右キーでフォーカスが移る先を矢印で描きます (ゲームの実際の移り先と同じ答え)。")
+MYE_STR(SceneView_UiRectDriven,"Driven by the layout",  "レイアウトが決めています")
 MYE_STR(SceneView_Lit,        "Lit",        "陰影あり")
 MYE_STR(SceneView_Unlit,      "Unlit",      "陰影なし")
 MYE_STR(SceneView_Wire,       "Wire",       "ワイヤー")
@@ -1305,6 +1330,7 @@ MYE_STR(Create_UISlider,      "Slider",            "スライダー")
 MYE_STR(Create_UIScrollbar,   "Scrollbar",         "スクロールバー")
 MYE_STR(Create_UIScrollView,  "Scroll View",       "スクロールビュー")
 MYE_STR(Create_UIDropdown,    "Dropdown",          "ドロップダウン")
+MYE_STR(Create_UIInputField,  "Input Field",       "入力欄 (Input Field)")
 
 // ---- 統計ウィンドウ / 未保存確認 (M47b) ----
 MYE_STR(Stats_Fps,            "FPS: %.1f (%.3f ms)",        "FPS: %.1f (%.3f ms)")
@@ -2026,6 +2052,49 @@ MYE_STR(Insp_PhysMatNote,     "Applied when assigned to a collider.",
 MYE_STR(Insp_PmOvFriction,    "Override Friction",   "摩擦を上書き")
 // M75a: RectTransform の解決済み矩形 (基準キャンバス上、キャンバス単位)。読み取り専用
 MYE_STR(Insp_UIResolvedRect,  "Rect: x %.1f  y %.1f  w %.1f  h %.1f", "矩形: x %.1f  y %.1f  w %.1f  h %.1f")
+// M111d: アンカープリセットの修飾キーの説明と Set Native Size
+MYE_STR(Insp_PresetHintShift,     "Shift: Also set pivot",    "Shift: ピボットも設定")
+MYE_STR(Insp_PresetHintAlt,       "Alt: Also set position",   "Alt: 位置も設定")
+MYE_STR(Insp_NativeSize,          "Set Native Size",          "ネイティブサイズ")
+MYE_STR(Insp_NativeSizeNoTexture, "No texture to take the size from", "サイズを取る画像がありません")
+MYE_STR(Insp_NativeSizePending,   "The texture is still loading",     "画像を読み込み中です")
+MYE_STR(Insp_NativeSizeDriven,    "The size is set by the layout",    "サイズはレイアウトが決めています")
+MYE_STR(Insp_UiNavVisualize,      "Visualize navigation",     "ナビゲーションを表示")
+MYE_STR(Insp_UiNavVisualizeTip,   "Draws an arrow in the Scene view from every focusable UI element to where each arrow key moves the focus. Same switch as the Scene view's Nav toggle.",
+                                  "上下左右キーでフォーカスが移る先を、フォーカスできる全 UI 要素からシーンビューに矢印で描きます。シーンビューの Nav と同じ切り替えです。")
+// M111n: UIEvents (UI のイベント配線) の Inspector
+MYE_STR(Insp_UIEventsHint,        "Sends a message to the target's script (OnMessage) when this element is clicked, changed or submitted.",
+                                  "この要素がクリックされた・値が変わった・確定されたときに、呼び先のスクリプトへメッセージ (OnMessage) を送ります。")
+MYE_STR(Insp_UIEventsEvent,       "Event",                      "イベント")
+MYE_STR(Insp_UIEventsTarget,      "Target",                     "呼び先")
+MYE_STR(Insp_UIEventsTargetSelf,  "(this element)",             "(この要素自身)")
+MYE_STR(Insp_UIEventsMessage,     "Message",                    "メッセージ名")
+MYE_STR(Insp_UIEventsValue,       "Value",                      "引数")
+MYE_STR(Insp_UIEventsPick,        "Pick one of the messages the target's scripts declare with UI_MESSAGES",
+                                  "呼び先のスクリプトが UI_MESSAGES で宣言したメッセージから選びます")
+MYE_STR(Insp_UIEventsNoDeclared,  "(no UI_MESSAGES declared on the target)",
+                                  "(呼び先に UI_MESSAGES の宣言が無い)")
+MYE_STR(Insp_UIEventsAdd,         "Add event",                  "イベントを追加")
+MYE_STR(Insp_UIEventsMax,         "An element has at most 4 events",
+                                  "1 つの要素に付けられるイベントは 4 件までです")
+MYE_STR(Insp_UIEventsRemove,      "Remove this event",          "このイベントを外す")
+MYE_STR(Insp_UIEventsMulti,       "Select a single element to edit its events",
+                                  "イベントを編集するには要素を 1 つだけ選んでください")
+MYE_STR(Insp_UIEventsWarnEmptyMessage, "The message name is empty, so this event does nothing",
+                                  "メッセージ名が空なので、このイベントは何もしません")
+MYE_STR(Insp_UIEventsWarnNoReceiver, "The target has no script with OnMessage, so nothing receives the message",
+                                  "呼び先に OnMessage を持つスクリプトが無いので、メッセージは誰にも届きません")
+MYE_STR(Insp_UIEventsWarnUndeclared, "'%s' is not declared with UI_MESSAGES in the target's scripts (it is still delivered to OnMessage)",
+                                  "'%s' は呼び先のスクリプトの UI_MESSAGES に宣言がありません (OnMessage には届きます)")
+MYE_STR(Insp_UIEventsWarnNoValueWidget, "This element has no Toggle / Slider / Scrollbar / Scroll Rect / Dropdown / Input Field, so OnValueChanged never fires",
+                                  "この要素には Toggle / Slider / Scrollbar / Scroll Rect / Dropdown / Input Field が無いので、OnValueChanged は起きません")
+MYE_STR(Insp_UIEventsWarnNoInputField, "This element has no Input Field, so OnSubmit / OnEndEdit never fire",
+                                  "この要素には Input Field が無いので、OnSubmit / OnEndEdit は起きません")
+// M111 review-1: 文字のフォントが 0 のときのずれの注意 (UIInputField)
+MYE_STR(Insp_InputFieldFontWarn,  "The text uses the default font",
+                                  "文字が既定フォントです")
+MYE_STR(Insp_InputFieldFontWarnTip, "The default font has no metrics table here, so mouse clicks will not line up with the glyphs. Assign a font asset to the Text and Placeholder UITextStyle.",
+                                  "既定フォントに文字幅の表が無いので、マウスのクリック位置が字とずれます。Text と Placeholder の UITextStyle にフォントアセットを指定してください。")
 // M75e: 自動レイアウトに上書きされている RectTransform の欄
 MYE_STR(Insp_UIDrivenGroupPos,    "Position is set by the parent Layout Group",
                                   "位置は親の Layout Group が決めています")
@@ -4077,3 +4146,4 @@ MYE_STR(Look_AppliedLabel, "Applied", "適用中")
 MYE_STR(Look_ShowInScene, "Show look", "ルックを表示")
 MYE_STR(Look_ShowInSceneAlso, "Also show in Scene view", "Scene ビューにも出す")
 MYE_STR(Look_ShowInSceneTip, "Shows the look target camera's post effects and surface overrides in this view too. With distortion-type post effects, click positions can drift from what you see.", "ルック対象カメラのポストと表面の上書きをこのビューにも出します。歪み系のポストではクリック位置と見た目がずれることがあります。")
+MYE_STR(Type_Font, "Font", "フォント")

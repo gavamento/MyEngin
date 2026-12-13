@@ -182,6 +182,7 @@
     <ClCompile Include="..\src\Editor\Update\UpdateWindow.cpp" />
     <ClCompile Include="..\src\Editor\Update\UpdateWindowSelfTest.cpp" />
     <ClCompile Include="..\src\Editor\Widgets\CreateMenu.cpp" />
+    <ClCompile Include="..\src\Editor\Widgets\CreateMenuSelfTest.cpp" />
     <ClCompile Include="..\src\Editor\Widgets\CurveEditorWidget.cpp" />
     <ClCompile Include="..\src\Editor\Widgets\DiffView.cpp" />
     <ClCompile Include="..\src\Editor\Widgets\EditorComponentCatalog.cpp" />
@@ -240,6 +241,9 @@
     <ClCompile Include="..\src\Editor\Windows\Scene\Shape2DEditor.cpp" />
     <ClCompile Include="..\src\Editor\Windows\Scene\SpriteShapeEditor.cpp" />
     <ClCompile Include="..\src\Editor\Windows\Scene\TileAssetInspector.cpp" />
+    <ClCompile Include="..\src\Editor\Windows\Scene\UiNavVisualizer.cpp" />
+    <ClCompile Include="..\src\Editor\Windows\Scene\UiRectTool.cpp" />
+    <ClCompile Include="..\src\Editor\Windows\Scene\UiRectToolGeometry.cpp" />
     <ClCompile Include="..\src\Editor\Windows\Sprite\SpriteEditModel.cpp" />
     <ClCompile Include="..\src\Editor\Windows\Sprite\SpriteEditorWindow.cpp" />
     <ClCompile Include="..\src\Editor\Windows\Tilemap\TileAssetEditUi.cpp" />
@@ -383,6 +387,7 @@
     <ClInclude Include="..\src\Editor\Update\UpdateWindow.h" />
     <ClInclude Include="..\src\Editor\Update\UpdateWindowSelfTest.h" />
     <ClInclude Include="..\src\Editor\Widgets\CreateMenu.h" />
+    <ClInclude Include="..\src\Editor\Widgets\CreateMenuSelfTest.h" />
     <ClInclude Include="..\src\Editor\Widgets\CurveEditorWidget.h" />
     <ClInclude Include="..\src\Editor\Widgets\DiffView.h" />
     <ClInclude Include="..\src\Editor\Widgets\EditorComponentCatalog.h" />
@@ -437,6 +442,9 @@
     <ClInclude Include="..\src\Editor\Windows\Scene\Shape2DEditor.h" />
     <ClInclude Include="..\src\Editor\Windows\Scene\SpriteShapeEditor.h" />
     <ClInclude Include="..\src\Editor\Windows\Scene\TileAssetInspector.h" />
+    <ClInclude Include="..\src\Editor\Windows\Scene\UiNavVisualizer.h" />
+    <ClInclude Include="..\src\Editor\Windows\Scene\UiRectTool.h" />
+    <ClInclude Include="..\src\Editor\Windows\Scene\UiRectToolGeometry.h" />
     <ClInclude Include="..\src\Editor\Windows\Sprite\SpriteEditModel.h" />
     <ClInclude Include="..\src\Editor\Windows\Sprite\SpriteEditorWindow.h" />
     <ClInclude Include="..\src\Editor\Windows\Tilemap\TileAssetEditUi.h" />

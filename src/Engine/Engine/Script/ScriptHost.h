@@ -119,6 +119,12 @@ public:
 
     // この ECS コンポーネント型が C++ スクリプト (GameLogic.dll の REGISTER_SCRIPT) か。インスペクターの Compute 欄の出し分け用
     bool IsScriptComponent(ComponentTypeId type) const;
+    // UI イベント配線 (M111n) の Inspector / WARN 用。この型が OnMessage を持つか (スクリプト型でなければ false)
+    bool HasMessageHandler(ComponentTypeId type) const;
+    // e が OnMessage を持つ C++ スクリプトを 1 つでも持つか。TickRunner の「受け手が無い」WARN の判定 (読むだけ)
+    bool EntityHasMessageHandler(EntityID e) const;
+    // この型が UI_MESSAGES で宣言した名前 (宣言順)。スクリプト型でなければ null、宣言が無ければ空
+    const std::vector<std::string>* MessageNames(ComponentTypeId type) const;
 
     // 毎 tick、フェーズ 3/5 で呼ぶ (Play 中のみ)
     // v31 (M94h): 手触りの出力倍率 (出力レーン) の書き先。起動時に 1 回 (null = SetFeelOutputScale が no-op)
@@ -158,6 +164,8 @@ private:
         void (*onCollisionExit)(void*, MyeUpdateContext*, MyeEntityId) = nullptr;
         void (*onBreak)(void*, MyeUpdateContext*, MyeEntityId, MyeVec3, float) = nullptr;
         void (*onMessage)(void*, MyeUpdateContext*, MyeEntityId, uint64_t, int32_t) = nullptr; // v33 (M93e)
+        // v38 (M111n): UI_MESSAGES の宣言名 (文字列は DLL 解放後も有効なようにコピー)。Inspector の候補だけに使う
+        std::vector<std::string> messageNames;
     };
 
     enum class Phase { StartAndUpdate, LateUpdate };

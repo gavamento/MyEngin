@@ -88,6 +88,7 @@ void PickingPass::Shutdown()
 {
     target_.Release();
     staging_.Reset();
+    depthStaging_.Reset();
     perFrameCB_.Reset();
     perObjectCB_.Reset();
     rasterizer_.Reset();
@@ -98,8 +99,12 @@ void PickingPass::Shutdown()
 
 EntityID PickingPass::Pick(GraphicsDevice& device, World& world, ShaderManager& shaders,
                            RenderResources& resources, const XMFLOAT4X4& view,
-                           const XMFLOAT4X4& proj, int width, int height, int px, int py)
+                           const XMFLOAT4X4& proj, int width, int height, int px, int py,
+                           float* outDepth)
 {
+    if (outDepth != nullptr) {
+        *outDepth = 1.0f;
+    }
     if (!ready_ || width <= 0 || height <= 0) {
         return kNullEntity;
     }
@@ -203,6 +208,38 @@ EntityID PickingPass::Pick(GraphicsDevice& device, World& world, ShaderManager& 
     if (SUCCEEDED(dc->Map(staging_.Get(), 0, D3D11_MAP_READ, 0, &mapped))) {
         hitId = *reinterpret_cast<const uint32_t*>(mapped.pData);
         dc->Unmap(staging_.Get(), 0);
+    }
+    // 深度 (D24S8) の 1 画素。ID を引けたときだけ読む (呼び出し側は板との手前比較に使う)。
+    // 深度ステンシルは範囲コピーできない (D3D11 の CopySubresourceRegion は深度に box を許さない) ので、
+    // 全体を staging へ複製して 1 画素を読む。クリック時のみなので stall と帯域は許容
+    if (outDepth != nullptr && hitId != 0 && hitId <= idMap_.size()) {
+        ComPtr<ID3D11Resource> depthRes;
+        target_.DepthSRV()->GetResource(depthRes.GetAddressOf());
+        if (!depthStaging_ || depthStagingW_ != width || depthStagingH_ != height) {
+            depthStaging_.Reset();
+            D3D11_TEXTURE2D_DESC dd = {};
+            dd.Width = static_cast<UINT>(width);
+            dd.Height = static_cast<UINT>(height);
+            dd.MipLevels = 1;
+            dd.ArraySize = 1;
+            dd.Format = DXGI_FORMAT_R24G8_TYPELESS;
+            dd.SampleDesc = { 1, 0 };
+            dd.Usage = D3D11_USAGE_STAGING;
+            dd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            if (SUCCEEDED(dev->CreateTexture2D(&dd, nullptr, depthStaging_.GetAddressOf()))) {
+                depthStagingW_ = width;
+                depthStagingH_ = height;
+            }
+        }
+        if (depthStaging_ && depthRes) {
+            dc->CopyResource(depthStaging_.Get(), depthRes.Get());
+            if (SUCCEEDED(dc->Map(depthStaging_.Get(), 0, D3D11_MAP_READ, 0, &mapped))) {
+                const uint8_t* row = static_cast<const uint8_t*>(mapped.pData) + static_cast<size_t>(py) * mapped.RowPitch;
+                const uint32_t raw = reinterpret_cast<const uint32_t*>(row)[px];
+                *outDepth = static_cast<float>(raw & 0x00FFFFFFu) / 16777215.0f; // 下位 24 bit = 深度
+                dc->Unmap(depthStaging_.Get(), 0);
+            }
+        }
     }
     device.PumpDebugMessages();
 

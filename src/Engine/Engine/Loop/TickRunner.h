@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <set>
 #include <string>
 #include <vector>
 #include <iosfwd> // M93e: TickServices::debugDrawLog (std::ofstream の前方宣言)
@@ -135,6 +136,9 @@ struct TickServices {
     // capacity を使い回す)。両方非 null のときだけ配る
     std::vector<ScriptMessage>* messageQueue = nullptr;
     std::vector<ScriptMessage>* messageBatch = nullptr;
+    // M111n: 「呼び先が無い / 受け手が無い」の WARN を出した UIEvents の要素 (index << 32 | generation)。1 要素 1 回にするための
+    // 記憶で、sim の状態ではない (ログだけに効く)。null = WARN しない (ヘッドレス)
+    std::set<uint64_t>* uiEventWarned = nullptr;
 
     // 出力レーン (ハッシュ後にしか触らない)
     AudioSystem* audioSystem = nullptr;

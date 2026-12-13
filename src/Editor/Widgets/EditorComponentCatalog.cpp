@@ -98,6 +98,7 @@ const std::unordered_map<std::string, ComponentUiInfo>& Table()
         { "RectTransform", { ICON_FA_VECTOR_SQUARE, "UI", "矩形トランスフォーム" } }, // M75a
         { "UICanvas", { ICON_FA_DESKTOP, "UI", "キャンバス" } }, // M75c
         { "UILayoutGroup", { ICON_FA_TABLE_COLUMNS, "UI", "レイアウトグループ" } }, // M75e
+        { "UITextStyle", { ICON_FA_FONT, "UI", "文字の書式" } }, // M111g
         { "UILayoutElement", { ICON_FA_RULER_COMBINED, "UI", "レイアウト要素" } }, // M75e
         { "UIContentSizeFitter", { ICON_FA_COMPRESS, "UI", "コンテンツサイズフィッター" } }, // M75e
         { "UISelectable", { ICON_FA_HAND_POINTER, "UI", "選択可能 (Selectable)" } }, // M75f
@@ -108,6 +109,8 @@ const std::unordered_map<std::string, ComponentUiInfo>& Table()
         { "UIScrollRect", { ICON_FA_SCROLL, "UI", "スクロールレクト" } }, // M75g
         { "UIDropdown", { ICON_FA_SQUARE_CARET_DOWN, "UI", "ドロップダウン" } }, // M75g
         { "UIDropdownItem", { ICON_FA_LIST_UL, "UI", "ドロップダウンの項目" } }, // M75g
+        { "UIInputField", { ICON_FA_I_CURSOR, "UI", "入力欄" } }, // M111k
+        { "UIEvents", { ICON_FA_LINK, "UI", "イベント配線" } }, // M111n
         // M82b: ナビメッシュ。ベイクした歩行面を持つ Surface (Agent / Obstacle 等は M82c 以降)
         { "NavMeshSurface", { ICON_FA_ROUTE, "Navigation", "ナビメッシュサーフェス" } },
         { "NavMeshAgent", { ICON_FA_PERSON_WALKING, "Navigation", "ナビメッシュエージェント" } }, // M82c

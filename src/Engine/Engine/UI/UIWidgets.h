@@ -1,7 +1,7 @@
 //====================================================================================
 //                          UIWidgets.h
 //  MyEngine/ 秋田蓮音                                                      09/13/2026
-//                                          UI ウィジェット（Selectable / Toggle / Slider / Scroll / Dropdown）の規則と値の更新
+//                                          UI ウィジェット（Selectable / Toggle / Slider / Scroll / Dropdown / InputField）の規則と値の更新
 //====================================================================================
 #pragma once
 // ゲーム内 UI のウィジェット (M75f、M75g)。Unity uGUI の Selectable / Toggle / ToggleGroup / Slider /
@@ -14,12 +14,13 @@
 //     M75g: 開いた Dropdown の Blocker (ApplyModalBlocker)・ドラッグの ScrollRect への引き渡し
 //     (DragScrollTarget)・一覧の項目へのホバーでのフォーカス・Cancel もここ
 //   - uiwidgets::Update (このファイル) … Toggle.isOn / Slider.value / Scrollbar.value / ScrollRect.position /
-//     Dropdown.value・expanded を書き、changed を立てる。
+//     Dropdown.value・expanded を書き、changed を立てる。M111k: InputField の編集 (uiinput::Update) もここから呼ぶ。
 //     ★simulateScripts の tick だけ TickRunner が呼ぶ (編集中のクリックでシーンが Undo の外で書き換わらない)
 //   - uilayout::Resolve … Slider の fill / handle・Scrollbar のつまみのアンカー、ScrollRect の中身の位置、
 //     Dropdown の一覧の高さを WidgetDrivenTransform から導く (Layout Group と同じく子の RectTransform には書かない)
 //   - UIRenderer … CollectVisualOverrides で Selectable の色 / 画像、Toggle のチェックマーク、Dropdown の表題と
-//     項目の文字・チェックマークの表示。IsUiHidden / UiOrderBump で閉じた一覧を飛ばし、開いた一覧を手前に描く
+//     項目の文字・チェックマークの表示。IsUiHidden / UiOrderBump で閉じた一覧を飛ばし、開いた一覧を手前に描く。
+//     M111k: InputField の文字 (パスワードは '*') とプレースホルダの出し分けも上書きで渡す (編集規則は UIInputField.h)
 //
 // ★sim レーン (Evaluate / Update / Resolve) から呼ばれる関数は scalar の四則演算と floor / fmod
 //   (と uilayout::DetPow) だけで組む。unordered も使わない (規則 7)。描画用の CollectVisualOverrides だけは
@@ -132,7 +133,7 @@ inline constexpr int kScrollUnrestricted = 0;
 inline constexpr int kScrollElastic = 1;
 inline constexpr int kScrollClamped = 2;
 // 押した要素からドラッグを引き取る ScrollRect (Unity の pointerDrag の探し方: 押した所から祖先へ辿って最初の
-// ScrollRect)。押したのが Slider / Scrollbar なら自分でドラッグするので無し。開いた Dropdown の一覧の外も無し
+// ScrollRect)。押したのが Slider / Scrollbar / InputField なら自分でドラッグするので無し。開いた Dropdown の一覧の外も無し
 EntityID DragScrollTarget(World& world, EntityID pressed);
 // ホイールを受ける ScrollRect (ホバー中の要素から祖先へ辿って最初の ScrollRect。開いた Dropdown の一覧の外は無し)
 EntityID WheelScrollTarget(World& world, EntityID hovered);
@@ -173,8 +174,20 @@ bool IsDropdownItemRoot(World& world, EntityID e);
 //     Elastic / 慣性 → スクロールバーへ書き戻し。Unity の OnScroll / OnDrag / LateUpdate を固定 tick で)
 // 値が変わったウィジェットを state.changed に立てる (1 tick に 1 つ = 操作されたもの。ToggleGroup が
 // 巻き添えで off にした Toggle は立てない。ScrollRect は他に何も立っていない tick だけ立てる)
-void Update(World& world, const InputSnapshot& in, const uiinteract::TickEvents& events,
+// events は M111k から非 const: InputField が submitted / endEdited を書き、Escape を受けたら cancel を落とす
+void Update(World& world, const InputSnapshot& in, uiinteract::TickEvents& events,
             UIInteractionState& state);
+
+// e の矩形の中でのポインタ位置 (M111l。InputField のマウス → キャレットの換算)。単位は e の属するキャンバス、
+// 原点は矩形の左上、回転 / スケールは外す。e が解けない (非表示・カメラ背面) ときは false
+struct PointerInRect {
+    float x = 0.0f;
+    float y = 0.0f;
+    float w = 0.0f;     // 矩形の寸法
+    float h = 0.0f;
+    float scale = 1.0f; // 距離スケール (ワールド追従の UI)。文字の倍率に掛ける
+};
+bool PointerInElement(World& world, const InputSnapshot& in, EntityID e, PointerInRect& out);
 
 // ---- 描画 (UIRenderer) ----
 inline constexpr uint32_t kVisTint = 1u << 0;              // color に tint を掛ける
@@ -182,17 +195,21 @@ inline constexpr uint32_t kVisSprite = 1u << 1;            // texture を sprite
 inline constexpr uint32_t kVisHidden = 1u << 2;            // 描かない (off の Toggle の graphic)
 inline constexpr uint32_t kVisNoLegacyHighlight = 1u << 3; // ボタンのハードコードのハイライトを当てない
 inline constexpr uint32_t kVisText = 1u << 4; // M75g: 文字を text に差し替える (Dropdown の表題と項目)
+// M111k: InputField の文字の要素。text は表示用の文字列 (uiinput::BuildDisplayText)、inputOwner が持ち主。
+// 描画はキャレット・選択・スクロール・クリップをこの持ち主の状態から足す
+inline constexpr uint32_t kVisInputText = 1u << 5;
 struct VisualOverride {
     EntityID e;
     uint32_t flags = 0;
     DirectX::XMFLOAT4 tint = { 1.0f, 1.0f, 1.0f, 1.0f };
     AssetID sprite = {};
     std::string text;
+    EntityID inputOwner = kNullEntity; // kVisInputText の持ち主 (UIInputField を持つ根)
 };
 // Active な Selectable / Toggle / Dropdown から描画の上書きを集める。ウィジェットの無いシーンでは空
 void CollectVisualOverrides(World& world, const UIInteractionState* ui,
                             std::vector<VisualOverride>& out);
-// e に掛かる上書きを合成する (flags は OR、tint は積、sprite と text は後勝ち)
+// e に掛かる上書きを合成する (flags は OR、tint は積、sprite と text と inputOwner は後勝ち)
 VisualOverride MergedOverrideFor(const std::vector<VisualOverride>& overrides, EntityID e);
 
 } // namespace uiwidgets

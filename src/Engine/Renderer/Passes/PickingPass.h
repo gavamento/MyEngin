@@ -26,16 +26,21 @@ public:
     bool IsReady() const { return ready_; }
 
     // world の MeshRenderer を ID 付きで描画し、(px,py) の EntityID を返す (無ければ kNullEntity)。
-    // view/proj は SceneView と同じ (未転置)。width/height は描画解像度、px/py は左上原点ピクセル
+    // view/proj は SceneView と同じ (未転置)。width/height は描画解像度、px/py は左上原点ピクセル。
+    // outDepth (null 可) = ヒットした画素の NDC 深度 [0,1] (ヒット無しは 1)。UI 板との手前比較 (M111) に使う
     EntityID Pick(GraphicsDevice& device, World& world, ShaderManager& shaders,
                   RenderResources& resources, const DirectX::XMFLOAT4X4& view,
-                  const DirectX::XMFLOAT4X4& proj, int width, int height, int px, int py);
+                  const DirectX::XMFLOAT4X4& proj, int width, int height, int px, int py,
+                  float* outDepth = nullptr);
 
 private:
     bool ready_ = false;
     AssetID shader_ = {};
     RenderTexture target_; // R32_UINT + depth
     Microsoft::WRL::ComPtr<ID3D11Texture2D> staging_;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> depthStaging_; // 深度の読み戻し用 (target_ と同じ寸法)
+    int depthStagingW_ = 0;
+    int depthStagingH_ = 0;
     Microsoft::WRL::ComPtr<ID3D11Buffer> perFrameCB_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> perObjectCB_;
     Microsoft::WRL::ComPtr<ID3D11RasterizerState> rasterizer_;

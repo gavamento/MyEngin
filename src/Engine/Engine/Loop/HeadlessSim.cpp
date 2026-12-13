@@ -183,6 +183,7 @@ struct HeadlessSim::Impl : IEngineApp {
     SimRefs simRefs;
     ReplayPlayer player;
     TickServices tickServices;
+    std::set<uint64_t> uiEventWarned; // setup.warnUiEvents のときだけ tickServices から参照する
     bool lastTickSimulated = false;
     int exitCode = 0;
 
@@ -191,7 +192,8 @@ struct HeadlessSim::Impl : IEngineApp {
     {
         scenePath = PrepareStartScene(c, sceneOptions);
     }
-    void OnTick(EngineContext& c) override { c.simulateScripts = true; }
+    bool simulate = true; // SetSimulateScripts: false = エディタの編集中 (Play していない tick) を再現する
+    void OnTick(EngineContext& c) override { c.simulateScripts = simulate; }
 
     void BuildTickServices(int netRole);
 };
@@ -436,6 +438,9 @@ bool HeadlessSim::Init(const HeadlessSimSetup& setup)
     m.simRefs.audioHandleSeq = &m.audioHandleSeq;
     m.simRefs.tickIndex = &ctx.tickIndex;
     m.BuildTickServices(setup.systemInput ? static_cast<int>(NetRole::Server) : 0);
+    if (setup.warnUiEvents) {
+        m.tickServices.uiEventWarned = &m.uiEventWarned;
+    }
     m.initialized = true; // 以降の失敗でも破棄時に外すべき注入が入っている
 
     // ---- 起動シーン ----
@@ -566,6 +571,8 @@ const std::wstring& HeadlessSim::SaveDir() const { return impl_->saveDir; }
 const NetRuntimeInfo& HeadlessSim::NetInfo() const { return impl_->netInfo; }
 compute::ComputeService& HeadlessSim::Compute() { return impl_->computeService; }
 ManagedHost& HeadlessSim::Managed() { return impl_->managedHost; }
+
+void HeadlessSim::SetSimulateScripts(bool simulate) { impl_->simulate = simulate; }
 
 bool HeadlessSim::ReloadGameLogic()
 {

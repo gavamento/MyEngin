@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <optional>
+#include <set>
 
 #include "Engine/Core/Asset/AssetGuidResolver.h" // v8 PlayMusic の生クリップ経路 (GUID → 実パス)
 #include "Engine/Engine/Scene/SortingLayers.h" // M94: 2D のソート層の表
@@ -21,6 +23,7 @@
 #include "Engine/Engine/Asset/CookedCache.h"
 #include "Engine/Engine/Asset/AssetDatabase.h"
 #include "Engine/Engine/Physics/Rigid/CollisionSystem.h"
+#include "Engine/Engine/UI/UIInputField.h" // M111l: 文字入力の信号 (AnyEditing)
 #include "Engine/Engine/Demo/DemoContent.h" // M75f: --ui-demo-input の台本 (UiDemoScriptInput)
 #include "Engine/Engine/App/DisplaySettings.h" // v19: 表示モードの保存と起動時のモード
 #include "Engine/Engine/HotReload/DllReloader.h"
@@ -98,6 +101,7 @@
 #include "Engine/Engine/Scene/TransformSystem.h"
 #include "Engine/Engine/UI/UILayout.h" // ワールド追従 UI の射影コンテキスト
 #include "Engine/Engine/UI/UIProjectSettings.h" // M75c: 既定キャンバスの基準解像度
+#include "Engine/Engine/UI/UIFontLibrary.h"     // M111g: フォントアセットの fingerprint
 #include "Engine/Engine/UI/UITextMetrics.h"     // M75d: フォント計測表
 #include "Engine/Engine/UI/UIRenderer.h"
 #include "Engine/Engine/Vfx/VfxRenderer.h"
@@ -290,6 +294,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     std::vector<EffectSpawnRequest> effectQueue; // PlayEffect の spawn 要求 (tick 末に消費、M32f)
     std::vector<ScriptMessage> messageQueue; // SendScriptMessage の積み先 (同じ tick の配達点で drain、v30 M93e)
     std::vector<ScriptMessage> messageBatch; // 配達の作業領域 (queue と swap)
+    std::set<uint64_t> uiEventWarned;        // M111n: WARN 済みの UIEvents の要素 (ログだけに効く)
     std::vector<DebugLineCmd> debugLines; // DebugDrawLine (v7)。tick 頭クリア → 描画で消費
     // M93e (dogfooding #11): --debug-draw-log の書き先。開けなければ WARN して無効 (sim には無関係)
     std::ofstream debugDrawLog;
@@ -831,7 +836,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             // (M75d。表なし = 0 同士は一致扱い)。照合は NetSession 側
             id.referenceW = uilayout::DefaultCanvasDesc().referenceW;
             id.referenceH = uilayout::DefaultCanvasDesc().referenceH;
-            id.fontMetricsHash = uitext::ActiveFontMetrics().Hash();
+            id.fontMetricsHash = uitext::NetFontFingerprint();
         }
         // 開始点のワールドハッシュ。tick 末にハッシュを撮るのと同じ点 (OnStart +
         // ApplyStructuralChanges の直後) で撮る
@@ -1055,6 +1060,7 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
     tickServices.effectQueue = &effectQueue;
     tickServices.messageQueue = &messageQueue; // v33 (M93e)
     tickServices.messageBatch = &messageBatch;
+    tickServices.uiEventWarned = &uiEventWarned;
     tickServices.debugLines = &debugLines;
     tickServices.debugDrawLog = debugDrawLog.is_open() ? &debugDrawLog : nullptr; // M93e
     tickServices.audioQueue = &audioQueue;
@@ -2090,11 +2096,41 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
         return true;
     };
 
+    bool uiEditingAtFrameEnd = false; // 前フレーム末の World に編集中の InputField があったか (Platform の文字入力の信号の元)
     while (running) {
         // ---- フェーズ 1: 時間更新 / 入力取得 ----
+        // M111l: 貼り付け (Ctrl+V) を文字キューへ積むかは、メッセージの処理 (PumpMessages) の中で決まる。
+        // 門は「前フレーム末に編集中の InputField がある」かつ「ゲームがキーボードを持つ」(エディタで ImGui の
+        // 文字入力欄が使っている間は持たない)。入力欄を使わないゲームの Ctrl+V は何も読まない
+        const bool gameOwnsKeyboard = app.GameOwnsKeyboard();
+        const bool gameTextInput = uiEditingAtFrameEnd && gameOwnsKeyboard;
+        input.SetTextInputActive(gameTextInput);
+        // M111m: IME もこの信号で受け持つ。変換中の文字は Input が持ち、描画専用 (sim・.rep には入らない)。
+        // IME を使うのは「編集中の InputField」か「エディタの ImGui の文字入力」だけ。どちらでもなければ入力コンテキストを
+        // 外す = IME が ON のままでも WASD は WM_KEYDOWN でそのまま届く
+        ImGuiSetGameOwnsIme(gameTextInput);
+        input.SetImeEnabled(window.Hwnd(), uiEditingAtFrameEnd || !gameOwnsKeyboard);
+        {
+            // 前フレームの描画が見たキャレット (変換中は未確定の範囲) = 候補窓の位置。RT の px → ウィンドウのクライアント px。
+            // エディタでは GameView の画像の矩形へ、Runtime ではバックバッファ = クライアント全体
+            const UIRenderer::ImeAnchor anchor = uiRenderer.TakeImeAnchor();
+            InputRect area;
+            const bool hasArea = app.GameMouseArea(area);
+            if (gameTextInput && anchor.valid && anchor.rtW > 0 && anchor.rtH > 0 && (!hasArea || (area.w > 0 && area.h > 0))) {
+                const float sx = hasArea ? static_cast<float>(area.w) / static_cast<float>(anchor.rtW) : 1.0f;
+                const float sy = hasArea ? static_cast<float>(area.h) / static_cast<float>(anchor.rtH) : 1.0f;
+                InputRect px;
+                px.x = (hasArea ? area.x : 0) + static_cast<int32_t>(std::lround(anchor.x * sx));
+                px.y = (hasArea ? area.y : 0) + static_cast<int32_t>(std::lround(anchor.y * sy));
+                px.w = static_cast<int32_t>(std::lround(anchor.w * sx));
+                px.h = static_cast<int32_t>(std::lround(anchor.h * sy));
+                input.SetImeAnchor(window.Hwnd(), px);
+            }
+        }
         if (!window.PumpMessages()) {
             break;
         }
+        uiRenderer.SetImeComposition(input.ImeCompositionUtf8(), input.ImeCompositionCursor());
         if (deviceLost) {
             // ---- 復旧 (Lost → Recovering → Running / Fatal) ----
             // 復旧に失敗 / 打ち切りなら以降 D3D を呼ばずに致命停止する
@@ -2181,6 +2217,15 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                 }
             }
             liveCharsPending = ctx.inputs[0].charCount;
+            // ---- エディタの ImGui の文字入力欄が使っている間は、ゲームへキーと文字を渡さない (M111q) ----
+            // Unity で Game ビューにフォーカスが無いときと同じ。渡すと Inspector に打った文字がゲームの InputField にも
+            // 入り、WASD で自機も動く。★上の Mask と同じく .rep の記録より前。文字は捨てる: liveCharsPending は
+            // 捨てる前の数なので、tick が回ればキューから消える (残すと ImGui を離れた後でゲームへ流れ込む)
+            if (!gameOwnsKeyboard) {
+                for (uint32_t p = 0; p < captureLanes; ++p) {
+                    Input::MaskKeyboard(ctx.inputs[p]);
+                }
+            }
             if (deterministicShot) {
                 // ---- 撮影モードの決定化 (M68c / M70c) ----
                 // 生デバイス由来のマウスのデルタ・位置・ボタンを中立化する (キーボードは触らない)。
@@ -2571,6 +2616,17 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             if (ctx.requestExit) {
                 break;
             }
+        }
+        uiEditingAtFrameEnd = uiinput::AnyEditing(scene.GetWorld());
+        // ---- InputField のコピー / 切り取り (M111l): フレーム末にクリップボードへ書く ----
+        // sim (uiinput) が選択範囲の文字列を ctx.uiClipboardOut へ置いている (切り取りは削除より前の値)。
+        // 書くのは人が操作している実行だけ: 記録の検証・ネット・撮影では捨てる。ゲームがキーボードを持たない間
+        // (ImGui の文字入力欄の Ctrl+C) も書かない
+        if (!ctx.uiClipboardOut.empty()) {
+            if (!verifying && !netEnabled && !clientEnabled && !config.IsCaptureRun() && app.GameOwnsKeyboard()) {
+                Input::WriteClipboardText(window.Hwnd(), ctx.uiClipboardOut.c_str());
+            }
+            ctx.uiClipboardOut.clear();
         }
         // 回らなかったフレームのマウス量を次へ持ち越す (回ったフレームは 0 が残る)。
         // ★スクラブ中とフォーカス喪失中は捨てる — 再開した 1 tick で視点が飛ぶ
@@ -3251,12 +3307,37 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             const double tImGui = clock.Now();
 
             // ---- フェーズ 8: ImGui 描画 / Present ----
+            double lateRenderSec = 0.0;
             if (imguiEnabled) {
                 imgui.BeginFrame();
                 app.OnImGui(ctx);
+                // OnImGui で動かした物 (ギズモ等) を同じフレームのビューへ載せる。ワールド行列はフェーズ 6 と同じく
+                // LocalTransform の純関数なので、ここでもう一度回しても sim 状態は変わらない
+                if (app.WantsRenderViewsLate(ctx)) {
+                    const double tLate = clock.Now();
+                    prof::SetMemTag(prof::MemTag::Render);
+                    transformSystem.Update(scene.GetWorld());
+                    app.OnRenderViewsLate(ctx);
+                    // ビューの描画は自分の RT を結んだまま戻る。ImGui のバックエンドは出力先を結ばないので、
+                    // バックバッファへ戻さないと ImGui がビューの RT へ描かれ、画面が下地の色だけになる
+                    // (ビューの RT が RTV のままだと、ImGui::Image が読む SRV も D3D に外される)
+                    {
+                        ID3D11DeviceContext* dc = device.Context();
+                        dc->OMSetRenderTargets(1, &target.rtv, target.dsv);
+                        D3D11_VIEWPORT vp = {};
+                        vp.Width = static_cast<float>(target.width);
+                        vp.Height = static_cast<float>(target.height);
+                        vp.MaxDepth = 1.0f;
+                        dc->RSSetViewports(1, &vp);
+                    }
+                    prof::SetMemTag(prof::MemTag::EditorUi);
+                    lateRenderSec = clock.Now() - tLate;
+                }
                 imgui.EndFrame();
             }
-            timings.imguiMs = static_cast<float>((clock.Now() - tImGui) * 1000.0);
+            // 遅らせたビューの描画は描画の時間へ数える (ImGui の時間に混ぜない)
+            timings.renderMs += static_cast<float>(lateRenderSec * 1000.0);
+            timings.imguiMs = static_cast<float>((clock.Now() - tImGui - lateRenderSec) * 1000.0);
             prof::SetMemTag(prof::MemTag::General);
             if (!config.screenshotPath.empty()) {
                 if (config.screenshotEvery > 0) {

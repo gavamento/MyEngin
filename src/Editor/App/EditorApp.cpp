@@ -8,6 +8,8 @@
 #include <vector>
 
 #include <Windows.h>
+
+#include "Engine/Engine/UI/UIBoard.h" // M111d: プリセットが保つ矩形の基準 (板と同じキャンバス)
 #include <commdlg.h>
 #include <shellapi.h>
 
@@ -258,6 +260,9 @@ void EditorApp::OnStart(EngineContext& ctx)
     }
     if (openTimeline) {
         timeline_.open = true; // プローブの分岐レーンを --screenshot で撮れるように (M72c)
+    }
+    if (sceneViewUi) {
+        sceneView_.ShowUiBoardView(); // 2D・板全体・Scene タブ前面 (--ui-demo と併用して UI 板を撮る)
     }
     if (openAnimPreview) {
         animPreview_.open = true; // 選択は --anim-preview の NAME を selectName として上で済んでいる
@@ -588,6 +593,39 @@ bool EditorApp::GameMouseArea(InputRect& out)
     return true;
 }
 
+bool EditorApp::GameOwnsKeyboard()
+{
+    return ImGui::GetCurrentContext() == nullptr || !ImGui::GetIO().WantTextInput;
+}
+
+bool EditorApp::WantsRenderViewsLate(EngineContext& ctx)
+{
+    const Scene* const current = actorEdit_ ? &actorEdit_->scene : ctx.scene;
+    if (current != sceneViewPreparedScene_) {
+        // OnImGui でアセット編集の開始・終了があった: 準備したカメラ・板は別のシーンのもの。
+        // このフレームは描かず、前の絵のまま 1 フレーム待つ (次の OnRenderViews で準備し直す)
+        sceneView_.CancelLateRender();
+        return false;
+    }
+    return sceneView_.WantsLateRender();
+}
+
+void EditorApp::OnRenderViewsLate(EngineContext& ctx)
+{
+    // 本シーンの WorldMatrix は EngineLoop がこの直前に更新済み。ミニシーンはエンジンの tick に
+    // 載っていないので、OnRenderViews と同じく自前で更新する
+    if (actorEdit_) {
+        Scene* const mainScene = ctx.scene;
+        ctx.scene = &actorEdit_->scene;
+        actorEdit_->scene.GetWorld().ApplyStructuralChanges();
+        actorTransform_.Update(actorEdit_->scene.GetWorld());
+        sceneView_.RenderLate(ctx, selection_);
+        ctx.scene = mainScene;
+    } else {
+        sceneView_.RenderLate(ctx, selection_);
+    }
+}
+
 void EditorApp::OnRenderViews(EngineContext& ctx)
 {
     // 水面プレビュー: Edit 中かつオンの間だけ、描画専用の経過秒を進める。Play 中・オフでは 0 に戻す
@@ -599,6 +637,19 @@ void EditorApp::OnRenderViews(EngineContext& ctx)
             ctx.renderSystem->waterPreviewSeconds = 0.0f;
         }
     }
+    {
+        // M111: シーンビューの UI 板。キャンバスの縦横比は GameView が最後に描いた RT に合わせる
+        // (このフレームの GameView はこの後に描くので 1 フレーム遅れる)
+        SceneViewWindow::UiBoardInput boardIn;
+        boardIn.show = settings_.sceneViewShowUi;
+        boardIn.worldCtx = gameView_.LastUiWorldContext();
+        gameView_.LastRenderSize(boardIn.gameW, boardIn.gameH);
+        sceneView_.SetUiBoardInput(boardIn);
+        const uilayout::CanvasInfo boardCanvas = uiboard::BoardCanvas(boardIn.gameW, boardIn.gameH);
+        inspector_.SetAuthoringCanvas(boardCanvas.w, boardCanvas.h);
+        inspector_.SetEditorSettings(&settings_);
+        gameView_.SetEditorSettings(&settings_);
+    }
     if (actorEdit_) {
         // ミニシーン編集モード (M48k): SceneView だけアセットのミニシーンを描く。
         // **ミニシーンはエンジンの tick に載っていない** ので、WorldMatrix はここで自前に
@@ -609,8 +660,10 @@ void EditorApp::OnRenderViews(EngineContext& ctx)
         actorTransform_.Update(actorEdit_->scene.GetWorld());
         sceneView_.OnRenderViews(ctx, selection_); // selection_ は編集中アセット側 (中身を入替済み)
         ctx.scene = mainScene;
+        sceneViewPreparedScene_ = &actorEdit_->scene;
     } else {
         sceneView_.OnRenderViews(ctx, selection_);
+        sceneViewPreparedScene_ = ctx.scene;
     }
     gameView_.OnRenderViews(ctx); // GameView は常に本シーン (編集モードでも実行結果を見せる)
     preview_.OnRenderViews(ctx);  // アセットサムネイル生成 (D3D 描画はこのフェーズのみ)

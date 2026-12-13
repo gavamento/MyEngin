@@ -2734,6 +2734,101 @@ struct RenderGroupComponent {
     static inline ComponentTypeId sTypeId = kInvalidComponentType;
 };
 
+// ---- UI の文字の書式 (M111g、TypeId=103) ----
+// UIElement の kind 1 (テキスト) / kind 2 (ボタンのラベル) に足す。**持つ要素だけ**が新しい経路
+// (共通の組版 + SDF) を通り、持たない要素は従来の描画のまま 1 ビットも変わらない。
+// 既定値は「付けただけでは文字の位置・大きさが旧経路と同じ」(効果なし・字間行間 0・Auto Size なし・はみ出し)。
+// 描画専用データ (kComponentNoHash + kComponentUiAux)。ただしレイアウトの preferred を通じて
+// sim が読む (uitext::Measure) ので、UIElement と同じ「authored な NoHash 入力」のクラス。
+// 効かせる欄: 太字・字間・行間・縁取り・影 (M111h) / Auto Size・Overflow (M111i)。richText はリッチテキストの実装が効かせる
+struct UITextStyleComponent {
+    AssetID font = {};                                     // フォントアセット (.ttf/.ttc)。0 = 既定フォント
+    DirectX::XMFLOAT4 outlineColor = { 0.0f, 0.0f, 0.0f, 1.0f };
+    DirectX::XMFLOAT4 shadowColor = { 0.0f, 0.0f, 0.0f, 0.6f };
+    DirectX::XMFLOAT2 shadowOffset = { 1.5f, 1.5f };      // キャンバス単位、y 下向き
+    float characterSpacing = 0.0f;                         // 行高の 1/100 単位 (TMP の em/100 相当)
+    float lineSpacing = 0.0f;                              // 同
+    float outlineWidth = 1.0f;                             // キャンバス単位
+    float shadowSoftness = 0.3f;                           // 0..1
+    float fontScaleMin = 0.5f;                             // Auto Size の範囲 (UIElement.fontScale と同じ単位)
+    float fontScaleMax = 4.0f;
+    int32_t overflow = 0;                                  // 0 はみ出し / 1 切り詰め / 2 末尾「…」
+    bool bold = false;
+    bool outline = false;
+    bool shadow = false;
+    bool autoSize = false;
+    bool richText = true;                                  // 新しい型なので既存の文字には影響しない
+    uint8_t reserved[7] = {};                              // 暗黙の詰め物を作らない (SimSnapshot は列の生バイト)
+    static inline ComponentTypeId sTypeId = kInvalidComponentType;
+};
+
+// ---- InputField (M111k、TypeId=104) ----
+// Unity の InputField / TMP_InputField。押下かフォーカス中の Submit で編集が始まり、編集中は文字・Backspace・
+// Delete・矢印・Home・End を読む。Enter で確定、Escape で取り消し (restoreOnEscape なら originalText へ戻す)。
+// 文字は textGraphic の UIElement (kind 1) へ描画の上書きで描き (UIElement.text には書かない)、空ならプレースホルダを見せる。
+// ★**ハッシュ対象** — 入力した文字が sim の状態になる (UIElement は NoHash なので、ここを外すと入力が replay に出ない)。
+//   text / originalText は 256 バイト全部が畳まれるので、**どこで書いても終端より後ろを 0 にする**
+//   (uiinput::AssignText)。内容は最大 255 バイト (終端の 0 を必ず残す)
+// 表示専用の状態 (キャレットの点滅) も idleTicks として持つ = 描画が現在の tick を知らなくても、tick から決まる絵になる
+inline constexpr int kInputFieldTextBytes = 256;
+// contentType (Unity の InputField.ContentType の一部)
+inline constexpr int32_t kInputContentStandard = 0;
+inline constexpr int32_t kInputContentInteger = 1;
+inline constexpr int32_t kInputContentDecimal = 2;
+inline constexpr int32_t kInputContentAlphanumeric = 3;
+inline constexpr int32_t kInputContentPassword = 4;
+// lineType (Unity の InputField.LineType)
+inline constexpr int32_t kInputLineSingle = 0;
+inline constexpr int32_t kInputLineMultiSubmit = 1;  // 複数行 (折り返す)。Enter で確定
+inline constexpr int32_t kInputLineMultiNewline = 2; // 複数行 (折り返す)。Enter で改行
+struct UIInputFieldComponent {
+    char text[kInputFieldTextBytes] = {};
+    char originalText[kInputFieldTextBytes] = {}; // 編集開始時の text (Escape で戻す)
+    EntityID textGraphic = kNullEntity;           // 文字を描く UIElement (kind 1)
+    EntityID placeholder = kNullEntity;           // text が空の間だけ見せる UIElement
+    DirectX::XMFLOAT4 caretColor = { 0.19607843f, 0.19607843f, 0.19607843f, 1.0f };     // Unity の既定 (50, 50, 50)
+    DirectX::XMFLOAT4 selectionColor = { 0.65882355f, 0.80784315f, 1.0f, 0.7529412f }; // Unity の既定 (168, 206, 255, 192)
+    float caretWidth = 2.0f;                      // キャンバス単位
+    int32_t caret = 0;                            // コードポイント位置 (0..文字数)
+    int32_t selectionAnchor = 0;                  // 選択の反対側。caret と同じなら選択なし
+    int32_t characterLimit = 0;                   // コードポイント数の上限。0 = 無制限 (255 バイトの上限は常に効く)
+    int32_t contentType = kInputContentStandard;
+    int32_t lineType = kInputLineSingle;
+    // ---- ここから Inspector に出さない状態 (どれも sim が書く) ----
+    int32_t repeatKey = 0;   // キーリピート中の VK (0 = なし)
+    int32_t repeatTicks = 0; // repeatKey を押し続けた tick 数
+    int32_t idleTicks = 0;   // 最後の編集 / キャレット移動からの tick 数 (キャレットの点滅の位相)。点滅 2 周期で 0 へ戻る
+    bool editing = false;
+    bool readOnly = false;         // 編集と削除を受けない (キャレットと選択は動く)
+    bool restoreOnEscape = true;
+    uint8_t reserved = 0;          // 暗黙の詰め物を作らない (SimSnapshot は列の生バイト)
+    static inline ComponentTypeId sTypeId = kInvalidComponentType;
+};
+
+// ---- UI のイベント配線 (M111n、TypeId=105) ----
+// Unity の Button.onClick などに当たる。UI 要素の出来事 (クリック・値の変化・入力欄の確定・編集終了) を、
+// スクリプトメッセージ (SendScriptMessage と同じキュー) として target のスクリプトの OnMessage へ届ける。
+// 並びが配線の優先順で、1 要素 4 件まで。呼び先の宣言名は UI_MESSAGES (ScriptAPI.h) が Inspector の候補になる。
+// 描画・入力の authored データ (kComponentNoHash + kComponentUiAux)。発火の結果 (スクリプトが書く状態) はハッシュに載る。
+// message は 64 バイト全部を持つので、書くときは終端より後ろを 0 に保つ (Inspector / シーン読み込みが保つ)
+inline constexpr int kUIEventsMax = 4;
+inline constexpr int32_t kUIEventNone = 0;
+inline constexpr int32_t kUIEventClick = 1;        // OnClick: 要素を押して、その上で離した
+inline constexpr int32_t kUIEventValueChanged = 2; // OnValueChanged: Toggle / Slider / Scrollbar / ScrollRect / Dropdown / InputField の値が変わった
+inline constexpr int32_t kUIEventSubmit = 3;       // OnSubmit: InputField を Enter で確定した
+inline constexpr int32_t kUIEventEndEdit = 4;      // OnEndEdit: InputField の編集が終わった (確定・Escape・フォーカス移動)
+inline constexpr int32_t kUIEventKindCount = 5;    // 0..4 (Inspector のコンボの件数)
+struct UIEventsComponent {
+    struct Binding {
+        int32_t event = kUIEventNone;
+        int32_t value = 0;                // OnMessage の value (固定の整数引数)
+        EntityID target = kNullEntity;    // 呼び先。null = このコンポーネントを持つ要素自身
+        char message[64] = {};            // メッセージ名 (MyeNameHash の入力)。空の件は何もしない
+    };
+    Binding bindings[kUIEventsMax] = {};
+    static inline ComponentTypeId sTypeId = kInvalidComponentType;
+};
+
 class World;
 
 // エンティティが有効か。ActiveComponent が無ければ有効 / enabled==false なら無効。

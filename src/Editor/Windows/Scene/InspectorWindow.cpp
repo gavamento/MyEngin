@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "Editor/Asset/AssetOps.h"
+#include "Editor/App/EditorSettings.h"
 #include "Editor/Scene/CameraPilot.h"
 #include "Editor/Scene/ComponentClipboard.h"
 #include "Editor/Scene/ComponentDependencies.h"
@@ -61,6 +62,8 @@
 #include "Engine/Core/Localization/Localization.h"
 #include "Engine/Engine/UI/UILayout.h" // M75a: RectTransform の解決済み矩形の読み取り表示
 #include "Engine/Engine/UI/UILayoutGroup.h" // M75e: 自動レイアウトに上書きされている欄の表示
+#include "Engine/Engine/UI/UIRenderer.h"    // InputField のフォントの注意 (HasDefaultFace)
+#include "Engine/Engine/UI/UITextShape.h"   // InputFieldAdvanceMismatch
 #include "Engine/Core/Diagnostics/Log.h"
 #include "Engine/Core/Ecs/World.h"
 #include "Engine/Engine/Animation/Animation.h"
@@ -394,6 +397,23 @@ constexpr const char* kUISliderDirJa[] = { "左→右", "右→左", "下→上"
 // M75g: ScrollRect の動き方 (uiwidgets::kScroll* と同じ並び)
 constexpr const char* kUIScrollMovementLabels[] = { "Unrestricted", "Elastic", "Clamped" };
 constexpr const char* kUIScrollMovementJa[] = { "制限なし", "Elastic (端で戻る)", "Clamped (端で止まる)" };
+// M111g: UITextStyle.overflow (0 はみ出し / 1 切り詰め / 2 末尾「…」)
+constexpr const char* kUIOverflowLabels[] = { "Overflow", "Truncate", "Ellipsis" };
+constexpr const char* kUIOverflowJa[] = { "はみ出し", "切り詰め", "末尾「…」" };
+// M111k: InputField.contentType / lineType (Components.h の kInputContent* / kInputLine* と同じ並び)
+constexpr const char* kUIInputContentLabels[] = { "Standard", "Integer", "Decimal", "Alphanumeric", "Password" };
+constexpr const char* kUIInputContentJa[] = { "標準", "整数", "小数", "英数字", "パスワード" };
+constexpr const char* kUIInputLineLabels[] = { "Single Line", "Multi Line (Enter submits)", "Multi Line (Enter inserts a new line)" };
+constexpr const char* kUIInputLineJa[] = { "1 行", "複数行 (Enter で確定)", "複数行 (Enter で改行)" };
+static_assert(kInputContentPassword == 4 && std::size(kUIInputContentLabels) == 5 && std::size(kUIInputContentJa) == 5);
+static_assert(kInputLineMultiNewline == 2 && std::size(kUIInputLineLabels) == 3 && std::size(kUIInputLineJa) == 3);
+// M111n: UIEvents.event (Components.h の kUIEvent* と同じ並び)
+constexpr const char* kUIEventKindLabels[] = { "None", "OnClick", "OnValueChanged", "OnSubmit", "OnEndEdit" };
+constexpr const char* kUIEventKindJa[] = { "なし", "OnClick (クリック)", "OnValueChanged (値の変化)", "OnSubmit (確定)",
+                                           "OnEndEdit (編集終了)" };
+static_assert(kUIEventEndEdit == 4 && std::size(kUIEventKindLabels) == kUIEventKindCount
+              && std::size(kUIEventKindJa) == kUIEventKindCount);
+constexpr EnumFieldLabels kUIEventKinds = { "UIEvents", "event", kUIEventKindLabels, kUIEventKindCount, kUIEventKindJa };
 constexpr const char* kUIPresetColJa[] = { "左", "中央", "右", "伸縮" };
 constexpr const char* kUIPresetRowJa[] = { "上", "中央", "下", "伸縮" };
 // RayTracing.inScene / receiver (kRtScopeInherit / On / Off の並び)
@@ -447,6 +467,9 @@ constexpr EnumFieldLabels kEnumFields[] = {
     { "UIScrollbar", "direction", kUISliderDirLabels, 4, kUISliderDirJa },
     { "UIScrollRect", "movementType", kUIScrollMovementLabels, 3, kUIScrollMovementJa },
     { "UIElement", "wrap", kOffOnLabels, 2, kOffOnJa },
+    { "UITextStyle", "overflow", kUIOverflowLabels, 3, kUIOverflowJa }, // M111g
+    { "UIInputField", "contentType", kUIInputContentLabels, 5, kUIInputContentJa }, // M111k
+    { "UIInputField", "lineType", kUIInputLineLabels, 3, kUIInputLineJa },
     { "ConstantForce", "relative", kForceSpaceLabels, 2, kForceSpaceJa },
     { "SpriteRenderer", "billboardMode", kBillboardLabels, 3, kBillboardJa },
     { "TextMesh", "billboardMode", kBillboardLabels, 3, kBillboardJa },
@@ -1107,7 +1130,11 @@ void InspectorWindow::DrawComponent(EngineContext& ctx, Selection& selection, Un
                     ImGui::TextWrapped("%s", Tr(StrId::Insp_EditColliderUnsupported));
                 }
             }
-            DrawComponentFields(ctx, selection, undo, tg, row, comp);
+            if (std::strcmp(desc.name, "UIEvents") == 0) {
+                DrawUIEventsBlocks(ctx, selection, undo, tg, row, comp); // M111n: 平らな欄ではなく件ごとのブロック
+            } else {
+                DrawComponentFields(ctx, selection, undo, tg, row, comp);
+            }
             if (ctx.scriptHost != nullptr && ctx.scriptHost->IsScriptComponent(t)) {
                 DrawComputeInspectorSection(ctx, desc.name, compute::CallerKind::Cpp); // M91h
             }
@@ -1170,6 +1197,140 @@ void InspectorWindow::DrawComponentContextMenu(EngineContext& ctx, Selection& se
     }
     ImGui::EndPopup();
 }
+
+namespace {
+
+// アンカープリセットを選択中の全 RectTransform に適用して Undo 1 件にする (M111d)。
+// 解決済み矩形と基準矩形は書き込みの前に全員分を求める (親子を同時に選んでも、先に書いた親が子の解決結果を変えない)。
+// Canvas を持つ要素・ワールド追従の根は基準矩形が無いので、アンカーだけを書く
+void ApplyAnchorPresetToSelection(EngineContext& ctx, Selection& selection, UndoStack& undo,
+                                  const std::vector<uint64_t>& fids, const std::vector<void*>& comps, int col,
+                                  int row, bool setPivot, bool setPosition, int canvasW, int canvasH)
+{
+    struct Input {
+        uilayout::UIRect rect;
+        uilayout::UIRect parent;
+        float scale = 1.0f;
+        bool ok = false;
+    };
+    World& world = ctx.scene->GetWorld();
+    // 保つ矩形は作者が見ているキャンバス (板と同じ) で解く。基準解像度で解くと、GameView が 16:9 でないとき伸縮要素が跳ぶ
+    const uilayout::CanvasDesc& def = uilayout::DefaultCanvasDesc();
+    const int screenW = canvasW > 0 ? canvasW : def.referenceW;
+    const int screenH = canvasH > 0 ? canvasH : def.referenceH;
+    std::vector<Input> inputs(comps.size());
+    for (size_t i = 0; i < comps.size() && i < fids.size(); ++i) {
+        const GameObject go = ctx.scene->FindByFileId(fids[i]);
+        if (!go) {
+            continue;
+        }
+        const uilayout::UIResolved res = uilayout::Resolve(world, go.Id(), screenW, screenH, nullptr);
+        uilayout::UIResolved parent;
+        if (res.visible
+            && uilayout::ResolveParentFrame(world, go.Id(), screenW, screenH, nullptr, nullptr, parent)) {
+            inputs[i] = { res.rect, parent.rect, res.scale, true };
+        }
+    }
+    undo.Record("Modify", *ctx.scene, selection, fids, UndoStack::StructuralChanges::None, [&] {
+        for (size_t i = 0; i < comps.size(); ++i) {
+            auto* rt = static_cast<RectTransformComponent*>(comps[i]);
+            if (inputs[i].ok) {
+                uilayout::ApplyAnchorPreset(*rt, col, row, setPivot, setPosition, inputs[i].rect, inputs[i].parent,
+                                            inputs[i].scale);
+                continue;
+            }
+            const auto axisValue = [](int index) { return (index == 1) ? 0.5f : (index == 2) ? 1.0f : 0.0f; };
+            rt->anchorMin = { axisValue(col), axisValue(row) };
+            rt->anchorMax = { (col == 3) ? 1.0f : axisValue(col), (row == 3) ? 1.0f : axisValue(row) };
+        }
+    });
+}
+
+// Set Native Size が使えない理由 (使えるなら nullptr)。使えるとき outWidth / outHeight に画像の寸法を返す
+const char* NativeSizeBlocker(EngineContext& ctx, EntityID e, const UIElementComponent& el, float& outWidth,
+                              float& outHeight)
+{
+    if (el.kind != 0 || el.texture.value == 0) {
+        return Tr(StrId::Insp_NativeSizeNoTexture);
+    }
+    if (ctx.resources == nullptr || ctx.resources->textures.IsPending(el.texture)) {
+        return Tr(StrId::Insp_NativeSizePending);
+    }
+    const Texture* tex = ctx.resources->textures.Get(el.texture);
+    if (tex == nullptr || tex->width <= 0 || tex->height <= 0) {
+        return Tr(StrId::Insp_NativeSizeNoTexture);
+    }
+    if (uilayout::LayoutDrivenBits(ctx.scene->GetWorld(), e) != 0) {
+        return Tr(StrId::Insp_NativeSizeDriven);
+    }
+    outWidth = static_cast<float>(tex->width);
+    outHeight = static_cast<float>(tex->height);
+    return nullptr;
+}
+
+// UIElement (kind 0) の「ネイティブサイズ」ボタン。選択中の UIElement のうち使えるものだけに適用して Undo 1 件。
+// 1 つも使えなければ無効表示で、ホバーに理由 (主選択の分) を出す。押した直後は構造変更 (RectTransform の追加) で
+// コンポーネントの実体が動くので、呼び出し側はこの後 row.comps を読まないこと
+void DrawNativeSizeButton(EngineContext& ctx, Selection& selection, UndoStack& undo,
+                          const std::vector<uint64_t>& fids, const std::vector<void*>& comps)
+{
+    struct Target {
+        uint64_t fid;
+        EntityID e;
+        float w;
+        float h;
+    };
+    std::vector<Target> targets;
+    const char* reason = nullptr;
+    for (size_t i = 0; i < comps.size() && i < fids.size(); ++i) {
+        const GameObject go = ctx.scene->FindByFileId(fids[i]);
+        if (!go) {
+            continue;
+        }
+        float w = 0.0f;
+        float h = 0.0f;
+        const char* blocker = NativeSizeBlocker(ctx, go.Id(), *static_cast<const UIElementComponent*>(comps[i]), w, h);
+        if (blocker == nullptr) {
+            targets.push_back({ fids[i], go.Id(), w, h });
+        } else if (reason == nullptr) {
+            reason = blocker;
+        }
+    }
+    const bool usable = !targets.empty();
+    ImGui::BeginDisabled(!usable);
+    const bool pressed = ImGui::Button(Tr(StrId::Insp_NativeSize));
+    ImGui::EndDisabled();
+    if (!usable && reason != nullptr && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", reason);
+    }
+    if (!pressed || !usable) {
+        return;
+    }
+    std::vector<uint64_t> targetFids;
+    for (const Target& t : targets) {
+        targetFids.push_back(t.fid);
+    }
+    undo.Record("Set Native Size", *ctx.scene, selection, targetFids, UndoStack::StructuralChanges::Apply, [&] {
+        World& world = ctx.scene->GetWorld();
+        bool added = false;
+        for (const Target& t : targets) {
+            if (world.GetComponent<RectTransformComponent>(t.e) == nullptr) {
+                world.AddComponent<RectTransformComponent>(t.e);
+                added = true;
+            }
+        }
+        if (added) {
+            world.ApplyStructuralChanges(); // 足した実体が見えるようにしてから値を書く
+        }
+        for (const Target& t : targets) {
+            if (auto* rt = world.GetComponent<RectTransformComponent>(t.e)) {
+                uilayout::ApplyNativeSize(*rt, t.w, t.h);
+            }
+        }
+    });
+}
+
+} // namespace
 
 // フィールド行 (リフレクションの表から自動生成) と、行ごとのプレハブオーバーライド表示。
 // 末尾に RectTransform の解決済み矩形 (読み取り専用) を足す
@@ -1359,6 +1520,241 @@ void InspectorWindow::DrawComponentFields(EngineContext& ctx, Selection& selecti
         if ((driven & uilayout::kDrivenByDropdown) != 0) {
             ImGui::TextDisabled("%s", Tr(StrId::Insp_UIDrivenDropdown)); // M75g
         }
+    }
+    // 文字のフォントが 0 で、既定フォントに表が無く TTF で描かれる構成は、クリック位置が字とずれる (spec D28 / R10)。
+    // 描画の WARN と同じ判定 (uitext::InputFieldAdvanceMismatch)
+    if (std::strcmp(desc.name, "UIInputField") == 0 && ctx.uiRenderer != nullptr) {
+        World& world = ctx.scene->GetWorld();
+        const auto* field = static_cast<const UIInputFieldComponent*>(comp);
+        if (!field->textGraphic.IsNull() && world.IsAlive(field->textGraphic)) {
+            const auto* style = world.GetComponent<UITextStyleComponent>(field->textGraphic);
+            const AssetID font = style != nullptr ? style->font : AssetID{};
+            if (uitext::InputFieldAdvanceMismatch(font, uitext::ActiveFontMetrics().Empty(),
+                                                  ctx.uiRenderer->HasDefaultFace())) {
+                ImGui::TextColored(themeColor::Warning, "%s", ICON_FA_TRIANGLE_EXCLAMATION);
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", Tr(StrId::Insp_InputFieldFontWarnTip));
+                }
+                ImGui::SameLine();
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextColored(themeColor::Warning, "%s", Tr(StrId::Insp_InputFieldFontWarn));
+                ImGui::PopTextWrapPos();
+            }
+        }
+    }
+    // M111e: フォーカス移動の矢印の切替 (シーンビューのツールバーと同じ値)
+    if (std::strcmp(desc.name, "UISelectable") == 0 && editorSettings_ != nullptr) {
+        if (ImGui::Checkbox(Tr(StrId::Insp_UiNavVisualize), &editorSettings_->uiNavVisualize)) {
+            editorSettings_->Save();
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", Tr(StrId::Insp_UiNavVisualizeTip));
+        }
+    }
+    // M111d: 画像の寸法に合わせる。★構造変更を起こし得るので、このブロックは関数の最後に置く
+    if (std::strcmp(desc.name, "UIElement") == 0 && static_cast<const UIElementComponent*>(comp)->kind == 0) {
+        DrawNativeSizeButton(ctx, selection, undo, row.fids, row.comps);
+    }
+}
+
+// M111n: UIEvents。件 (bindings[i]) ごとのブロック: イベント種類のコンボ + 「×」 / 呼び先 / メッセージ名 (直接入力 +
+// 呼び先のスクリプトの UI_MESSAGES から選ぶ「▼」) / 引数。末尾の「+」で空きの件を足す (4 件まで)。
+// 空の件 (4 つの欄がどれも初期値) は出さない。注意アイコンは、効かない配線をその場で見分けるためだけの表示
+void InspectorWindow::DrawUIEventsBlocks(EngineContext& ctx, Selection& selection, UndoStack& undo,
+                                         const InspectorTargets& tg, const InspectorComponentRow& row, void* comp)
+{
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextDisabled("%s", Tr(StrId::Insp_UIEventsHint));
+    ImGui::PopTextWrapPos();
+    if (tg.multi) {
+        ImGui::TextDisabled("%s", Tr(StrId::Insp_UIEventsMulti));
+        return;
+    }
+    World& world = ctx.scene->GetWorld();
+    auto* wiring = static_cast<UIEventsComponent*>(comp);
+    using Binding = UIEventsComponent::Binding;
+    const auto isUsed = [](const Binding& b) {
+        return b.event != kUIEventNone || b.message[0] != '\0' || !b.target.IsNull() || b.value != 0;
+    };
+    // この要素が OnValueChanged / OnSubmit・OnEndEdit を起こし得るか
+    const bool hasValueWidget = world.HasComponent(tg.e, UIToggleComponent::sTypeId)
+        || world.HasComponent(tg.e, UISliderComponent::sTypeId) || world.HasComponent(tg.e, UIScrollbarComponent::sTypeId)
+        || world.HasComponent(tg.e, UIScrollRectComponent::sTypeId) || world.HasComponent(tg.e, UIDropdownComponent::sTypeId)
+        || world.HasComponent(tg.e, UIInputFieldComponent::sTypeId);
+    const bool hasInputField = world.HasComponent(tg.e, UIInputFieldComponent::sTypeId);
+
+    // 注意アイコン (黄) + ホバーのツールチップ。text が null なら何も出さない
+    const auto warnIcon = [](const char* text) {
+        if (text == nullptr) {
+            return;
+        }
+        ImGui::TextColored(themeColor::Warning, "%s", ICON_FA_TRIANGLE_EXCLAMATION);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", text);
+        }
+        ImGui::SameLine();
+    };
+    // 欄の行: 見出しを左 35% に置き、続く項目を右へ (DrawEntityRef と同じ寄せ方)
+    const auto labelColumn = [](const char* text) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(text);
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.35f);
+    };
+
+    int usedCount = 0;
+    for (int i = 0; i < kUIEventsMax; ++i) {
+        Binding& b = wiring->bindings[i];
+        if (!isUsed(b)) {
+            continue;
+        }
+        ++usedCount;
+        ImGui::PushID(i);
+
+        // 呼び先と、そこで受け取れるメッセージ (C++ スクリプトの宣言名。C# は中身が見えないので受け手の有無だけ)
+        const EntityID targetEntity = b.target.IsNull() ? tg.e : b.target;
+        const bool targetAlive = world.IsAlive(targetEntity);
+        bool hasReceiver = false;
+        bool hasManagedReceiver = false;
+        std::vector<std::string> declared;
+        if (targetAlive) {
+            if (const Archetype* targetArch = world.GetArchetype(targetEntity)) {
+                for (ComponentTypeId t : targetArch->Types()) {
+                    if (ctx.scriptHost != nullptr && ctx.scriptHost->HasMessageHandler(t)) {
+                        hasReceiver = true;
+                        if (const std::vector<std::string>* names = ctx.scriptHost->MessageNames(t)) {
+                            for (const std::string& n : *names) {
+                                if (std::find(declared.begin(), declared.end(), n) == declared.end()) {
+                                    declared.push_back(n);
+                                }
+                            }
+                        }
+                    }
+                    if (ctx.managedHost != nullptr && ctx.managedHost->IsManagedComponent(t)) {
+                        hasManagedReceiver = true;
+                    }
+                }
+            }
+        }
+        const bool active = b.event != kUIEventNone;
+        const bool messageEmpty = b.message[0] == '\0';
+
+        // ---- 1 行目: 番号 + イベント種類 + × ----
+        const char* kindWarn = nullptr;
+        if (b.event == kUIEventValueChanged && !hasValueWidget) {
+            kindWarn = Tr(StrId::Insp_UIEventsWarnNoValueWidget);
+        } else if ((b.event == kUIEventSubmit || b.event == kUIEventEndEdit) && !hasInputField) {
+            kindWarn = Tr(StrId::Insp_UIEventsWarnNoInputField);
+        }
+        ImGui::Separator();
+        warnIcon(kindWarn);
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("%d", i + 1);
+        ImGui::SameLine();
+        const float removeWidth = ImGui::GetFrameHeight();
+        ImGui::SetNextItemWidth(-(removeWidth + ImGui::GetStyle().ItemSpacing.x));
+        int kind = b.event;
+        if (kind < 0 || kind >= kUIEventKindCount) {
+            kind = -1; // 未知の値は黙って 0 へ潰さない (別バージョンのシーンを開いたとき)
+        }
+        if (ImGui::Combo("##event", &kind, kUIEventKinds.Display(), kUIEventKindCount) && kind >= 0) {
+            b.event = kind;
+        }
+        HandleEditUndoMulti(ctx, selection, undo, row.fids, "Modify UI Event");
+        ImGui::SameLine();
+        if (ImGui::SmallButton(ICON_FA_XMARK "##remove")) {
+            undo.Record("Remove UI Event", *ctx.scene, selection, row.fids, UndoStack::StructuralChanges::None,
+                        [&] { b = Binding{}; });
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", Tr(StrId::Insp_UIEventsRemove));
+        }
+
+        // ---- 呼び先 ----
+        {
+            FieldDesc tf;
+            tf.name = Tr(StrId::Insp_UIEventsTarget);
+            tf.displayName = tf.name;
+            tf.type = FieldType::EntityRef;
+            tf.offset = static_cast<uint32_t>(offsetof(UIEventsComponent, bindings) + i * sizeof(Binding)
+                                              + offsetof(Binding, target));
+            const char* targetWarn = (active && !messageEmpty && !hasReceiver && !hasManagedReceiver)
+                ? Tr(StrId::Insp_UIEventsWarnNoReceiver) : nullptr;
+            warnIcon(targetWarn);
+            DrawEntityRef(ctx, tf, &b.target, selection, undo, row.fids, row.comps, tf.offset,
+                          Tr(StrId::Insp_UIEventsTargetSelf));
+        }
+
+        // ---- メッセージ名: 直接入力 + 呼び先の宣言から選ぶ ----
+        {
+            char undeclaredTip[160] = {};
+            const char* messageWarn = nullptr;
+            if (active && messageEmpty) {
+                messageWarn = Tr(StrId::Insp_UIEventsWarnEmptyMessage);
+            } else if (active && hasReceiver && !hasManagedReceiver
+                       && std::find(declared.begin(), declared.end(), std::string(b.message)) == declared.end()) {
+                std::snprintf(undeclaredTip, sizeof(undeclaredTip), Tr(StrId::Insp_UIEventsWarnUndeclared), b.message);
+                messageWarn = undeclaredTip;
+            }
+            // 見出しを先に置く: 注意アイコンを見出しの前に出すと、列の位置 (残り幅の 35%) が狭まって見出しが切れる
+            labelColumn(Tr(StrId::Insp_UIEventsMessage));
+            warnIcon(messageWarn);
+            const float pickWidth = ImGui::GetFrameHeight();
+            ImGui::SetNextItemWidth(-(pickWidth + ImGui::GetStyle().ItemSpacing.x));
+            if (ImGui::InputText("##message", b.message, sizeof(b.message))) {
+                ZeroStringTail(b.message, sizeof(b.message));
+            }
+            HandleEditUndoMulti(ctx, selection, undo, row.fids, "Modify UI Event");
+            ImGui::SameLine();
+            if (ImGui::ArrowButton("##pick", ImGuiDir_Down)) {
+                ImGui::OpenPopup("##messagepick");
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", Tr(StrId::Insp_UIEventsPick));
+            }
+            if (ImGui::BeginPopup("##messagepick")) {
+                if (declared.empty()) {
+                    ImGui::TextDisabled("%s", Tr(StrId::Insp_UIEventsNoDeclared));
+                }
+                for (const std::string& name : declared) {
+                    if (ImGui::Selectable(name.c_str(), name == b.message)) {
+                        undo.Record("Modify UI Event", *ctx.scene, selection, row.fids,
+                                    UndoStack::StructuralChanges::None, [&] {
+                            std::memset(b.message, 0, sizeof(b.message));
+                            std::snprintf(b.message, sizeof(b.message), "%s", name.c_str());
+                        });
+                    }
+                }
+                ImGui::EndPopup();
+            }
+        }
+
+        // ---- 引数 ----
+        labelColumn(Tr(StrId::Insp_UIEventsValue));
+        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::DragInt("##value", &b.value, 1.0f);
+        HandleEditUndoMulti(ctx, selection, undo, row.fids, "Modify UI Event");
+        ImGui::PopID();
+    }
+
+    // ---- 「+」: 空きの件へ OnClick を足す ----
+    if (usedCount > 0) {
+        ImGui::Separator();
+    }
+    const bool full = usedCount >= kUIEventsMax;
+    ImGui::BeginDisabled(full);
+    const std::string addLabel = std::string(ICON_FA_PLUS " ") + Tr(StrId::Insp_UIEventsAdd) + "###addevent";
+    if (ImGui::Button(addLabel.c_str())) {
+        for (int i = 0; i < kUIEventsMax; ++i) {
+            if (!isUsed(wiring->bindings[i])) {
+                undo.Record("Add UI Event", *ctx.scene, selection, row.fids, UndoStack::StructuralChanges::None,
+                            [&] { wiring->bindings[i].event = kUIEventClick; });
+                break;
+            }
+        }
+    }
+    ImGui::EndDisabled();
+    if (full && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", Tr(StrId::Insp_UIEventsMax));
     }
 }
 
@@ -2429,6 +2825,21 @@ bool InspectorWindow::DrawField(EngineContext& ctx, const char* componentName, v
             readOnly = true;
         }
     }
+    // M111h: UITextStyle の bool が off のあいだは、その項目に属する欄を無効表示にする (値は残る)
+    if (componentName && std::strcmp(componentName, "UITextStyle") == 0) {
+        const auto* st = static_cast<const UITextStyleComponent*>(comp);
+        const char* n = field.name;
+        if (!st->outline && (std::strcmp(n, "outlineColor") == 0 || std::strcmp(n, "outlineWidth") == 0)) {
+            readOnly = true;
+        }
+        if (!st->shadow && (std::strcmp(n, "shadowColor") == 0 || std::strcmp(n, "shadowOffset") == 0
+                            || std::strcmp(n, "shadowSoftness") == 0)) {
+            readOnly = true;
+        }
+        if (!st->autoSize && (std::strcmp(n, "fontScaleMin") == 0 || std::strcmp(n, "fontScaleMax") == 0)) {
+            readOnly = true;
+        }
+    }
     if (readOnly) {
         ImGui::BeginDisabled();
     }
@@ -2731,6 +3142,10 @@ bool InspectorWindow::DrawField(EngineContext& ctx, const char* componentName, v
             const char* const* colNames = ja ? kUIPresetColJa : kUIPresetColLabels;
             const char* const* rowNames = ja ? kUIPresetRowJa : kUIPresetRowLabels;
             const auto* cur = static_cast<const RectTransformComponent*>(comp);
+            // Shift = pivot もプリセットの点へ、Alt = 位置もプリセットへ (M111d)。修飾なしは解決済みの矩形を保つ
+            const ImGuiIO& presetIo = ImGui::GetIO();
+            const bool presetSetPivot = presetIo.KeyShift;
+            const bool presetSetPosition = presetIo.KeyAlt;
             ImGui::BeginGroup();
             for (int row = 0; row < 4; ++row) {
                 for (int col = 0; col < 4; ++col) {
@@ -2749,15 +3164,10 @@ bool InspectorWindow::DrawField(EngineContext& ctx, const char* componentName, v
                         ImGui::PushStyleColor(ImGuiCol_Button, c);
                         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, c);
                     }
-                    if (ImGui::Button("##preset", ImVec2(18, 18)) && !sel) {
-                        undo.Record("Modify", *ctx.scene, selection, fids,
-                                    UndoStack::StructuralChanges::None, [&] {
-                            for (void* c2 : comps) {
-                                auto* rt = static_cast<RectTransformComponent*>(c2);
-                                rt->anchorMin = { minX, minY };
-                                rt->anchorMax = { maxX, maxY };
-                            }
-                        });
+                    // 選択済みのプリセットでも、修飾キーを押していれば pivot / 位置を設定し直せる
+                    if (ImGui::Button("##preset", ImVec2(18, 18)) && (!sel || presetSetPivot || presetSetPosition)) {
+                        ApplyAnchorPresetToSelection(ctx, selection, undo, fids, comps, col, row, presetSetPivot,
+                                                     presetSetPosition, authoringCanvasW_, authoringCanvasH_);
                         changed = true;
                     }
                     if (sel) {
@@ -2768,6 +3178,22 @@ bool InspectorWindow::DrawField(EngineContext& ctx, const char* componentName, v
                     }
                     ImGui::PopID();
                 }
+            }
+            // 押しているキーの側を強調する説明行
+            {
+                const ImVec4 accent(1.0f, 0.78f, 0.35f, 1.0f); // 押しているキーの側 (ハンドルのホバー色と同じ橙)
+                const ImVec4 dim = ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+                ImGui::PushStyleColor(ImGuiCol_Text, presetSetPivot ? accent : dim);
+                ImGui::TextUnformatted(Tr(StrId::Insp_PresetHintShift));
+                ImGui::PopStyleColor();
+                ImGui::SameLine(0.0f, 0.0f);
+                ImGui::PushStyleColor(ImGuiCol_Text, dim);
+                ImGui::TextUnformatted(" / ");
+                ImGui::PopStyleColor();
+                ImGui::SameLine(0.0f, 0.0f);
+                ImGui::PushStyleColor(ImGuiCol_Text, presetSetPosition ? accent : dim);
+                ImGui::TextUnformatted(Tr(StrId::Insp_PresetHintAlt));
+                ImGui::PopStyleColor();
             }
             ImGui::EndGroup();
         }
@@ -3125,6 +3551,9 @@ void InspectorWindow::DrawAssetRef(EngineContext& ctx, const FieldDesc& field, v
     } else if (fname == "fxstack") {
         // M78c: プロジェクトポスト/コンピュートスタック (*.fxstack.json はディスクにしか無い)
         diskType = AssetType::FxStack;
+    } else if (fname == "font") {
+        // M111g: UITextStyle.font (.ttf / .ttc はディスクにしか無い。どのライブラリにも載らない)
+        diskType = AssetType::Font;
     } else if (fname == "tilemap") {
         // M94j: Tilemap.tilemap (.tilemap.json)。"map" を含む他の語には当たらないが、念のため "tex" 等より先に見る
         if (TilemapLibrary* maps = tilemap::Library()) {
@@ -3257,6 +3686,11 @@ void InspectorWindow::DrawAssetRef(EngineContext& ctx, const FieldDesc& field, v
             if (isTextureRef && AssetDatabase::ClassifyPath(dropPath) == AssetType::Texture) {
                 const AssetID aid = ctx.resources->textures.RequestLoadFileAsync(dropPath);
                 assign(aid);
+            } else if (fname == "font" && AssetDatabase::ClassifyPath(dropPath) == AssetType::Font) {
+                // M111g: フォントのドロップは GUID を確定して割り当てる
+                const uint64_t guid = ctx.assetDb ? ctx.assetDb->GuidForPath(dropPath, true)
+                                                  : AssetDatabase::EnsureMeta(dropPath);
+                assign(AssetID{ guid });
             } else if (fname == "tilemap" && AssetDatabase::ClassifyPath(dropPath) == AssetType::Tilemap) {
                 // M94j: .tilemap.json のドロップは GUID を確定して割り当てる
                 if (TilemapLibrary* maps = tilemap::Library()) {
@@ -3362,7 +3796,7 @@ void InspectorWindow::DrawAssetRef(EngineContext& ctx, const FieldDesc& field, v
 void InspectorWindow::DrawEntityRef(EngineContext& ctx, const FieldDesc& field, void* p,
                                     Selection& selection, UndoStack& undo,
                                     const std::vector<uint64_t>& fids,
-                                    const std::vector<void*>& comps, uint32_t fieldOffset)
+                                    const std::vector<void*>& comps, uint32_t fieldOffset, const char* noneLabel)
 {
     auto* id = static_cast<EntityID*>(p);
     World& world = ctx.scene->GetWorld();
@@ -3378,7 +3812,9 @@ void InspectorWindow::DrawEntityRef(EngineContext& ctx, const FieldDesc& field, 
         }
     });
 
-    const char* cur = Tr(StrId::Insp_NoneItem);
+    // noneLabel: null (空) の意味が「なし」でない欄 (UIEvents の呼び先 = 自分自身) が自分の言葉で出すための差し替え
+    const char* none = noneLabel != nullptr ? noneLabel : Tr(StrId::Insp_NoneItem);
+    const char* cur = none;
     if (!id->IsNull() && world.IsAlive(*id)) {
         cur = world.GetName(*id);
     }
@@ -3400,7 +3836,7 @@ void InspectorWindow::DrawEntityRef(EngineContext& ctx, const FieldDesc& field, 
                 }
             });
         };
-        if (ImGui::Selectable(Tr(StrId::Insp_NoneItem))) {
+        if (ImGui::Selectable(none)) {
             assign(kNullEntity);
         }
         for (const auto& [e, name] : ents) {

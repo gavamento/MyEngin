@@ -366,6 +366,101 @@ UIRect RectFromTransform(const RectTransformComponent& rt, const UIRect& base, f
     return r;
 }
 
+RectSolve RectToTransform(const UIRect& rect, const UIRect& parentRect, DirectX::XMFLOAT2 anchorMin,
+                          DirectX::XMFLOAT2 anchorMax, DirectX::XMFLOAT2 pivot, float scale)
+{
+    const float s = (scale > 0.0f) ? scale : 1.0f;
+    RectSolve out;
+    // w = base.w * (max - min) + sd * s / x = (base.x + base.w * min) + ap * s - pivot * (sd * s) の逆
+    out.sizeDelta.x = (rect.w - parentRect.w * (anchorMax.x - anchorMin.x)) / s;
+    out.sizeDelta.y = (rect.h - parentRect.h * (anchorMax.y - anchorMin.y)) / s;
+    out.anchoredPosition.x = (rect.x - (parentRect.x + parentRect.w * anchorMin.x)) / s + pivot.x * out.sizeDelta.x;
+    out.anchoredPosition.y = (rect.y - (parentRect.y + parentRect.h * anchorMin.y)) / s + pivot.y * out.sizeDelta.y;
+    return out;
+}
+
+void ApplyAnchorPreset(RectTransformComponent& rt, int presetCol, int presetRow, bool setPivot, bool setPosition,
+                       const UIRect& resolvedRect, const UIRect& parentRect, float scale)
+{
+    // 列・行 → アンカーと pivot (y は下向き: 上 = 0)。伸縮 (3) はアンカーが 0..1、pivot は 0.5
+    const auto axisValue = [](int index) { return (index == 1) ? 0.5f : (index == 2) ? 1.0f : 0.0f; };
+    const float minX = axisValue(presetCol);
+    const float minY = axisValue(presetRow);
+    const DirectX::XMFLOAT2 anchorMin = { minX, minY };
+    const DirectX::XMFLOAT2 anchorMax = { (presetCol == 3) ? 1.0f : minX, (presetRow == 3) ? 1.0f : minY };
+    const DirectX::XMFLOAT2 pivot = setPivot
+        ? DirectX::XMFLOAT2{ (presetCol == 3) ? 0.5f : minX, (presetRow == 3) ? 0.5f : minY }
+        : rt.pivot;
+
+    const RectSolve solve = RectToTransform(resolvedRect, parentRect, anchorMin, anchorMax, pivot, scale);
+    // 逆算の桁落ちで値が揺れないよう、見た目に影響しない差 (1e-3 未満) は元の値を保つ
+    constexpr float kKeepEpsilon = 1e-3f;
+    const auto keep = [](float original, float computed) {
+        return (std::fabs(computed - original) < kKeepEpsilon) ? original : computed;
+    };
+    DirectX::XMFLOAT2 position = { keep(rt.anchoredPosition.x, solve.anchoredPosition.x),
+                                   keep(rt.anchoredPosition.y, solve.anchoredPosition.y) };
+    DirectX::XMFLOAT2 size = { keep(rt.sizeDelta.x, solve.sizeDelta.x), keep(rt.sizeDelta.y, solve.sizeDelta.y) };
+    if (setPosition) {
+        // 固定軸: pivot をアンカー点へ (大きさは解決済みの矩形のまま)。伸縮軸: 親の端いっぱい (余白 0)
+        position = { 0.0f, 0.0f };
+        if (presetCol == 3) {
+            size.x = 0.0f;
+        }
+        if (presetRow == 3) {
+            size.y = 0.0f;
+        }
+    }
+    rt.anchorMin = anchorMin;
+    rt.anchorMax = anchorMax;
+    rt.pivot = pivot;
+    rt.anchoredPosition = position;
+    rt.sizeDelta = size;
+}
+
+void ApplyNativeSize(RectTransformComponent& rt, float width, float height)
+{
+    rt.anchorMax = rt.anchorMin;
+    rt.sizeDelta = { width, height };
+}
+
+bool ResolveParentFrame(World& world, EntityID e, int screenW, int screenH, const UIWorldContext* wc,
+                        LayoutScratch* scratch, UIResolved& out)
+{
+    out = UIResolved{};
+    if (world.GetComponent<UICanvasComponent>(e) != nullptr) {
+        return false;
+    }
+    const auto* el = world.GetComponent<UIElementComponent>(e);
+    const auto* rtp = world.GetComponent<RectTransformComponent>(e);
+    if (el == nullptr && rtp == nullptr) {
+        return false;
+    }
+    static const RectTransformComponent kDefaultRt = {};
+    const RectTransformComponent& rt = rtp ? *rtp : kDefaultRt;
+    LayoutScratch local;
+    LayoutScratch& sc = scratch ? *scratch : local;
+    // ★ResolveImpl の基準の決め方と同じ順 (親 → 明示キャンバス → 画面)
+    if (rt.basis == 0) {
+        const EntityID p = FindUIParent(world, e);
+        if (p != kNullEntity) {
+            out = ResolveImpl(world, p, screenW, screenH, wc, 1, sc);
+            return out.visible;
+        }
+    }
+    const EntityID canvasE = (rt.basis != 0) ? FindCanvas(world, e) : kNullEntity;
+    if (canvasE != kNullEntity) {
+        const CanvasInfo c = CanvasOfEntity(world, canvasE, screenW, screenH);
+        out.rect = { 0.0f, 0.0f, static_cast<float>(c.w), static_cast<float>(c.h) };
+        return true;
+    }
+    if (!IsUiOnlyEntity(world, e)) {
+        return false; // ワールド追従の根は射影点が基準 (画面 UI の編集対象ではない)
+    }
+    out.rect = { 0.0f, 0.0f, static_cast<float>(screenW), static_cast<float>(screenH) };
+    return true;
+}
+
 bool InvertXform(const UIXform& m, UIXform& out)
 {
     const float det = m.a * m.d - m.b * m.c;

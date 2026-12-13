@@ -2172,6 +2172,73 @@ void RegisterBuiltinComponents()
     RegisterComponent<RenderGroupComponent>("RenderGroup", {
         MYE_JP("グループ", ::mye::FieldDesc{ .name = "mask", .type = ::mye::FieldType::UInt32, .offset = static_cast<uint32_t>(offsetof(RenderGroupComponent, mask)), .minVal = 0.0f, .maxVal = 255.0f, .tooltip = "render groups 1 to 8 (bit 0 = group 1). Used only to choose where a Look override applies; it never changes the simulation" }),
     }, kComponentNoHash);
+
+    // M111g: UI の文字の書式 (TypeId=103、末尾 append)。描画専用の **kComponentNoHash**。UI 専用物の判定に
+    // 載せる **kComponentUiAux** が必須 (無いと IsUiOnlyEntity が偽になり、UI がワールド追従に落ちて消える)
+    static_assert(sizeof(UITextStyleComponent) == 88, "UITextStyleComponent: no implicit padding");
+    RegisterComponent<UITextStyleComponent>("UITextStyle", {
+        MYE_JP("フォント", MYE_FIELD_TIP(UITextStyleComponent, font, AssetRef, "font asset (.ttf / .ttc). Empty = the project's default font")),
+        MYE_JP("太字", MYE_FIELD(UITextStyleComponent, bold, Bool)),
+        MYE_JP("字間", MYE_FIELD_TIP(UITextStyleComponent, characterSpacing, Float, "extra space after each character, in 1/100 of the line height (negative = tighter)")),
+        MYE_JP("行間", MYE_FIELD_TIP(UITextStyleComponent, lineSpacing, Float, "extra space between lines, in 1/100 of the line height (negative = tighter, the line advance never goes below 0)")),
+        MYE_JP("縁取り", MYE_FIELD(UITextStyleComponent, outline, Bool)),
+        MYE_JP("縁取りの色", MYE_FIELD(UITextStyleComponent, outlineColor, Color)),
+        MYE_JP("縁取りの幅", MYE_FIELD_TIP(UITextStyleComponent, outlineWidth, Float, "canvas units. SDF text caps it at about 11% of the line height (fontScale x 1.1); the built-in 8x8 font has no cap")),
+        MYE_JP("影", MYE_FIELD(UITextStyleComponent, shadow, Bool)),
+        MYE_JP("影の色", MYE_FIELD(UITextStyleComponent, shadowColor, Color)),
+        MYE_JP("影のずれ", MYE_FIELD_TIP(UITextStyleComponent, shadowOffset, Float2, "canvas units, y points down")),
+        MYE_JP("影のぼかし", MYE_FIELD_RANGE(UITextStyleComponent, shadowSoftness, Float, 0.0f, 1.0f)),
+        MYE_JP("自動サイズ", MYE_FIELD(UITextStyleComponent, autoSize, Bool)),
+        MYE_JP("自動サイズの最小", MYE_FIELD_TIP(UITextStyleComponent, fontScaleMin, Float, "same unit as UIElement.fontScale")),
+        MYE_JP("自動サイズの最大", MYE_FIELD_TIP(UITextStyleComponent, fontScaleMax, Float, "same unit as UIElement.fontScale")),
+        MYE_JP("はみ出し", MYE_FIELD_TIP(UITextStyleComponent, overflow, Int32, "0 = overflow 1 = truncate 2 = ellipsis")),
+        MYE_JP("リッチテキスト", MYE_FIELD_TIP(UITextStyleComponent, richText, Bool, "interpret <color> <b> <size> tags")),
+    }, kComponentNoHash | kComponentUiAux);
+
+    // M111k: InputField (TypeId=104、末尾 append)。★**ハッシュ対象** (入力した文字が sim の状態) + kComponentUiAux。
+    // text / originalText は 256 バイト全部が畳まれる (終端より後ろは 0 に保つ。uiinput::AssignText)
+    static_assert(sizeof(UIInputFieldComponent) == 600, "UIInputFieldComponent: no implicit padding");
+    RegisterComponent<UIInputFieldComponent>("UIInputField", {
+        MYE_JP("文字", MYE_FIELD_TIP(UIInputFieldComponent, text, String256, "the current value (UTF-8, at most 255 bytes)")),
+        MYE_JP("編集開始時の文字", MYE_FIELD_TIP(UIInputFieldComponent, originalText, String256, "text when editing started. Escape restores it")),
+        MYE_JP("文字の要素", MYE_FIELD_TIP(UIInputFieldComponent, textGraphic, EntityRef, "UIElement (text) that shows the value")),
+        MYE_JP("プレースホルダ", MYE_FIELD_TIP(UIInputFieldComponent, placeholder, EntityRef, "UIElement shown only while the value is empty")),
+        MYE_JP("キャレットの色", MYE_FIELD(UIInputFieldComponent, caretColor, Color)),
+        MYE_JP("選択の色", MYE_FIELD(UIInputFieldComponent, selectionColor, Color)),
+        MYE_JP("キャレットの幅", MYE_FIELD_TIP(UIInputFieldComponent, caretWidth, Float, "canvas units")),
+        MYE_JP("キャレット", MYE_FIELD_TIP(UIInputFieldComponent, caret, Int32, "code point index (0 = before the first character)")),
+        MYE_JP("選択の起点", MYE_FIELD_TIP(UIInputFieldComponent, selectionAnchor, Int32, "same as Caret = no selection")),
+        MYE_JP("文字数の上限", MYE_FIELD_TIP(UIInputFieldComponent, characterLimit, Int32, "code points. 0 = no limit (the 255 byte limit always applies)")),
+        MYE_JP("内容の種類", MYE_FIELD_TIP(UIInputFieldComponent, contentType, Int32, "0 = standard 1 = integer 2 = decimal 3 = alphanumeric 4 = password")),
+        MYE_JP("行の種類", MYE_FIELD_TIP(UIInputFieldComponent, lineType, Int32, "0 = single line 1 = multi line (Enter submits) 2 = multi line (Enter inserts a new line)")),
+        MYE_JP("リピートのキー", MYE_FIELD_FLAGS(UIInputFieldComponent, repeatKey, Int32, kFieldHidden)),
+        MYE_JP("リピートの経過", MYE_FIELD_FLAGS(UIInputFieldComponent, repeatTicks, Int32, kFieldHidden)),
+        MYE_JP("無操作の経過", MYE_FIELD_FLAGS(UIInputFieldComponent, idleTicks, Int32, kFieldHidden)),
+        MYE_JP("編集中", MYE_FIELD(UIInputFieldComponent, editing, Bool)),
+        MYE_JP("読み取り専用", MYE_FIELD(UIInputFieldComponent, readOnly, Bool)),
+        MYE_JP("Escape で元に戻す", MYE_FIELD(UIInputFieldComponent, restoreOnEscape, Bool)),
+    }, kComponentUiAux);
+
+    // M111n: UI のイベント配線 (TypeId=105、末尾 append)。**kComponentNoHash** + kComponentUiAux。
+    // 欄は件ごとに event{i} / target{i} / message{i} / value{i} (TwoBoneIK の chain{i}* と同じ平らな名前。Inspector は専用描画)
+#define MYE_UIEV_FIELD(i, member, ftype, label, ...)                                                                  \
+    ::mye::WithJp(::mye::FieldDesc{ .name = #member #i, .type = ::mye::FieldType::ftype,                              \
+                                    .offset = static_cast<uint32_t>(offsetof(UIEventsComponent, bindings)            \
+                                                                    + (i) * sizeof(UIEventsComponent::Binding)       \
+                                                                    + offsetof(UIEventsComponent::Binding, member)), \
+                                    __VA_ARGS__ },                                                                    \
+                  "配線 " #i " の" label)
+#define MYE_UIEV_BINDING(i)                                                                                           \
+    MYE_UIEV_FIELD(i, event, Int32, "イベント", .tooltip = "0 = none, 1 = OnClick, 2 = OnValueChanged, 3 = OnSubmit, 4 = OnEndEdit"), \
+    MYE_UIEV_FIELD(i, target, EntityRef, "呼び先", .tooltip = "entity whose scripts receive the message (none = this element)"), \
+    MYE_UIEV_FIELD(i, message, String64, "メッセージ名", .tooltip = "name passed to OnMessage as MyeNameHash(name)"), \
+    MYE_UIEV_FIELD(i, value, Int32, "引数", .tooltip = "fixed integer passed to OnMessage")
+    static_assert(sizeof(UIEventsComponent) == 4 * 80 && kUIEventsMax == 4, "MYE_UIEV_BINDING の並びを kUIEventsMax に合わせる");
+    RegisterComponent<UIEventsComponent>("UIEvents", {
+        MYE_UIEV_BINDING(0), MYE_UIEV_BINDING(1), MYE_UIEV_BINDING(2), MYE_UIEV_BINDING(3),
+    }, kComponentNoHash | kComponentUiAux);
+#undef MYE_UIEV_BINDING
+#undef MYE_UIEV_FIELD
 }
 
 } // namespace mye

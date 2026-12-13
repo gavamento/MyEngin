@@ -1,5 +1,7 @@
 #pragma once
+#include <cstddef>
 #include <cstdint>
+#include <string>
 
 namespace mye {
 
@@ -85,7 +87,7 @@ struct InputSnapshot {
     // ---- 文字入力 (M75b、InputField 用)。**レーン 0 だけが持つ** ----
     // WM_CHAR の UTF-16 コード単位を、**それを消費する tick 1 本ぶん**だけ載せる
     // (Input::ConsumeChars の解説)。載るのは BMP の可視文字だけ — 制御文字 (<0x20 / 0x7F) と
-    // サロゲートは捨てる。IME は非対応 (確定文字が WM_CHAR で来る分は載る)。
+    // サロゲートは捨てる (貼り付け = Ctrl+V の改行 '\n' だけは載る。M111l)。IME の確定文字は WM_CHAR で来るので載る (変換中の文字は載せない。Input::ImeCompositionUtf8)。
     // Backspace / Enter / 矢印は文字ではなく keys のエッジで読む。
     // ★chars[charCount..] は必ず 0 (.rep とハッシュに未初期化バイトを載せない)
     uint16_t chars[8];
@@ -99,6 +101,14 @@ struct InputSnapshot {
 // ★レイアウトを変えたら kReplayFileVersion / kSimSnapshotVersion / kNetProtoVersion を
 // 同時に上げること (この 3 つがこのビット列をそのまま持ち回る)
 static_assert(sizeof(InputSnapshot) == 112, "InputSnapshot layout is part of the replay format");
+
+// 文字キューの容量と、1 回の貼り付けの上限 (UTF-16 の文字数)。1 tick に渡るのは InputSnapshot::chars の 8 文字までで、
+// 残りは次の tick へ持ち越す。上限を InputField の本文 (255 バイト) より少し大きくしてあるのは、貼り付けた文字が
+// InputField 以外で何 tick も流れ続けないようにするため (256 文字は 8 文字ずつで 32 tick)
+inline constexpr size_t kPasteMaxUnits = 256;
+inline constexpr size_t kCharQueueCapacity = kPasteMaxUnits + 8;
+// 未確定の文字列の上限 (UTF-16 の文字数)。InputField の本文 (255 バイト) より十分に大きい
+inline constexpr size_t kImeMaxUnits = 256;
 
 // Win32 メッセージを蓄積し、フレーム頭でスナップショットを確定する。
 class Input {
@@ -128,6 +138,40 @@ public:
     // 文字 (フレーム途中のポンプ) を巻き込んで捨てないよう、全消去ではなく先頭だけ落とす
     void ConsumeChars(uint8_t count);
 
+    // 貼り付けた文字列 (UTF-16) を文字キューへ積む (M111l、InputField の Ctrl+V)。WM_CHAR 0x16 を受けたとき
+    // クリップボードの CF_UNICODETEXT をこれへ渡す。積むのは BMP の可視文字と改行 '\n' だけ (CRLF / 単独の CR は
+    // '\n' 1 つ、タブなどの制御文字とサロゲートは捨てる)。1 回に kPasteMaxUnits 文字まで。
+    // 積んだ後は打鍵と同じ経路 (tick ごとに先頭 8 文字ずつ。残りは ConsumeChars の後の次の tick へ持ち越し) = .rep に載る
+    void PushPastedText(const uint16_t* text, size_t length);
+    // 文字入力の信号 (既定 false): ゲームが文字入力を受けているか。EngineLoop が毎フレーム、
+    // 「前フレーム末に編集中の InputField がある && IEngineApp::GameOwnsKeyboard」で決めて渡す (sim は変えない)。
+    // false の間は Ctrl+V でクリップボードを読まない (入力欄を使わないゲームの Ctrl+V が文字キュー → .rep・ネットへ出ない)。
+    // IME の有効 / 無効 (M111m) も同じ信号を読む
+    void SetTextInputActive(bool active) { textInputActive_ = active; }
+    bool TextInputActive() const { return textInputActive_; }
+
+    // ---- IME (M111m) ----
+    // 変換中 (未確定) の文字列 (UTF-8) と、その中のカーソル位置 (コードポイント数)。**表示専用**で InputSnapshot にも
+    // .rep にも載せない。sim に入るのは確定した文字だけで、それは WM_CHAR → 文字キューの経路 (上) のまま。
+    // 取り込むのは TextInputActive が true の間だけ (エディタの ImGui の入力欄の変換中は OS 標準の表示に任せる)
+    const std::string& ImeCompositionUtf8() const { return imeUtf8_; }
+    int32_t ImeCompositionCursor() const { return imeCursorCp_; }
+    // 未確定の文字列を置き換える (WM_IME_COMPOSITION の取り込み口。空 = 変換していない)。cursorUnits は UTF-16 の位置。
+    // kImeMaxUnits を超える分は捨てる
+    void SetImeComposition(const uint16_t* text, size_t length, int32_t cursorUnits);
+    // ゲームの窓の IME の有効 / 無効 (既定 true = 窓の既定の入力コンテキスト)。EngineLoop が毎フレーム
+    // 「編集中の InputField がある、またはエディタの ImGui が文字入力を使っている」で渡す。
+    // false にすると入力コンテキストを外す = IME が ON のままでも WASD などはそのまま WM_KEYDOWN で届く。
+    // 外すとき未確定は破棄する。hwnd が null なら状態だけ変える (テスト用)
+    void SetImeEnabled(void* hwnd, bool enabled);
+    bool ImeEnabled() const { return imeEnabled_; }
+    // 未確定の先頭の位置 (クライアント px、x / y = 左上、w = 未確定の幅、h = 行高) を IME へ伝える = 候補窓の出る場所。
+    // 前回と同じなら何もしない。IME が無効なら何もしない
+    void SetImeAnchor(void* hwnd, const InputRect& rect);
+
+    // UTF-8 の文字列をクリップボードへ書く (CF_UNICODETEXT)。成功で true。hwnd はクリップボードの持ち主 (null 可)
+    static bool WriteClipboardText(void* hwnd, const char* utf8);
+
     // パッド振動を適用する (M51h、XInput パッド 0、値 0..1)。**出力レーン専用** —
     // sim から振動状態を読み返す API は作らない。実際の XInputSetState は
     // 量子化後の値が前回から変わったときだけ発行する (毎フレーム呼んで良い)
@@ -152,6 +196,12 @@ public:
     // ★EngineLoop が CaptureSnapshot の**直後**に呼ぶ = .rep の記録と verify / synth の置換より前
     static void MaskMouseOutside(InputSnapshot& s, const InputRect& area);
 
+    // キーと文字を捨てる (M111q、エディタで ImGui の文字入力欄が使っている間。Unity で Game ビューに
+    // フォーカスが無いときと同じ)。マウス・パッドは触らない。chars は 0 で埋める (.rep に未初期化バイトを載せない)。
+    // ★MaskMouseOutside と同じく CaptureSnapshot の直後に呼ぶ。文字キューの消費 (ConsumeChars) は呼び出し側が
+    //   捨てる前の charCount で行う (残すと ImGui を離れた後でゲームへ流れ込む)
+    static void MaskKeyboard(InputSnapshot& s);
+
     // ゲーム面を area に取り直す (エディタの Game ビュー用)。面の寸法を area の大きさに、ゲーム面 px のマウスを
     // area の左上からの位置にする。エディタのマウス座標はメインウィンドウのクライアント px なので、取り直さないと
     // sim の UI ヒットテスト (キャンバスへの換算) が Game ビューの画像からずれ、ホバーもクリックも当たらない。
@@ -173,8 +223,15 @@ private:
     bool rawAbsValid_ = false;  // 上の基準が有効か (初回とフォーカス喪失で落とす)
     bool cursorLocked_ = false; // ShowCursor の内部カウンタを二重に進めないための現状態
     uint8_t buttons_ = 0;
-    uint16_t chars_[8] = {};    // M75b: WM_CHAR のキュー (ConsumeChars が先頭から捨てる)
-    uint8_t charCount_ = 0;
+    uint16_t chars_[kCharQueueCapacity] = {}; // M75b: WM_CHAR のキュー (ConsumeChars が先頭から捨てる)
+    uint16_t charCount_ = 0;
+    bool textInputActive_ = false;
+    std::string imeUtf8_;          // M111m: 未確定の文字列
+    int32_t imeCursorCp_ = 0;
+    bool imeComposing_ = false;    // 変換を受け持った (STARTCOMPOSITION を飲んだ) 間。信号が落ちても ENDCOMPOSITION まで面倒を見る
+    bool imeEnabled_ = true;
+    bool imeAnchorValid_ = false;
+    InputRect imeAnchor_ = {};
     uint16_t lastVibLeft_ = 0;  // 最後に XInput へ送った量子化値 (重複送信の抑止)
     uint16_t lastVibRight_ = 0;
 };

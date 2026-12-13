@@ -1,11 +1,13 @@
 #include "Engine/Engine/UI/UIInteraction.h"
 
+#include <algorithm>
 #include <iterator> // std::size
 #include <vector>
 
 #include "Engine/Core/Ecs/Components.h"
 #include "Engine/Core/Util/Hash.h"
 #include "Engine/Core/Ecs/World.h"
+#include "Engine/Engine/UI/UIInputField.h" // M111k: EditingField (編集中は UINav* を止める)
 #include "Engine/Engine/UI/UILayout.h"
 #include "Engine/Engine/UI/UILayoutGroup.h" // M75e: LayoutScratch
 #include "Engine/Engine/UI/UINav.h"
@@ -20,12 +22,16 @@ namespace {
 // 全 active UIElement を走査する共通形。ワールド追従 UI の射影コンテキストは
 // sim レーン用の決定論構築 (BuildSimWorldContext) を 1 回だけ組んで使い回す。
 // M75e: 自動レイアウトのメモも走査 1 回ぶん共有する (結果は変えない。World はこの間書き換えない)
+// wcOverride = エディタが描いた射影の文脈 (HitTestAll 用。null = sim 用の決定論構築)
 template <typename F>
-void ForEachUiElement(World& world, int canvasW, int canvasH, F&& fn)
+void ForEachUiElement(World& world, int canvasW, int canvasH, F&& fn,
+                      const uilayout::UIWorldContext* wcOverride = nullptr)
 {
     uilayout::UIWorldContext wcData;
     const uilayout::UIWorldContext* wc =
-        uilayout::BuildSimWorldContext(world, canvasW, canvasH, wcData) ? &wcData : nullptr;
+        wcOverride != nullptr
+            ? wcOverride
+            : (uilayout::BuildSimWorldContext(world, canvasW, canvasH, wcData) ? &wcData : nullptr);
     uilayout::LayoutScratch scratch;
     const ComponentTypeId req[] = { UIElementComponent::sTypeId };
     world.ForEachArchetype(req, [&](Archetype& arch) {
@@ -48,73 +54,146 @@ void ForEachUiElement(World& world, int canvasW, int canvasH, F&& fn)
 
 } // namespace
 
+namespace {
+
+// 手前順のキー。HitTest / HitTestAll が共有する (最大 = 最前面)
+struct HitKey {
+    int32_t sortOrder = 0;
+    int32_t order = 0;
+    uint32_t index = 0;
+};
+
+// a が b より手前か。(キャンバスの sortOrder, order, entity.index) の辞書式比較
+bool IsFrontOf(const HitKey& a, const HitKey& b)
+{
+    if (a.sortOrder != b.sortOrder) {
+        return a.sortOrder > b.sortOrder;
+    }
+    if (a.order != b.order) {
+        return a.order > b.order;
+    }
+    return a.index > b.index;
+}
+
+// 要素 e が点 (pointX, pointY) (既定キャンバス座標) に当たるか。当たれば手前順のキーを返す。
+// HitTest と HitTestAll の候補の述語はこの 1 本 (描画と同じ規則)
+bool TestElementHit(World& world, int canvasW, int canvasH, float pointX, float pointY, EntityID e,
+                    const UIElementComponent& el, int32_t orderBump, const uilayout::UIWorldContext* wc,
+                    uilayout::LayoutScratch& scratch, HitKey& outKey)
+{
+    const uilayout::UIResolved res = uilayout::Resolve(world, e, canvasW, canvasH, wc, &scratch);
+    if (!res.visible) {
+        return false;
+    }
+    // M75c: 点は既定キャンバス座標で来る。要素の属するキャンバスの単位へ
+    // 直してから判定する (Canvas の無い要素は 1.0f で割る = ビット恒等)
+    const EntityID canvasE = uilayout::FindCanvas(world, e);
+    const uilayout::CanvasInfo cv = uilayout::CanvasOfEntity(world, canvasE, canvasW, canvasH);
+    const float x = pointX / cv.scale;
+    const float y = pointY / cv.scale;
+    if (!res.hasXform) {
+        // 可視矩形 (祖先クリップ適用済み) で判定 (ResolveVisibleRect と同じ式)
+        const auto vis = uilayout::Intersect(
+            res.rect, uilayout::ResolveClipRect(world, e, canvasW, canvasH, wc, &scratch));
+        if (vis.w <= 0.0f || vis.h <= 0.0f || x < vis.x || x >= vis.x + vis.w || y < vis.y
+            || y >= vis.y + vis.h) {
+            return false;
+        }
+    } else {
+        // 回転/スケール (M75a): 点を要素のフレームへ逆変換して軸平行矩形で判定する。
+        // クリップは祖先の AABB で近似 (描画側のシザーと同じ AABB)
+        const auto clip = uilayout::ResolveClipRect(world, e, canvasW, canvasH, wc, &scratch);
+        if (clip.w <= 0.0f || clip.h <= 0.0f || x < clip.x || x >= clip.x + clip.w || y < clip.y
+            || y >= clip.y + clip.h) {
+            return false;
+        }
+        uilayout::UIXform inv;
+        if (!uilayout::InvertXform(res.xform, inv)) {
+            return false; // scale 0 = 面積ゼロ = 当たらない
+        }
+        float lx = 0.0f, ly = 0.0f;
+        uilayout::XformPoint(inv, x, y, lx, ly);
+        const uilayout::UIRect& r = res.rect;
+        if (r.w <= 0.0f || r.h <= 0.0f || lx < r.x || lx >= r.x + r.w || ly < r.y
+            || ly >= r.y + r.h) {
+            return false;
+        }
+    }
+    // 最前面 = (キャンバスの sortOrder, order, entity.index) の最大 (M75c)。
+    // UIRenderer の描画順と同じキー。M75g: 開いた Dropdown の一覧は order を底上げ
+    outKey.sortOrder = uilayout::CanvasSortOrder(world, canvasE);
+    outKey.order = el.order + orderBump;
+    outKey.index = e.index;
+    return true;
+}
+
+} // namespace
+
 EntityID HitTest(World& world, int canvasW, int canvasH, float pointX, float pointY)
 {
     EntityID best = kNullEntity;
-    int32_t bestSort = 0;
-    int32_t bestOrder = 0;
+    HitKey bestKey;
     bool have = false;
     ForEachUiElement(world, canvasW, canvasH,
                      [&](EntityID e, const UIElementComponent& el, int32_t orderBump,
                          const uilayout::UIWorldContext* wc, uilayout::LayoutScratch& scratch) {
-                         const uilayout::UIResolved res =
-                             uilayout::Resolve(world, e, canvasW, canvasH, wc, &scratch);
-                         if (!res.visible) {
+                         HitKey key;
+                         if (!TestElementHit(world, canvasW, canvasH, pointX, pointY, e, el, orderBump,
+                                             wc, scratch, key)) {
                              return;
                          }
-                         // M75c: 点は既定キャンバス座標で来る。要素の属するキャンバスの単位へ
-                         // 直してから判定する (Canvas の無い要素は 1.0f で割る = ビット恒等)
-                         const EntityID canvasE = uilayout::FindCanvas(world, e);
-                         const uilayout::CanvasInfo cv =
-                             uilayout::CanvasOfEntity(world, canvasE, canvasW, canvasH);
-                         const float x = pointX / cv.scale;
-                         const float y = pointY / cv.scale;
-                         if (!res.hasXform) {
-                             // 可視矩形 (祖先クリップ適用済み) で判定 (ResolveVisibleRect と同じ式)
-                             const auto vis = uilayout::Intersect(
-                                 res.rect,
-                                 uilayout::ResolveClipRect(world, e, canvasW, canvasH, wc,
-                                                           &scratch));
-                             if (vis.w <= 0.0f || vis.h <= 0.0f || x < vis.x
-                                 || x >= vis.x + vis.w || y < vis.y || y >= vis.y + vis.h) {
-                                 return;
-                             }
-                         } else {
-                             // 回転/スケール (M75a): 点を要素のフレームへ逆変換して軸平行矩形で判定する。
-                             // クリップは祖先の AABB で近似 (描画側のシザーと同じ AABB)
-                             const auto clip = uilayout::ResolveClipRect(world, e, canvasW,
-                                                                         canvasH, wc, &scratch);
-                             if (clip.w <= 0.0f || clip.h <= 0.0f || x < clip.x
-                                 || x >= clip.x + clip.w || y < clip.y || y >= clip.y + clip.h) {
-                                 return;
-                             }
-                             uilayout::UIXform inv;
-                             if (!uilayout::InvertXform(res.xform, inv)) {
-                                 return; // scale 0 = 面積ゼロ = 当たらない
-                             }
-                             float lx = 0.0f, ly = 0.0f;
-                             uilayout::XformPoint(inv, x, y, lx, ly);
-                             const uilayout::UIRect& r = res.rect;
-                             if (r.w <= 0.0f || r.h <= 0.0f || lx < r.x || lx >= r.x + r.w
-                                 || ly < r.y || ly >= r.y + r.h) {
-                                 return;
-                             }
-                         }
-                         // 最前面 = (キャンバスの sortOrder, order, entity.index) の最大 (M75c)。
-                         // UIRenderer の描画順と同じキー。M75g: 開いた Dropdown の一覧は order を底上げ
-                         const int32_t sortOrder = uilayout::CanvasSortOrder(world, canvasE);
-                         const int32_t order = el.order + orderBump;
-                         if (!have || sortOrder > bestSort
-                             || (sortOrder == bestSort
-                                 && (order > bestOrder
-                                     || (order == bestOrder && e.index > best.index)))) {
+                         if (!have || IsFrontOf(key, bestKey)) {
                              best = e;
-                             bestSort = sortOrder;
-                             bestOrder = order;
+                             bestKey = key;
                              have = true;
                          }
                      });
     return best;
+}
+
+void HitTestAll(World& world, int canvasW, int canvasH, float pointX, float pointY,
+                std::vector<EntityID>& out, const uilayout::UIWorldContext* worldCtx)
+{
+    struct Hit {
+        EntityID e;
+        HitKey key;
+    };
+    std::vector<Hit> hits;
+    ForEachUiElement(world, canvasW, canvasH,
+                     [&](EntityID e, const UIElementComponent& el, int32_t orderBump,
+                         const uilayout::UIWorldContext* wc, uilayout::LayoutScratch& scratch) {
+                         HitKey key;
+                         if (TestElementHit(world, canvasW, canvasH, pointX, pointY, e, el, orderBump,
+                                            wc, scratch, key)) {
+                             hits.push_back({ e, key });
+                         }
+                     },
+                     worldCtx);
+    // index は一意なのでキーは全順序 (走査順に依らない)
+    std::sort(hits.begin(), hits.end(),
+              [](const Hit& a, const Hit& b) { return IsFrontOf(a.key, b.key); });
+    out.clear();
+    out.reserve(hits.size());
+    for (const Hit& h : hits) {
+        out.push_back(h.e);
+    }
+}
+
+bool IsNavMember(World& world, int canvasW, int canvasH, const uilayout::UIWorldContext* wc,
+                 uilayout::LayoutScratch* scratch, EntityID e)
+{
+    // 候補の判定は uiwidgets::IsFocusCandidate の 1 本 (旧来の要素は UIElement.focusable、
+    // ウィジェットの根は「操作可能 && navigationMode != None」、M75f)
+    if (!IsEntityActive(world, e) || !uiwidgets::IsFocusCandidate(world, e)) {
+        return false;
+    }
+    // M75g: 閉じた一覧 / 使われていない項目には飛ばない。Dropdown が開いている間は一覧の中だけ
+    if (uiwidgets::IsUiHidden(world, e) || !uiwidgets::IsInModalScope(world, e)) {
+        return false;
+    }
+    // 祖先クリップで完全に隠れた要素は候補から外す (スクロール範囲外の項目へ飛ばない)
+    const auto vis = uilayout::ResolveVisibleRect(world, e, canvasW, canvasH, wc, scratch);
+    return vis.w > 0.0f && vis.h > 0.0f;
 }
 
 EntityID FindNextFocus(World& world, int canvasW, int canvasH, EntityID current, int dir)
@@ -127,19 +206,9 @@ EntityID FindNextFocus(World& world, int canvasW, int canvasH, EntityID current,
     const uilayout::UIWorldContext* wc =
         uilayout::BuildSimWorldContext(world, canvasW, canvasH, wcData) ? &wcData : nullptr;
     uilayout::LayoutScratch scratch;
-    // 候補の判定は uiwidgets::IsFocusCandidate の 1 本 (旧来の要素は UIElement.focusable、
-    // ウィジェットの根は「操作可能 && navigationMode != None」、M75f)
+    // 候補の判定は IsNavMember の 1 本 (エディタのナビ可視化も同じ関数を通る)
     const auto consider = [&](EntityID e) {
-        if (!IsEntityActive(world, e) || !uiwidgets::IsFocusCandidate(world, e)) {
-            return;
-        }
-        // M75g: 閉じた一覧 / 使われていない項目には飛ばない。Dropdown が開いている間は一覧の中だけ
-        if (uiwidgets::IsUiHidden(world, e) || !uiwidgets::IsInModalScope(world, e)) {
-            return;
-        }
-        // 祖先クリップで完全に隠れた要素は候補から外す (スクロール範囲外の項目へ飛ばない)
-        const auto vis = uilayout::ResolveVisibleRect(world, e, canvasW, canvasH, wc, &scratch);
-        if (vis.w <= 0.0f || vis.h <= 0.0f) {
+        if (!IsNavMember(world, canvasW, canvasH, wc, &scratch, e)) {
             return;
         }
         const auto rect = uilayout::ResolveRect(world, e, canvasW, canvasH, wc, &scratch);
@@ -259,10 +328,14 @@ uint32_t BitsFor(const UIInteractionState& state, EntityID e)
 void Evaluate(World& world, const InputSnapshot& in, const InputSnapshot& prevIn,
               const InputActions* actions, UIInteractionState& state, TickEvents* events)
 {
-    (void)prevIn; // M75h (InputField のキーエッジ) が読む。配線だけ先に通してある
     TickEvents localEvents;
     TickEvents& ev = (events != nullptr) ? *events : localEvents;
     ev = TickEvents{};
+    // M111k: InputField が編集のキーを「押した tick」だけ読めるよう、前 tick との差を載せる
+    for (size_t i = 0; i < sizeof(ev.keyEdges); ++i) {
+        ev.keyEdges[i] = static_cast<uint8_t>(in.keys[i] & ~prevIn.keys[i]);
+    }
+    ev.pointerPressEdge = in.MouseDown(0) && !prevIn.MouseDown(0);
     // clicked / changed は 1 tick だけ立つ値。ここで必ず落とす
     state.clicked = kNullEntity;
     state.changed = kNullEntity;
@@ -372,8 +445,13 @@ void Evaluate(World& world, const InputSnapshot& in, const InputSnapshot& prevIn
         const auto navPressed = [actions](const char* name) {
             return (actions->ActionState(HashStr(name)) & kActionPressed) != 0;
         };
+        // M111k: InputField の編集中は UINav* / Submit の通常の意味を止める (Space は文字、矢印はキャレット、
+        // Enter は確定 = InputField の規則で読む)。Cancel は ev.cancel へ載せるだけで、Escape の扱いは InputField が決める
+        const bool inputEditing = !uiinput::EditingField(world, state.focused).IsNull();
         int dir = -1;
-        if (navPressed(kActionNavUp)) {
+        if (inputEditing) {
+            // フォーカス移動もクリックへの合流もしない
+        } else if (navPressed(kActionNavUp)) {
             dir = uinav::kNavUp;
         } else if (navPressed(kActionNavDown)) {
             dir = uinav::kNavDown;
@@ -404,10 +482,11 @@ void Evaluate(World& world, const InputSnapshot& in, const InputSnapshot& prevIn
         // Submit = フォーカス中の要素を「クリックした」ことにする (マウスと同じ出口へ合流させる)。
         // マウスの click より後なので、同 tick で両方来たら Submit が勝つ。
         // M75f: 操作できないウィジェットはクリックにしない
-        if (state.focused != kNullEntity && navPressed(kActionSubmit)
+        if (!inputEditing && state.focused != kNullEntity && navPressed(kActionSubmit)
             && !(uiwidgets::IsWidgetRoot(world, state.focused)
                  && !uiwidgets::IsInteractable(world, state.focused))) {
             state.clicked = state.focused;
+            ev.submitTarget = state.focused; // M111k: InputField の編集の開始
         }
         // M75g: Cancel は開いている Dropdown を閉じる (uiwidgets::Update が読む)
         ev.cancel = navPressed(kActionNavCancel);
