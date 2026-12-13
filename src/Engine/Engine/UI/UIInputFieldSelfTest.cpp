@@ -359,6 +359,35 @@ bool RunUIInputFieldSelfTest()
             d.Type(bn.W(), u"-");
             check(bn.TextOf(bn.a) == "-5", "input field: integer does not take a second leading '-'");
         }
+        // 既にある '-' の前へは数字も '.' も入らない ('-' が途中へ押し出されない。PR #10 の Codex 指摘)
+        {
+            const auto beforeMinus = [&](int contentType, const char16_t* chars) {
+                Bench bn;
+                Driver d;
+                d.actions = &actions;
+                bn.F(bn.a).contentType = contentType;
+                d.Click(bn.W(), bn.kAx, bn.kAy);
+                d.Type(bn.W(), u"-1");
+                d.Press(bn.W(), kVkHome);
+                d.Type(bn.W(), chars);
+                d.Press(bn.W(), kVkEnd);
+                d.Type(bn.W(), u"2");
+                return bn.TextOf(bn.a);
+            };
+            check(beforeMinus(kInputContentInteger, u"2") == "-12", "input field: integer rejects a digit before the leading '-'");
+            check(beforeMinus(kInputContentDecimal, u"3.") == "-12", "input field: decimal rejects a digit or '.' before the leading '-'");
+            // 選択で '-' ごと消すなら先頭でも入る ("-1" を全選択して "5")
+            Bench bn;
+            Driver d;
+            d.actions = &actions;
+            bn.F(bn.a).contentType = kInputContentInteger;
+            d.Click(bn.W(), bn.kAx, bn.kAy);
+            d.Type(bn.W(), u"-1");
+            bn.F(bn.a).selectionAnchor = 0;
+            bn.F(bn.a).caret = 2;
+            d.Type(bn.W(), u"5");
+            check(bn.TextOf(bn.a) == "5", "input field: replacing a selection that holds the '-' accepts a digit at the start");
+        }
         // パスワード: text は実際の文字、表示は '*'
         {
             Bench bn;
@@ -650,6 +679,37 @@ bool RunUIInputFieldSelfTest()
         const int32_t expect = static_cast<int32_t>((5.0f * 16.0f + 1.0f + v.scrollX) / 16.0f + 0.5f);
         check(f.caret == expect && f.selectionAnchor == expect,
               "input field: pressing a scrolled single line reads the position as shown (scroll added)");
+    }
+
+    // (17b) ScrollRect の中の InputField: ドラッグは祖先の ScrollRect へ渡らず、文字の選択を伸ばし続ける
+    //       (Unity の InputField は IDragHandler を持つ。PR #10 の Codex 指摘)。Toggle なら渡る (UIScrollSelfTest)
+    {
+        Scene sc;
+        const EntityID root = uiwidgets::CreateScrollView(sc, "Scroll").Id();
+        World& w = sc.GetWorld();
+        w.ApplyStructuralChanges();
+        GameObject content(&w, w.GetComponent<UIScrollRectComponent>(root)->content);
+        GameObject field = uiwidgets::CreateInputField(sc, "InnerField", 2.0f);
+        w.ApplyStructuralChanges();
+        PlaceTopLeft(w, field.Id(), 10.0f, 10.0f, 340.0f, 40.0f);
+        field.SetParent(content);
+        w.ApplyStructuralChanges();
+        auto& f = *w.GetComponent<UIInputFieldComponent>(field.Id());
+        uiinput::AssignText(f.text, "abcdefghijklmnop");
+        check(uiwidgets::DragScrollTarget(w, field.Id()) == kNullEntity,
+              "input field: a field inside a scroll rect keeps its own drag (DragScrollTarget is null)");
+        Driver d;
+        d.actions = &actions;
+        d.Tick(w, 830.0f, 430.0f, false);
+        d.Tick(w, 830.0f, 430.0f, true);
+        d.Tick(w, 900.0f, 430.0f, true); // 閾値 (10) を越える
+        d.Tick(w, 980.0f, 430.0f, true);
+        const UIScrollRectComponent& sr = *w.GetComponent<UIScrollRectComponent>(root);
+        check(d.st.pressed == field.Id() && sr.dragging == 0 && sr.position.x == 0.0f && sr.position.y == 0.0f,
+              "input field: dragging inside a scroll rect does not hand the press to the scroll rect");
+        check(f.editing && f.caret > f.selectionAnchor,
+              "input field: dragging inside a scroll rect extends the text selection");
+        d.Tick(w, 980.0f, 430.0f, false);
     }
 
     // (18) ドラッグ選択・Shift + クリック・Shift + 矢印・畳み

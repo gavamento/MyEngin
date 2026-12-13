@@ -1161,8 +1161,11 @@ EntityID DragScrollTarget(World& world, EntityID pressed)
         return kNullEntity;
     }
     if (world.GetComponent<UISliderComponent>(pressed) != nullptr
-        || world.GetComponent<UIScrollbarComponent>(pressed) != nullptr) {
-        return kNullEntity; // 自分でドラッグを受けるウィジェット (Unity の IDragHandler を持つ)
+        || world.GetComponent<UIScrollbarComponent>(pressed) != nullptr
+        || world.GetComponent<UIInputFieldComponent>(pressed) != nullptr) {
+        // 自分でドラッグを受けるウィジェット (Unity の IDragHandler を持つ)。InputField はドラッグで文字を選ぶ
+        // (M111l)。引き取ると選択が閾値の所で止まり、親の ScrollRect が代わりに動く
+        return kNullEntity;
     }
     if (!IsInModalScope(world, pressed)) {
         return kNullEntity; // 開いた Dropdown の Blocker はドラッグを受けない

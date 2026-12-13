@@ -133,7 +133,7 @@ inline constexpr int kScrollUnrestricted = 0;
 inline constexpr int kScrollElastic = 1;
 inline constexpr int kScrollClamped = 2;
 // 押した要素からドラッグを引き取る ScrollRect (Unity の pointerDrag の探し方: 押した所から祖先へ辿って最初の
-// ScrollRect)。押したのが Slider / Scrollbar なら自分でドラッグするので無し。開いた Dropdown の一覧の外も無し
+// ScrollRect)。押したのが Slider / Scrollbar / InputField なら自分でドラッグするので無し。開いた Dropdown の一覧の外も無し
 EntityID DragScrollTarget(World& world, EntityID pressed);
 // ホイールを受ける ScrollRect (ホバー中の要素から祖先へ辿って最初の ScrollRect。開いた Dropdown の一覧の外は無し)
 EntityID WheelScrollTarget(World& world, EntityID hovered);

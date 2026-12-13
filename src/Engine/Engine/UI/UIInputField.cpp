@@ -135,10 +135,17 @@ bool Accepts(const UIInputFieldComponent& f, uint32_t cp, int32_t at, const char
     }
     switch (f.contentType) {
     case kInputContentInteger:
-        return IsDigit(cp) || (cp == '-' && at == 0 && after[0] != '-');
     case kInputContentDecimal:
-        return IsDigit(cp) || (cp == '-' && at == 0 && after[0] != '-')
-            || (cp == '.' && std::strchr(after, '.') == nullptr);
+        // '-' は先頭にだけ置ける。既にある '-' の前へは何も入れない (入れると '-' が途中へ押し出される:
+        // "-1" の先頭へ '2' で "2-1"、'.' で ".-1")
+        if (at == 0 && after[0] == '-') {
+            return false;
+        }
+        if (cp == '-') {
+            return at == 0;
+        }
+        return IsDigit(cp)
+            || (f.contentType == kInputContentDecimal && cp == '.' && std::strchr(after, '.') == nullptr);
     case kInputContentAlphanumeric:
         return IsDigit(cp) || (cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z');
     default:
