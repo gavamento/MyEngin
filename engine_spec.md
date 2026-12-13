@@ -245,8 +245,11 @@ Frame (EngineLoop)
   1. Update time / acquire input
   2. Detect and apply hot reloads at a safe point
   3. Run 0..5 ticks from the accumulator   ← RunOneTick, below
-  4. Rendering through Renderer
+  4. Rendering through Renderer (IEngineApp::OnRenderViews: the editor's Game View, previews,
+     and the Scene View's preparation — camera matrices, RT size, whether the UI board is shown)
   5. Render ImGui / Present
+     after the ImGui windows, before ImGui's draw data is submitted: Transform update again,
+     then IEngineApp::OnRenderViewsLate (the editor's Scene View draw, M111p)
 ```
 
 ```
@@ -278,6 +281,13 @@ Three consequences worth stating, because each one has caused a bug:
   fills the matrices), so it fails only in `Runtime.exe`. Do the work on the second tick instead.
 - **Output lanes run after the hash**, which is what lets audio, saving and scene transitions
   exist at all without entering the simulation state.
+- **The Scene View draws after the ImGui windows (M111p).** Gizmos, the Rect Tool and point
+  editing write `LocalTransform` / `RectTransform` inside ImGui; drawn in phase 4 the picture lagged
+  the gizmo by one frame. The camera is still fixed in phase 4 (the gizmos and the picture use the
+  same matrices, and camera input reaches the next frame as before), and the render target is
+  resized only there, because the ImGui image of this frame already holds its texture. The second
+  Transform update is a pure function of `LocalTransform` and is mostly skipped by the M51c
+  comparison (about 0.09 ms for 3,821 entities in Release), so it changes no simulation state.
 
 - **Adopted**: a fixed 60 Hz timestep drives the tick list above, and structural changes are applied at the end of each tick rather than the end of the frame (ADR-005). Replay reproducibility in Section 11.3 depends on it
 - Script execution order within the same phase is deterministic and follows registration order. Undefined ordering is not permitted under the consistency policy
@@ -1805,7 +1815,7 @@ the subset with a single root, no parts and no override list. See
 | Schema components | `assets/schemas/*.component.schema.json` registered at startup, **after built-ins and before script types** |
 | Generic field access | `GetComponentField` / `SetComponentField` by FNV-1a name hashes (ABI v11, M50d). Value copies only; the NoHash (C#) lane is blocked both ways for replay safety |
 | Schema codegen | Generated from the runtime registry (no re-parse): `<project>/cache/Generated/SchemaComponents.gen.h` (layout mirror + typed accessors + `static_assert`s) and `assets/scripts/Generated/Schema.gen.cs` (constants + typed accessors). Name hashes are baked, TypeIds never are |
-| Asset editing | Mini-scene edit mode: the asset is expanded into a private `Scene`; only `EditorApp::OnImGui`/`OnRenderViews` swap `ctx.scene`, so the tick path is untouched |
+| Asset editing | Mini-scene edit mode: the asset is expanded into a private `Scene`; only `EditorApp::OnImGui`/`OnRenderViews`/`OnRenderViewsLate` swap `ctx.scene`, so the tick path is untouched |
 
 ### 10.2 Cooked asset cache (`cache/cooked/`, M51b)
 

@@ -3298,12 +3298,25 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             const double tImGui = clock.Now();
 
             // ---- フェーズ 8: ImGui 描画 / Present ----
+            double lateRenderSec = 0.0;
             if (imguiEnabled) {
                 imgui.BeginFrame();
                 app.OnImGui(ctx);
+                // OnImGui で動かした物 (ギズモ等) を同じフレームのビューへ載せる。ワールド行列はフェーズ 6 と同じく
+                // LocalTransform の純関数なので、ここでもう一度回しても sim 状態は変わらない
+                if (app.WantsRenderViewsLate(ctx)) {
+                    const double tLate = clock.Now();
+                    prof::SetMemTag(prof::MemTag::Render);
+                    transformSystem.Update(scene.GetWorld());
+                    app.OnRenderViewsLate(ctx);
+                    prof::SetMemTag(prof::MemTag::EditorUi);
+                    lateRenderSec = clock.Now() - tLate;
+                }
                 imgui.EndFrame();
             }
-            timings.imguiMs = static_cast<float>((clock.Now() - tImGui) * 1000.0);
+            // 遅らせたビューの描画は描画の時間へ数える (ImGui の時間に混ぜない)
+            timings.renderMs += static_cast<float>(lateRenderSec * 1000.0);
+            timings.imguiMs = static_cast<float>((clock.Now() - tImGui - lateRenderSec) * 1000.0);
             prof::SetMemTag(prof::MemTag::General);
             if (!config.screenshotPath.empty()) {
                 if (config.screenshotEvery > 0) {

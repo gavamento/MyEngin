@@ -334,13 +334,15 @@ void SceneViewWindow::OnRenderViews(EngineContext& ctx, Selection& selection)
     // 死んだ操縦対象をここで畳むので、ワイヤ・プレビュー・バナー・入力の 4 者が
     // 常に同じ 1 台を指す
     camTargetFid_ = ResolveCameraFid(ctx, selection);
-    previewValid_ = false; // 下の RenderCameraPreview が描けたときだけ立てる
+    prepared_ = false; // 下で行列まで決めたときだけ立てる (RenderLate はこれが無いと描かない)
 
     // 見えていないビュー (閉じた / タブの裏) は描かない。プレビュー窓もこのビューの中に
     // 重ねて出すものなので一緒に止まる。再び見えた最初のフレームだけ前の絵が残る
     if (!shownLastFrame_ || desiredW_ <= 0 || desiredH_ <= 0) {
         return;
     }
+    // ★RT の作り直しは ImGui より前のここだけで行う。OnImGui の ImGui::Image が渡したテクスチャを
+    //   同じフレームの RenderLate で作り直すと、ImGui の描画が解放済みの SRV を引く
     rt_.Resize(*ctx.device, desiredW_, desiredH_);
     if (!rt_.IsValid()) {
         return;
@@ -386,16 +388,12 @@ void SceneViewWindow::OnRenderViews(EngineContext& ctx, Selection& selection)
         farZ = uiboard::BoardFarZ(camPos_, fwd, ViewIsOrtho(), boardCanvas.w, boardCanvas.h, kFarZ);
     }
 
-    CameraOverride cam;
-    XMStoreFloat4x4(&cam.view, XMMatrixInverse(nullptr, camWorld));
-    cam.position = camPos_;
-    cam.fovYDeg = kEditorFovDeg;
-    cam.nearZ = kNearZ; // 下の lastProj_ と同じ定数から引く (既定値への暗黙依存を切る)
-    cam.farZ = farZ;
-    cam.debugViewMode = viewMode_; // M40b: Lit/Unlit/Wireframe (SceneView のみ)
-
-    // ギズモがレンダ画像とピクセル一致するよう、描画と同じ view/proj を保存する
-    lastView_ = cam.view;
+    // ギズモがレンダ画像とピクセル一致するよう、描画と同じ view/proj を保存する。
+    // ★カメラはここ (ImGui より前) で決め、OnImGui のギズモ・枠と RenderLate の描画が同じ行列を使う。
+    //   OnImGui の HandleCamera で動いたカメラは次のフレームのここで載る (絵と枠は常に同じフレームのカメラ)
+    XMStoreFloat4x4(&lastView_, XMMatrixInverse(nullptr, camWorld));
+    preparedCamPos_ = camPos_;
+    preparedFarZ_ = farZ;
     const XMMATRIX proj = mode2d
         ? XMMatrixOrthographicLH(2.0f * orthoSize2d_ * aspect, 2.0f * orthoSize2d_, kNearZ, farZ)
         : orthographic_
@@ -403,7 +401,38 @@ void SceneViewWindow::OnRenderViews(EngineContext& ctx, Selection& selection)
                                  static_cast<float>(rt_.Height()) * 0.02f, kNearZ, farZ)
         : XMMatrixPerspectiveFovLH(XMConvertToRadians(kEditorFovDeg), aspect, kNearZ, farZ);
     XMStoreFloat4x4(&lastProj_, proj);
-    // M55b: 射影の組み立てはここ 1 箇所で行い、描画側 (RenderSystem) には組み直させない。
+    prepared_ = true;
+}
+
+bool SceneViewWindow::WantsLateRender() const
+{
+    // 準備したあと、このフレームの OnImGui でも見えていた (閉じた / タブの裏に回ったなら描かない)
+    return prepared_ && shownLastFrame_ && rt_.IsValid();
+}
+
+void SceneViewWindow::CancelLateRender()
+{
+    prepared_ = false;
+    previewValid_ = false;
+}
+
+void SceneViewWindow::RenderLate(EngineContext& ctx, Selection& selection)
+{
+    previewValid_ = false; // 下の RenderCameraPreview が描けたときだけ立てる (次の OnImGui が読む)
+    if (!WantsLateRender()) {
+        prepared_ = false;
+        return;
+    }
+    prepared_ = false;
+
+    CameraOverride cam;
+    cam.view = lastView_;
+    cam.position = preparedCamPos_;
+    cam.fovYDeg = kEditorFovDeg;
+    cam.nearZ = kNearZ; // lastProj_ と同じ定数から引く (既定値への暗黙依存を切る)
+    cam.farZ = preparedFarZ_;
+    cam.debugViewMode = viewMode_; // M40b: Lit/Unlit/Wireframe (SceneView のみ)
+    // M55b: 射影の組み立ては OnRenderViews の 1 箇所で行い、描画側 (RenderSystem) には組み直させない。
     // 描画側が fovYDeg から透視を組み直すと、Ortho トグルがオーバーレイ/ギズモ/ピッキングに
     // しか効かず絵だけ透視のまま = 3 者が食い違う。
     // ジッタ (M55b) はこの行列を **元** に RenderSystem 側で載せる — lastProj_ は

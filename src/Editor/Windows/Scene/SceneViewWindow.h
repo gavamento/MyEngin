@@ -44,8 +44,16 @@ public:
     // 2D モード (正射影 + XY 正面)。レイアウト保存の対象で、シーンには保存しない。
     // 切り替えの副作用 (カメラ姿勢の退避と復元) は次の OnRenderViews が SyncMode2d で行う
     bool mode2d = false;
-    void OnRenderViews(EngineContext& ctx, Selection& selection); // フェーズ 6: RT へ描画 + 補助線
+    // フェーズ 6 (ImGui より前): 描画の準備。カメラ行列・RT の大きさ・UI 板を出すかを決める。描画はしない
+    void OnRenderViews(EngineContext& ctx, Selection& selection);
     void OnImGui(EngineContext& ctx, Selection& selection, UndoStack& undo, EditorSettings& settings);
+    // OnImGui の後 (IEngineApp::OnRenderViewsLate): 準備したカメラで RT へ描く + 補助線。
+    // ImGui の中の編集 (ギズモ・Rect Tool・点の編集) が同じフレームの絵に載る。呼ぶ前に WorldMatrix を更新しておくこと
+    void RenderLate(EngineContext& ctx, Selection& selection);
+    // このフレームに RenderLate で描くか (準備済み + このフレームの OnImGui でも見えていた)
+    bool WantsLateRender() const;
+    // 準備したシーンを描けなくなった (アセット編集の開始・終了で描く対象が変わった) ときに描画を取りやめる
+    void CancelLateRender();
     // デバイス復旧 (M88): RT と遅延 Init のパスを手放す。次の OnRenderViews / ピック要求で作り直される
     void ReleaseGpu();
 
@@ -66,7 +74,7 @@ public:
         const uilayout::UIWorldContext* worldCtx = nullptr;
     };
     void SetUiBoardInput(const UiBoardInput& in) { uiBoardIn_ = in; }
-    // 直近の OnRenderViews で板を描いたか。描いたなら板のキャンバス寸法 (= ワールド寸法)
+    // 直近の OnRenderViews で板を描くと決めたか。決めたなら板のキャンバス寸法 (= ワールド寸法)
     bool UiBoardDrawn() const { return uiBoardDrawn_; }
     int UiBoardCanvasW() const { return uiBoardCanvasW_; }
     int UiBoardCanvasH() const { return uiBoardCanvasH_; }
@@ -267,14 +275,19 @@ private:
     int desiredW_ = 0;
     int desiredH_ = 0;
     // 直近の OnImGui でビューが実際に見えていたか (閉じた / タブの裏 = false)。
-    // ★OnRenderViews は OnImGui より**前**に走るので「前フレームの可視性」で判定する。
+    // ★OnRenderViews は OnImGui より**前**に走るので「前フレームの可視性」で判定する
+    //   (RenderLate では同じフレームの可視性になる)。
     //   これが無いと、見えていないビューも毎フレーム GBuffer + RT の全パスを描いていた
     bool shownLastFrame_ = false;
     const LookOverride* look_ = nullptr; // SetLook (M109)
 
-    // 描画に使った view/proj (ギズモがピクセル一致するよう OnRenderViews で保存)
+    // 描画に使った view/proj (ギズモがピクセル一致するよう OnRenderViews で保存し、RenderLate もこれで描く)
     DirectX::XMFLOAT4X4 lastView_ = {};
     DirectX::XMFLOAT4X4 lastProj_ = {};
+    // OnRenderViews で決めたカメラの残り (camPos_ は OnImGui の HandleCamera が動かすので別に持つ)
+    DirectX::XMFLOAT3 preparedCamPos_ = { 0.0f, 0.0f, 0.0f };
+    float preparedFarZ_ = 0.0f;
+    bool prepared_ = false; // このフレームの OnRenderViews が行列まで決めた (RenderLate が消費する)
 
     // ギズモ状態
     ImGuizmo::OPERATION gizmoOp_ = ImGuizmo::TRANSLATE;
@@ -340,7 +353,7 @@ private:
     float frustumFar_ = 25.0f;    // 視錐台の**表示上の**打ち切り距離 (実 farZ が小さければそちら)
     ToolbarFlow toolbarFlow_;     // M47b追補: パネルが狭いときのツールバー折り返し
     RenderTexture previewRt_;
-    bool previewValid_ = false;   // 直近の OnRenderViews でプレビューを描けたか
+    bool previewValid_ = false;   // 直近の RenderLate でプレビューを描けたか
     std::string previewLabel_;    // プレビュー窓とバナーに出す対象カメラの名前
     // 操縦ドラッグ中の Undo 記録 (ドラッグ全体で 1 エントリ = ギズモと同じ流儀)。
     // 対象 fileId を控えるのは、記録の途中で対象が消えても同じ相手で閉じるため

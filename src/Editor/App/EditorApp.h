@@ -69,6 +69,9 @@ public:
     void OnTick(EngineContext& ctx) override;
     void OnRenderViews(EngineContext& ctx) override;
     void OnImGui(EngineContext& ctx) override;
+    // SceneView の描画は OnImGui の後 (ギズモ・Rect Tool で動かした物を同じフレームの絵に載せる)
+    bool WantsRenderViewsLate(EngineContext& ctx) override;
+    void OnRenderViewsLate(EngineContext& ctx) override;
     // M56f: 焼いたプローブ束を**デバイスより先に**解放する。ComPtr のデストラクタ任せに
     // すると EditorApp の破棄 (= device.Shutdown の後) まで生き残る。
     // ★同じ問題は preview_ (AssetPreviewCache) にもあるが、そちらはここで解放していない
@@ -197,6 +200,9 @@ private:
 
     std::unique_ptr<ActorEdit> actorEdit_; // 非 null = 編集モード中
     TransformSystem actorTransform_;       // ミニシーンの WorldMatrix はエンジン tick が回さない
+    // OnRenderViews で SceneView の準備に使ったシーン (アセット編集のミニシーン or 本シーン)。
+    // OnImGui で編集の開始・終了が起きると描く対象が変わるので、OnRenderViewsLate で突き合わせる
+    const Scene* sceneViewPreparedScene_ = nullptr;
 
     Selection selection_;
     UndoStack undo_;

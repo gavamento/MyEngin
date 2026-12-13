@@ -497,6 +497,11 @@ public:
     virtual void OnTick(EngineContext&) {}        // 固定 tick 毎 (spec 5.3 フェーズ 3 スロット)
     virtual void OnRenderViews(EngineContext&) {} // フェーズ 6: 独自 RT への描画 (エディタの SceneView 等)
     virtual void OnImGui(EngineContext&) {}       // 描画フレーム毎 (spec 5.3 フェーズ 8)
+    // フェーズ 8 の OnImGui の後、ImGui を画面へ描く前 (ImGui が有効なときだけ)。true を返したフレームは
+    // WorldMatrix を更新し直してから OnRenderViewsLate を呼ぶ。ImGui の中の編集 (ギズモ等) を同じフレームの
+    // 独自 RT の絵に載せるための口 (エディタの SceneView)。RT の作り直しはここでしない (ImGui が SRV を握っている)
+    virtual bool WantsRenderViewsLate(EngineContext&) { return false; }
+    virtual void OnRenderViewsLate(EngineContext&) {}
     virtual void OnShutdown(EngineContext&) {}
     // デバイス消失からの復旧 (M88)。Lost: アプリが持つ GPU オブジェクト (RT・ImTextureID 等) を
     // 手放す。旧デバイスは使えない (D3D を呼んではいけない)。Restored: 新デバイスで作り直す

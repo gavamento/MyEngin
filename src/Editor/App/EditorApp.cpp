@@ -598,6 +598,34 @@ bool EditorApp::GameOwnsKeyboard()
     return ImGui::GetCurrentContext() == nullptr || !ImGui::GetIO().WantTextInput;
 }
 
+bool EditorApp::WantsRenderViewsLate(EngineContext& ctx)
+{
+    const Scene* const current = actorEdit_ ? &actorEdit_->scene : ctx.scene;
+    if (current != sceneViewPreparedScene_) {
+        // OnImGui でアセット編集の開始・終了があった: 準備したカメラ・板は別のシーンのもの。
+        // このフレームは描かず、前の絵のまま 1 フレーム待つ (次の OnRenderViews で準備し直す)
+        sceneView_.CancelLateRender();
+        return false;
+    }
+    return sceneView_.WantsLateRender();
+}
+
+void EditorApp::OnRenderViewsLate(EngineContext& ctx)
+{
+    // 本シーンの WorldMatrix は EngineLoop がこの直前に更新済み。ミニシーンはエンジンの tick に
+    // 載っていないので、OnRenderViews と同じく自前で更新する
+    if (actorEdit_) {
+        Scene* const mainScene = ctx.scene;
+        ctx.scene = &actorEdit_->scene;
+        actorEdit_->scene.GetWorld().ApplyStructuralChanges();
+        actorTransform_.Update(actorEdit_->scene.GetWorld());
+        sceneView_.RenderLate(ctx, selection_);
+        ctx.scene = mainScene;
+    } else {
+        sceneView_.RenderLate(ctx, selection_);
+    }
+}
+
 void EditorApp::OnRenderViews(EngineContext& ctx)
 {
     // 水面プレビュー: Edit 中かつオンの間だけ、描画専用の経過秒を進める。Play 中・オフでは 0 に戻す
@@ -632,8 +660,10 @@ void EditorApp::OnRenderViews(EngineContext& ctx)
         actorTransform_.Update(actorEdit_->scene.GetWorld());
         sceneView_.OnRenderViews(ctx, selection_); // selection_ は編集中アセット側 (中身を入替済み)
         ctx.scene = mainScene;
+        sceneViewPreparedScene_ = &actorEdit_->scene;
     } else {
         sceneView_.OnRenderViews(ctx, selection_);
+        sceneViewPreparedScene_ = ctx.scene;
     }
     gameView_.OnRenderViews(ctx); // GameView は常に本シーン (編集モードでも実行結果を見せる)
     preview_.OnRenderViews(ctx);  // アセットサムネイル生成 (D3D 描画はこのフェーズのみ)
