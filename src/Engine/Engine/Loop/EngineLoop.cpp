@@ -21,6 +21,7 @@
 #include "Engine/Engine/Asset/CookedCache.h"
 #include "Engine/Engine/Asset/AssetDatabase.h"
 #include "Engine/Engine/Physics/Rigid/CollisionSystem.h"
+#include "Engine/Engine/UI/UIInputField.h" // M111l: 文字入力の信号 (AnyEditing)
 #include "Engine/Engine/Demo/DemoContent.h" // M75f: --ui-demo-input の台本 (UiDemoScriptInput)
 #include "Engine/Engine/App/DisplaySettings.h" // v19: 表示モードの保存と起動時のモード
 #include "Engine/Engine/HotReload/DllReloader.h"
@@ -2091,8 +2092,13 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
         return true;
     };
 
+    bool uiEditingAtFrameEnd = false; // 前フレーム末の World に編集中の InputField があったか (Platform の文字入力の信号の元)
     while (running) {
         // ---- フェーズ 1: 時間更新 / 入力取得 ----
+        // M111l: 貼り付け (Ctrl+V) を文字キューへ積むかは、メッセージの処理 (PumpMessages) の中で決まる。
+        // 門は「前フレーム末に編集中の InputField がある」かつ「ゲームがキーボードを持つ」(エディタで ImGui の
+        // 文字入力欄が使っている間は持たない)。入力欄を使わないゲームの Ctrl+V は何も読まない
+        input.SetTextInputActive(uiEditingAtFrameEnd && app.GameOwnsKeyboard());
         if (!window.PumpMessages()) {
             break;
         }
@@ -2572,6 +2578,17 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
             if (ctx.requestExit) {
                 break;
             }
+        }
+        uiEditingAtFrameEnd = uiinput::AnyEditing(scene.GetWorld());
+        // ---- InputField のコピー / 切り取り (M111l): フレーム末にクリップボードへ書く ----
+        // sim (uiinput) が選択範囲の文字列を ctx.uiClipboardOut へ置いている (切り取りは削除より前の値)。
+        // 書くのは人が操作している実行だけ: 記録の検証・ネット・撮影では捨てる。ゲームがキーボードを持たない間
+        // (ImGui の文字入力欄の Ctrl+C) も書かない
+        if (!ctx.uiClipboardOut.empty()) {
+            if (!verifying && !netEnabled && !clientEnabled && !config.IsCaptureRun() && app.GameOwnsKeyboard()) {
+                Input::WriteClipboardText(window.Hwnd(), ctx.uiClipboardOut.c_str());
+            }
+            ctx.uiClipboardOut.clear();
         }
         // 回らなかったフレームのマウス量を次へ持ち越す (回ったフレームは 0 が残る)。
         // ★スクラブ中とフォーカス喪失中は捨てる — 再開した 1 tick で視点が飛ぶ

@@ -248,6 +248,20 @@ A,B+18+19
   - text が変わった tick は `changed` を立てる (OnValueChanged)。
 - Ctrl+A (全選択) / Ctrl+C (コピー) / Ctrl+X (切り取り) / Ctrl+V (貼り付け) (sub-12): 貼り付けは D25 の経路 (Platform が文字キューへ、改行は 1 行のとき捨てる)。コピー / 切り取りの「クリップボードへ書く」は EngineLoop がフレーム末に、編集中の InputField の選択範囲を読んで行う (パスワードはコピーしない。記録の検証・ネット・再シム中はしない)。
 - マウス (sub-12): 押した位置のキャレット = 組版関数でクリック位置に最も近い文字境界。ドラッグで選択。表示のスクロール (後述) を考慮。
+- (sub-12 round 1 で追記) クリップボードの細目:
+  - **貼り付けの門**: Platform がクリップボードを読むのは、次の 2 つがともに真のときだけ。
+    - 前フレーム末に編集中の InputField がある。EngineLoop が World を読んで (sim は変えない) Platform へ伝える。sub-13 の IME の有効 / 無効と同じ信号。
+      - (sub-12 round 2) 信号は `Input::SetTextInputActive` / `TextInputActive()`。EngineLoop が前フレーム末に `uiinput::AnyEditing(world)` を取り、フレーム頭に設定する。初期値は false。1 フレーム遅れなので、編集を始めたフレームの Ctrl+V は読まない (安全側)。
+    - ゲームがキーボードを持つ (`IEngineApp::GameOwnsKeyboard`。エディタは `!ImGui::GetIO().WantTextInput`)。
+    - この門が無いと、入力欄を使っていないゲーム中の Ctrl (しゃがみ等) + V だけで、クリップボードの中身が文字キュー → InputSnapshot に入る。その結果、.rep に残り、ネット (`NetProtocol.cpp` は InputSnapshot を丸ごと送る) で他者へ流れる。
+  - **コピー / 切り取りの経路**: sim が tick 内で、選択範囲の UTF-8 を `TickEvents::clipboardOut` → `EngineContext::uiClipboardOut` へ渡す (切り取りは削除前の値を同じ関数で取る)。EngineLoop がフレーム末に書く。
+    - 「EngineLoop が選択を読む」から改めた。理由は、フレーム内に複数 tick があっても壊れないこと、パスワードの判定が 1 か所で済むこと。
+    - 書かない条件は次のとおり: 検証・ネット・クライアント・撮影の run、`GameOwnsKeyboard` が偽、再シム (ts.resim の出力は捨てる)。
+  - 文字キューは 264 (1 回の貼り付けは 256 文字まで)。CaptureSnapshot は先頭 8 文字を写し、残りは次の tick へ持ち越す。InputSnapshot は変えない。
+  - 貼り付けの改行は、1 行の欄では捨て、複数行の欄 (lineType 1 / 2 のどちらも) では入れる (uGUI の Append と同じ: `if (!multiLine && (c == '\t' || c == '\r' || c == 10)) return;`)。
+  - パスワードは、コピーも切り取りもしない (切り取りでも消さない)。読み取り専用の切り取りは、値は渡すが消さない。Ctrl + Alt (AltGr) は命令として読まない。Shift + クリックで選択を伸ばす。
+  - ↑ ↓ は、先頭の行の上で先頭へ、最後の行の下で末尾へ動く。前回の x は覚えない。
+  - 折り返しの行末の境界は、次の行の頭と同じ添字になる (Unity は行末側。既知の差として受け入れる)。
 - 表示 (描画の上書き、D23): textGraphic の UIElement の位置・書式 (UITextStyle があればそれ) で `text` を描く。空ならプレースホルダの要素を描き、空でなければ隠す。パスワードは文字数ぶんの '*'。キャレット = 幅 `caretWidth` の縦棒、編集中だけ、`(現在の tick − 最後に編集した tick)` から決まる 0.5 秒周期の点滅 (tick から導く = スクショが決定的)。選択範囲 = selectionColor の矩形を文字の下に。
 - 表示のスクロール (状態を持たない純関数、描画とクリック位置の換算で共有): 1 行は「キャレットが見える最小の左ずらし」、複数行は「キャレットの行が見える最小の上ずらし」。
 - 組版は新経路 (sub-07 の関数、richText は常に off)。
@@ -443,3 +457,9 @@ A (sub-01〜06) と B〜19 (sub-07〜14) は独立。司会は番号順に直列
   - 「0.5 秒周期」の曖昧さを解消した。
   - 既定の色を uGUI のソースで裏取りした (caret / selection は一致)。caretWidth を 2 にした理由を残した。
   - `--ui-demo-input` の台本の kPeriod を 490 → 570 に延ばしたことを承認した。kStart 30 + 570 = 600 tick で 1 周が収まり、既存の手の tick は変わらない。
+- 2026-12-13 sub-12 round 1 (planner の穴 + coder の逸脱):
+  - [穴] 貼り付けに門が無かった (D25 は経路だけを決めていた)。InputSnapshot は .rep とネットに丸ごと載るので、入力欄の無いゲームで Ctrl + V を押すとクリップボードが外へ出る。
+    - 「前フレーム末に編集中の InputField がある」ことを門に加えた (REWORK の must)。
+    - 信号は sub-13 の IME の有効 / 無効と共用する。
+  - [逸脱を追認] コピーは、sim の値を ctx.uiClipboardOut 経由で渡す。GameOwnsKeyboard を新設した。改行・パスワード・↑↓・Shift + クリック・折り返し境界の細目を 4.1 19 に明記した。
+- 2026-12-13 sub-12 round 2: 貼り付けの門の信号名を `Input::TextInputActive` と記録した。sub-13 の IME もこれを読む。

@@ -80,6 +80,8 @@ public:
     void OnDeviceFatal(EngineContext& ctx, const DeviceFatalInfo& info) override;
     // Game ビューの画像だけがゲームの画面 (2026-09-14。範囲外のクリックはゲームに渡さない)
     bool GameMouseArea(InputRect& out) override;
+    // ImGui の文字入力欄が使っている間は、ゲームの InputField へ Ctrl+V / Ctrl+C を渡さない
+    bool GameOwnsKeyboard() override;
 
     bool saveSceneOnStart = false; // --save-scene-on-start (シーンリロード検証用)
     // M98d: 起動時に更新を自動確認してよいか (EditorMain が対話起動のときだけ立てる。CI / 検証の起動では通信しない)

@@ -428,6 +428,11 @@ void RunOneTick(TickServices& ts)
     // (simulateScripts) を通し、スクリプト層より前に置く。TimeControl のポーズ (stepSim) では止めない
     if (ctx.simulateScripts) {
         uiwidgets::Update(scene.GetWorld(), ctx.Input(), uiEvents, scene.UI());
+        // M111l: Ctrl+C / X の選択範囲。sim は値を渡すだけで、クリップボードへ書くのは EngineLoop (フレーム末)。
+        // 再シム (シークなどで過去の tick をなぞり直す) の出力は捨てる
+        if (!ts.resim && !uiEvents.clipboardOut.empty()) {
+            ctx.uiClipboardOut = std::move(uiEvents.clipboardOut);
+        }
     }
     // M51g: ゲームフローの tick ゲート。ポーズ/タイムスケールは dt を触らず「この tick でゲート対象を
     // 進めるか」で表す。ゲート対象 = 音響 (3.4) / アニメ (3.5) / 物理 (3.6、CC 込み) /

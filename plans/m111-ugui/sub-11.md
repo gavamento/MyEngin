@@ -1,7 +1,7 @@
 # sub-11: InputField の基本 (キーボード編集・表示・プレースホルダ・パスワード・Create メニュー)
 
 - 依存: sub-07
-- 状態: OK (commit は司会が記入)
+- 状態: OK (commit bc613a01)
 - 往復: 1
 
 ## やること

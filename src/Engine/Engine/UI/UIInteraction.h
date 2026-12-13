@@ -7,6 +7,7 @@
 // 評価はキャンバス座標で行い、描画とヒットテストは uilayout の同じ関数を通る。マウス位置は
 // InputSnapshot のゲーム面 px を uilayout::CanvasOfInput で換算する (窓の大きさに依らない)。
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "Engine/Core/Ecs/EntityID.h"
@@ -121,6 +122,9 @@ struct TickEvents {
     // uiwidgets::Update (uiinput::Update) が書く。sub-14 の OnSubmit / OnEndEdit が読む
     EntityID submitted = kNullEntity;  // Enter で確定した InputField
     EntityID endEdited = kNullEntity;  // 編集が終わった InputField (確定・Escape・フォーカス移動・他を押した)
+    // M111l: Ctrl+C / Ctrl+X でコピーされた選択範囲 (UTF-8)。空 = この tick は無い。クリップボードへ書くのは
+    // sim の外 (TickRunner が EngineContext::uiClipboardOut へ渡し、EngineLoop がフレーム末に書く)
+    std::string clipboardOut;
 };
 
 // 1 tick 分の評価。スクリプト層より前に 1 回だけ呼ぶ (TickRunner)。

@@ -48,11 +48,16 @@ inline constexpr int32_t kKeyRepeatIntervalTicks = 3;
 // 編集で読むキー (Win32 の VK。windows.h を引かない)
 inline constexpr uint8_t kVkBack = 0x08;
 inline constexpr uint8_t kVkReturn = 0x0D;
+inline constexpr uint8_t kVkShift = 0x10;
+inline constexpr uint8_t kVkControl = 0x11;
+inline constexpr uint8_t kVkMenu = 0x12; // Alt
 inline constexpr uint8_t kVkEscape = 0x1B;
 inline constexpr uint8_t kVkEnd = 0x23;
 inline constexpr uint8_t kVkHome = 0x24;
 inline constexpr uint8_t kVkLeft = 0x25;
+inline constexpr uint8_t kVkUp = 0x26;
 inline constexpr uint8_t kVkRight = 0x27;
+inline constexpr uint8_t kVkDown = 0x28;
 inline constexpr uint8_t kVkDelete = 0x2E;
 
 // ---- 文字列 (UTF-8) ----
@@ -72,20 +77,48 @@ void EndEdit(UIInputFieldComponent& f);
 // 1 コードポイントをキャレットに挿入する (選択は置き換え)。内容の種類・文字数の上限・255 バイトで弾けば false で何も変えない
 bool InsertCodePoint(UIInputFieldComponent& f, uint32_t cp);
 
+// 文字の要素の配置の入力 (キャレットの上下移動とマウスの換算が、描画と同じ組版を引くための束)。
+// 値は文字の要素 (textGraphic) から取る。advance は sim なら SimAdvanceSource、scratch は組版の作業領域
+struct TextFrame {
+    UITextStyleComponent style;     // DisplayStyle の結果
+    float fontScale = 1.0f;
+    float rectW = 0.0f;             // 文字の要素の矩形 (キャンバス単位)
+    float rectH = 0.0f;
+    int32_t align = 0;
+    uitext::AdvanceSource advance;
+    uitext::ShapedText* scratch = nullptr;
+};
+
 // 編集中の 1 tick の結果
 struct TickOutcome {
     bool textChanged = false; // text のバイト列が変わった (OnValueChanged)
     bool submitted = false;   // Enter で確定した (OnSubmit)
     bool ended = false;       // 編集が終わった (確定 / Escape。OnEndEdit)
+    bool copied = false;      // Ctrl+C / Ctrl+X を受けて EditContext::copyOut へ選択範囲を書いた
 };
-// 編集中の 1 tick: 文字 → 移動と削除 (キーのエッジ + リピート) → Escape → Enter の順に読む。
-// keyEdges はこの tick に新しく押されたキー (TickEvents::keyEdges)。cancelPressed は UINavCancel のエッジ
+// ApplyEditTick へ渡す、フィールドの外から来る値 (すべて省略できる)
+struct EditContext {
+    // 上下キーで行を移るための配置。null なら上下キーは何もしない
+    const TextFrame* frame = nullptr;
+    // マウスで指した文字境界 (コードポイント位置)。負 = この tick はマウスで動かさない。
+    // pointerKeepAnchor = true なら selectionAnchor を動かさず caret だけ動かす (ドラッグ・Shift + クリック)
+    int32_t pointerIndex = -1;
+    bool pointerKeepAnchor = false;
+    // Ctrl+C / Ctrl+X の選択範囲の文字列 (UTF-8) の書き先。パスワードには書かない (コピーも切り取りもしない)
+    std::string* copyOut = nullptr;
+};
+// 編集中の 1 tick: マウス → Ctrl+A / C / X → 文字 → 移動と削除 (キーのエッジ + リピート) → Escape → Enter の順に読む。
+// keyEdges はこの tick に新しく押されたキー (TickEvents::keyEdges)。cancelPressed は UINavCancel のエッジ。
+// Shift を押している間の ← → ↑ ↓ Home End は caret だけ動かして選択を伸ばす。
+// ★切り取りの copyOut は削除より前の文字列 (sim がクリップボードへ書くのではなく、書く値を渡すだけ)
 TickOutcome ApplyEditTick(UIInputFieldComponent& f, const InputSnapshot& in, const uint8_t keyEdges[32],
-                          bool cancelPressed);
+                          bool cancelPressed, const EditContext& ctx = EditContext{});
 
 // フォーカス中の e が編集中の InputField ならそれ (Active で hidden でない)。無ければ kNullEntity。
 // Evaluate が UINav* を止める条件
 EntityID EditingField(World& world, EntityID focused);
+// 編集中の InputField が 1 つでもあるか (Active で hidden でない)。EngineLoop が Platform の文字入力の信号を作るのに使う。読むだけ
+bool AnyEditing(World& world);
 
 // 全 InputField を entity.index 順に 1 tick 進める (uiwidgets::Update から呼ぶ)。
 //   開始: pressBegan がこの根 / フォーカス中の Submit (開始した tick は何も読まない)
@@ -126,6 +159,13 @@ struct View {
 void LayoutView(const UIInputFieldComponent& f, const std::string& display, const UITextStyleComponent& style,
                 float fontScale, float rectW, float rectH, int32_t align, const uitext::AdvanceSource& advance,
                 uitext::ShapedText& scratch, View& out);
+// 文字の要素の矩形の左上を原点としたポインタ位置 (x, y) に最も近い文字境界 (コードポイント位置)。
+// 編集中はキャレットに追従した今のスクロール量を足して引く (見えているとおりの位置を指せる)。
+// 同じ距離なら小さい添字。矩形の外でも最も近い境界を返す (ドラッグで欄の外へ出てもキャレットが追う)
+int32_t IndexAtPoint(const UIInputFieldComponent& f, const TextFrame& frame, float x, float y);
+// キャレットを 1 行上 (dir = -1) / 下 (+1) へ動かした先 (同じ x に最も近い境界)。先頭の行の上は先頭、
+// 最後の行の下は末尾へ (Unity と同じ)
+int32_t IndexVertical(const UIInputFieldComponent& f, const TextFrame& frame, int32_t dir);
 
 } // namespace uiinput
 } // namespace mye

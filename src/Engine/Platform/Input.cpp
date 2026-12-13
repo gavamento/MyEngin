@@ -22,7 +22,6 @@ void Input::SetKey(uint8_t vk, bool down)
 
 bool Input::HandleMessage(void* hwnd, uint32_t msg, uint64_t wparam, int64_t lparam, int64_t& result)
 {
-    (void)hwnd;
     (void)result;
     switch (msg) {
     case WM_KEYDOWN:
@@ -99,11 +98,25 @@ bool Input::HandleMessage(void* hwnd, uint32_t msg, uint64_t wparam, int64_t lpa
         //     keys のエッジで読む側の仕事。文字としても積むと InputField で二重に効く
         //   - サロゲート (0xD800..0xDFFF) は対で来るが、片割れだけ積まれると InputField の
         //     String256 に壊れた UTF-16 が残るので両方捨てる (絵文字は非対応)
-        // 溢れた分は捨てる (1 tick に 8 文字を超えて打つことは無い)
+        //   - Ctrl+V (0x16) は貼り付け (M111l)。クリップボードの文字列を PushPastedText でキューへ積む。
+        //     それ以外の制御文字は積まない
+        // 溢れた分は捨てる (キューは貼り付けの 1 回ぶん + 8 文字。tick ごとに 8 文字ずつ渡る)
         const uint32_t cu = static_cast<uint32_t>(wparam & 0xFFFFu);
+        if (cu == 0x16u) {
+            if (textInputActive_ && OpenClipboard(static_cast<HWND>(hwnd))) {
+                if (const HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
+                    if (const auto* text = static_cast<const wchar_t*>(GlobalLock(h))) {
+                        PushPastedText(reinterpret_cast<const uint16_t*>(text), wcsnlen(text, kPasteMaxUnits * 4));
+                        GlobalUnlock(h);
+                    }
+                }
+                CloseClipboard();
+            }
+            break;
+        }
         const bool control = cu < 0x20u || cu == 0x7Fu;
         const bool surrogate = cu >= 0xD800u && cu <= 0xDFFFu;
-        if (!control && !surrogate && charCount_ < sizeof(chars_) / sizeof(chars_[0])) {
+        if (!control && !surrogate && charCount_ < kCharQueueCapacity) {
             chars_[charCount_] = static_cast<uint16_t>(cu);
             ++charCount_;
         }
@@ -153,8 +166,13 @@ InputSnapshot Input::CaptureSnapshot(uint32_t lane, const InputSurface& surface)
             s.surfH = surface.h;
         }
         // M75b: 文字は写すだけ。消費は tick が回った後の ConsumeChars (Input.h の解説)
-        memcpy(s.chars, chars_, sizeof(s.chars));
-        s.charCount = charCount_;
+        // 1 tick に渡すのは先頭 8 文字まで。貼り付けの残りは ConsumeChars の後に次の tick へ持ち越される
+        const uint16_t carried = charCount_ < sizeof(s.chars) / sizeof(s.chars[0])
+            ? charCount_ : static_cast<uint16_t>(sizeof(s.chars) / sizeof(s.chars[0]));
+        for (uint16_t i = 0; i < carried; ++i) {
+            s.chars[i] = chars_[i];
+        }
+        s.charCount = static_cast<uint8_t>(carried);
     }
 
     // gamepad (XInput、スロット = レーン番号)。verify 中は記録値が上書きするので透過 (spec 11.3)
@@ -174,17 +192,80 @@ InputSnapshot Input::CaptureSnapshot(uint32_t lane, const InputSurface& surface)
 
 void Input::ConsumeChars(uint8_t count)
 {
-    const uint8_t n = (count < charCount_) ? count : charCount_;
-    const uint8_t rest = static_cast<uint8_t>(charCount_ - n);
+    const uint16_t n = (count < charCount_) ? count : charCount_;
+    const uint16_t rest = static_cast<uint16_t>(charCount_ - n);
     // 写した後に届いた分を先頭へ詰め、空いた末尾は 0 に戻す
     // (次の CaptureSnapshot が chars[charCount..] == 0 の規約をそのまま写せるように)
-    for (uint8_t i = 0; i < rest; ++i) {
+    for (uint16_t i = 0; i < rest; ++i) {
         chars_[i] = chars_[n + i];
     }
-    for (uint8_t i = rest; i < charCount_; ++i) {
+    for (uint16_t i = rest; i < charCount_; ++i) {
         chars_[i] = 0;
     }
     charCount_ = rest;
+}
+
+void Input::PushPastedText(const uint16_t* text, size_t length)
+{
+    if (text == nullptr) {
+        return;
+    }
+    size_t taken = 0; // 積んだ数 (1 回の貼り付けの上限)
+    for (size_t i = 0; i < length && taken < kPasteMaxUnits && charCount_ < kCharQueueCapacity; ++i) {
+        uint16_t cu = text[i];
+        if (cu == 0) {
+            break;
+        }
+        if (cu == '\r') {
+            // CRLF は '\n' 1 つ、単独の CR も '\n'
+            if (i + 1 < length && text[i + 1] == '\n') {
+                ++i;
+            }
+            cu = '\n';
+        }
+        const bool control = (cu < 0x20u && cu != '\n') || cu == 0x7Fu;
+        const bool surrogate = cu >= 0xD800u && cu <= 0xDFFFu;
+        if (control || surrogate) {
+            continue;
+        }
+        chars_[charCount_] = cu;
+        ++charCount_;
+        ++taken;
+    }
+}
+
+bool Input::WriteClipboardText(void* hwnd, const char* utf8)
+{
+    if (utf8 == nullptr) {
+        return false;
+    }
+    const int wideLen = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, nullptr, 0); // 終端の NUL を含む
+    if (wideLen <= 0) {
+        return false;
+    }
+    const HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, static_cast<SIZE_T>(wideLen) * sizeof(wchar_t));
+    if (mem == nullptr) {
+        return false;
+    }
+    auto* dst = static_cast<wchar_t*>(GlobalLock(mem));
+    if (dst == nullptr) {
+        GlobalFree(mem);
+        return false;
+    }
+    MultiByteToWideChar(CP_UTF8, 0, utf8, -1, dst, wideLen);
+    GlobalUnlock(mem);
+    if (!OpenClipboard(static_cast<HWND>(hwnd))) {
+        GlobalFree(mem);
+        return false;
+    }
+    EmptyClipboard();
+    // 成功すると所有権はクリップボードへ移る (以後 GlobalFree しない)
+    const bool ok = SetClipboardData(CF_UNICODETEXT, mem) != nullptr;
+    if (!ok) {
+        GlobalFree(mem);
+    }
+    CloseClipboard();
+    return ok;
 }
 
 void Input::ApplyVibration(float left, float right)

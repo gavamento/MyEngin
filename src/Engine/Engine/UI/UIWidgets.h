@@ -178,6 +178,17 @@ bool IsDropdownItemRoot(World& world, EntityID e);
 void Update(World& world, const InputSnapshot& in, uiinteract::TickEvents& events,
             UIInteractionState& state);
 
+// e の矩形の中でのポインタ位置 (M111l。InputField のマウス → キャレットの換算)。単位は e の属するキャンバス、
+// 原点は矩形の左上、回転 / スケールは外す。e が解けない (非表示・カメラ背面) ときは false
+struct PointerInRect {
+    float x = 0.0f;
+    float y = 0.0f;
+    float w = 0.0f;     // 矩形の寸法
+    float h = 0.0f;
+    float scale = 1.0f; // 距離スケール (ワールド追従の UI)。文字の倍率に掛ける
+};
+bool PointerInElement(World& world, const InputSnapshot& in, EntityID e, PointerInRect& out);
+
 // ---- 描画 (UIRenderer) ----
 inline constexpr uint32_t kVisTint = 1u << 0;              // color に tint を掛ける
 inline constexpr uint32_t kVisSprite = 1u << 1;            // texture を sprite に差し替える (kind 0)

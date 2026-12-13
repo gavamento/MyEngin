@@ -40,8 +40,8 @@
 | sub-08 | OK | 1 | b2861af9 | 太字・字間・行間・縁取り・影 |
 | sub-09 | OK | 1 | f52fd2ea | Auto Size + Overflow |
 | sub-10 | OK | 1 | a980cd27 | リッチテキスト |
-| sub-11 | 実装中 | 0 | | InputField 基本 |
-| sub-12 | 未着手 | 0 | | InputField マウス・選択・クリップボード・複数行 |
+| sub-11 | OK | 1 | bc613a01 | InputField 基本 |
+| sub-12 | 実装中 | 0 | | InputField マウス・選択・クリップボード・複数行 |
 | sub-13 | 未着手 | 0 | | IME |
 | sub-14 | 未着手 | 0 | | イベント配線 + ABI v38 |
 | sub-15 | 未着手 | 0 | | 文書・全体検証・版 0.95.4 |
@@ -60,3 +60,7 @@
 - planner (2026-12-13、PLAN): spec.md と sub-01〜15 を作成。着手時の番号は ABI v37 = 209 / 末尾 TypeId 102 / SimSnapshot v82 / .rep v9 / net v6 / ADR-043 / check_rules 規則 22 (実ファイルで確認)。
   事前調査で判明: GameView → キャンバス換算は解決済み (RebaseSurfaceToArea)、UI のブレンドの α は既に One/InvSrcAlpha (板の合成に変更不要)、イベント配線は既存の SendScriptMessage に載せられる (ABI は v38 で 3 スロット + MyeScriptDesc のメッセージ名表だけ)、エンジンリポジトリには TTF が無く golden は全部 --font-embedded (テストフォントを assets/ui/fonts/ に置く)。
   A (sub-01〜06) と B〜19 (sub-07〜14) は独立だが同じファイルを触るので番号順に直列で。ABI を上げるのは sub-14 だけ。
+- planner (2026-12-13、sub-12 r1): 実操作のプローブで、ユーザーのクリップボードを書き換えないこと (sub-12 r1 で Set-Clipboard の上書きがあった)。
+  - 書き換えが要るときは、先に中身を退避し (`Get-Clipboard -Raw`)、終わったら戻す。
+  - 中身が文字以外 (画像・ファイル) なら、戻せないので書き換えない。selftest で代える。
+  - 書き換えて戻したことを、SELF_EVAL の検証欄に書く。coder と reviewer への指示に入れる。

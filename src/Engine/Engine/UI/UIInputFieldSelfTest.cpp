@@ -33,10 +33,15 @@ namespace {
 constexpr uint8_t kVkBack = 0x08;
 constexpr uint8_t kVkEnter = 0x0D;
 constexpr uint8_t kVkEscape = 0x1B;
+constexpr uint8_t kVkShift = 0x10;
+constexpr uint8_t kVkCtrl = 0x11;
+constexpr uint8_t kVkAlt = 0x12;
 constexpr uint8_t kVkSpace = 0x20;
 constexpr uint8_t kVkEnd = 0x23;
 constexpr uint8_t kVkHome = 0x24;
 constexpr uint8_t kVkLeft = 0x25;
+constexpr uint8_t kVkUp = 0x26;
+constexpr uint8_t kVkRight = 0x27;
 constexpr uint8_t kVkDown = 0x28;
 constexpr uint8_t kVkDelete = 0x2E;
 
@@ -91,6 +96,12 @@ struct Driver {
     void Press(World& w, uint8_t vk)
     {
         Tick(w, 4.0f, 4.0f, false, { vk });
+        Tick(w, 4.0f, 4.0f, false);
+    }
+    // 修飾キーを押したままキーを 1 回押す (Shift + ← や Ctrl + A)
+    void PressWith(World& w, uint8_t mod, uint8_t vk)
+    {
+        Tick(w, 4.0f, 4.0f, false, { mod, vk });
         Tick(w, 4.0f, 4.0f, false);
     }
 };
@@ -594,6 +605,316 @@ bool RunUIInputFieldSelfTest()
         m.caret = m.selectionAnchor = 1;
         uiinput::LayoutView(m, mdisp, style, 2.0f, 400.0f, 40.0f, 0, adv, scratch, mv);
         check(Approx(mv.caretY, 0.0f) && Approx(mv.scrollY, 0.0f), "input field: a caret on the first line shows the top");
+    }
+
+    // (17) マウス: 押した位置 → キャレット (1 行・スクロールあり)。文字の要素の左上は Resolve の結果から引く
+    {
+        Bench bn;
+        Driver d;
+        d.actions = &actions;
+        const UITextStyleComponent style = uiinput::DisplayStyle(nullptr);
+        uiinput::AssignText(bn.F(bn.a).text, "hello world");
+        const UIInputFieldComponent& f = bn.F(bn.a);
+        d.Tick(bn.W(), 500.0f, bn.kAy, false);
+        uiwidgets::PointerInRect probe;
+        const bool resolved = uiwidgets::PointerInElement(bn.W(), d.in, f.textGraphic, probe);
+        const float originX = 500.0f - probe.x;
+        const auto xOf = [&](const char* prefix) { return originX + uitext::Measure(prefix, 2.0f, style, false, 0.0f).w; };
+        check(resolved && originX > 100.0f && originX < 130.0f, "input field: the text rect origin resolves inside the field");
+
+        d.Click(bn.W(), xOf("hel") + 1.0f, bn.kAy);
+        check(f.editing && f.caret == 3 && f.selectionAnchor == 3, "input field: pressing the field puts the caret on the nearest boundary (left half)");
+        d.Idle(bn.W(), 2);
+        d.Click(bn.W(), xOf("hel") + 11.0f, bn.kAy);
+        check(f.caret == 4 && f.selectionAnchor == 4, "input field: pressing on the right half of a character puts the caret after it");
+        d.Idle(bn.W(), 2);
+        d.Click(bn.W(), originX - 5.0f, bn.kAy);
+        check(f.caret == 0, "input field: pressing left of the text puts the caret at the start");
+        d.Idle(bn.W(), 2);
+        d.Click(bn.W(), 490.0f, bn.kAy);
+        check(f.caret == 11, "input field: pressing right of the text puts the caret at the end");
+
+        // 長い文字: 編集中は末尾のキャレットが見える分だけ左へスクロールしている。見えている位置を押せる
+        d.Idle(bn.W(), 2);
+        uiinput::AssignText(bn.F(bn.a).text, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+        bn.F(bn.a).caret = bn.F(bn.a).selectionAnchor = 36;
+        uiinput::View v;
+        uitext::ShapedText scratch;
+        std::string display;
+        uiinput::BuildDisplayText(f, display);
+        const int32_t textAlign = bn.W().GetComponent<UIElementComponent>(f.textGraphic)->align;
+        uiinput::LayoutView(f, display, style, 2.0f, probe.w, probe.h, textAlign, uitext::SimAdvanceSource(AssetID{}), scratch, v);
+        check(v.scrollX > 100.0f, "input field: a long text is scrolled while the caret is at the end");
+        const float shown = originX + 5.0f * 16.0f + 1.0f; // 画面上で左から 5 文字目の境界の少し右
+        d.Click(bn.W(), shown, bn.kAy);
+        const int32_t expect = static_cast<int32_t>((5.0f * 16.0f + 1.0f + v.scrollX) / 16.0f + 0.5f);
+        check(f.caret == expect && f.selectionAnchor == expect,
+              "input field: pressing a scrolled single line reads the position as shown (scroll added)");
+    }
+
+    // (18) ドラッグ選択・Shift + クリック・Shift + 矢印・畳み
+    {
+        Bench bn;
+        Driver d;
+        d.actions = &actions;
+        const UITextStyleComponent style = uiinput::DisplayStyle(nullptr);
+        uiinput::AssignText(bn.F(bn.a).text, "abcdefghij");
+        const UIInputFieldComponent& f = bn.F(bn.a);
+        d.Tick(bn.W(), 500.0f, bn.kAy, false);
+        uiwidgets::PointerInRect probe;
+        uiwidgets::PointerInElement(bn.W(), d.in, f.textGraphic, probe);
+        const float originX = 500.0f - probe.x;
+        const auto xAt = [&](int32_t boundary) { return originX + 16.0f * static_cast<float>(boundary) + 1.0f; };
+
+        d.Tick(bn.W(), xAt(2), bn.kAy, false);
+        d.Tick(bn.W(), xAt(2), bn.kAy, true);
+        d.Tick(bn.W(), xAt(7), bn.kAy, true);
+        check(f.editing && f.selectionAnchor == 2 && f.caret == 7, "input field: dragging after the press selects from the press to the pointer");
+        d.Tick(bn.W(), xAt(1), bn.kAy, true);
+        check(f.selectionAnchor == 2 && f.caret == 1, "input field: dragging back over the start keeps the anchor and moves the caret");
+        d.Tick(bn.W(), 1800.0f, bn.kAy, true);
+        check(f.selectionAnchor == 2 && f.caret == 10, "input field: dragging out of the field keeps following the pointer");
+        d.Tick(bn.W(), xAt(5), bn.kAy, false);
+        check(f.editing && f.selectionAnchor == 2 && f.caret == 10, "input field: releasing keeps the selection and the editing");
+        d.Idle(bn.W(), 2);
+        bn.F(bn.a).caret = bn.F(bn.a).selectionAnchor = 5;
+        // 選択を打ち替える: 編集中の欄を押し直して "bcd" をドラッグで選び、"Z" を打つ
+        d.Tick(bn.W(), xAt(1), bn.kAy, false);
+        d.Tick(bn.W(), xAt(1), bn.kAy, true);
+        d.Tick(bn.W(), xAt(4), bn.kAy, true);
+        d.Tick(bn.W(), xAt(4), bn.kAy, false);
+        d.Type(bn.W(), u"Z");
+        check(bn.TextOf(bn.a) == "aZefghij" && f.caret == 2 && f.selectionAnchor == 2,
+              "input field: typing over a dragged selection replaces it");
+
+        // Shift + クリックはそこまで選択を伸ばす (anchor は動かさない)
+        bn.F(bn.a).selectionAnchor = bn.F(bn.a).caret = 3;
+        d.Idle(bn.W(), 2);
+        d.Tick(bn.W(), xAt(8), bn.kAy, false, { kVkShift });
+        d.Tick(bn.W(), xAt(8), bn.kAy, true, { kVkShift });
+        check(f.selectionAnchor == 3 && f.caret == 8, "input field: Shift + click extends the selection from the anchor");
+        d.Idle(bn.W(), 2);
+
+        // Shift + 矢印
+        uiinput::AssignText(bn.F(bn.a).text, "abcdefghij");
+        bn.F(bn.a).selectionAnchor = bn.F(bn.a).caret = 4;
+        d.PressWith(bn.W(), kVkShift, kVkLeft);
+        d.PressWith(bn.W(), kVkShift, kVkLeft);
+        check(f.selectionAnchor == 4 && f.caret == 2, "input field: Shift + Left extends the selection and keeps the anchor");
+        d.PressWith(bn.W(), kVkShift, kVkRight);
+        check(f.selectionAnchor == 4 && f.caret == 3, "input field: Shift + Right shrinks it again");
+        d.Press(bn.W(), kVkLeft);
+        check(f.selectionAnchor == 3 && f.caret == 3, "input field: Left with a selection collapses it to the start");
+        bn.F(bn.a).selectionAnchor = 1;
+        bn.F(bn.a).caret = 6;
+        d.Press(bn.W(), kVkRight);
+        check(f.selectionAnchor == 6 && f.caret == 6, "input field: Right with a selection collapses it to the end");
+        bn.F(bn.a).selectionAnchor = bn.F(bn.a).caret = 4;
+        d.PressWith(bn.W(), kVkShift, kVkHome);
+        check(f.selectionAnchor == 4 && f.caret == 0, "input field: Shift + Home selects to the start");
+        d.PressWith(bn.W(), kVkShift, kVkEnd);
+        check(f.selectionAnchor == 4 && f.caret == static_cast<int32_t>(bn.TextOf(bn.a).size()), "input field: Shift + End selects to the end");
+        bn.F(bn.a).selectionAnchor = bn.F(bn.a).caret = 5;
+        d.PressWith(bn.W(), kVkShift, kVkLeft);
+        d.Press(bn.W(), kVkBack);
+        check(bn.TextOf(bn.a) == "abcdfghij" && f.caret == 4 && f.selectionAnchor == 4,
+              "input field: Shift + Left then Backspace deletes the selected character");
+    }
+
+    // (19) Ctrl + A / C / X (コピーの値は TickEvents::clipboardOut。クリップボードへ書くのは EngineLoop)
+    {
+        Bench bn;
+        Driver d;
+        d.actions = &actions;
+        d.Click(bn.W(), bn.kAx, bn.kAy);
+        d.Type(bn.W(), u"abcde");
+        const UIInputFieldComponent& f = bn.F(bn.a);
+        d.PressWith(bn.W(), kVkCtrl, 'A');
+        check(f.selectionAnchor == 0 && f.caret == 5, "input field: Ctrl+A selects everything");
+        d.PressWith(bn.W(), kVkCtrl, 'C');
+        check(d.ev.clipboardOut.empty(), "input field: the copy request is only raised on the tick of the key");
+        d.Tick(bn.W(), 4.0f, 4.0f, false, { kVkCtrl, 'C' });
+        check(d.ev.clipboardOut == "abcde" && bn.TextOf(bn.a) == "abcde", "input field: Ctrl+C hands over the selection and keeps the text");
+        d.Idle(bn.W(), 2);
+        bn.F(bn.a).selectionAnchor = 1;
+        bn.F(bn.a).caret = 4;
+        d.Tick(bn.W(), 4.0f, 4.0f, false, { kVkCtrl, 'X' });
+        check(d.ev.clipboardOut == "bcd" && bn.TextOf(bn.a) == "ae" && f.caret == 1 && f.selectionAnchor == 1 && d.st.changed == bn.a,
+              "input field: Ctrl+X hands over the selection (before deleting) and deletes it");
+        d.Idle(bn.W(), 2);
+        d.Tick(bn.W(), 4.0f, 4.0f, false, { kVkCtrl, 'X' });
+        check(d.ev.clipboardOut.empty() && bn.TextOf(bn.a) == "ae", "input field: Ctrl+X without a selection does nothing");
+        d.Idle(bn.W(), 2);
+        d.Tick(bn.W(), 4.0f, 4.0f, false, { 'A' });
+        check(f.selectionAnchor == f.caret, "input field: the A key without Ctrl does not select all");
+        d.Idle(bn.W(), 2);
+        d.Tick(bn.W(), 4.0f, 4.0f, false, { kVkCtrl, kVkAlt, 'A' });
+        check(f.selectionAnchor == f.caret, "input field: Ctrl+Alt+A (AltGr) does not select all");
+        d.Idle(bn.W(), 2);
+
+        // 読み取り専用はコピーできるが切り取りで消さない。パスワードはコピーも切り取りもしない
+        bn.F(bn.a).readOnly = true;
+        bn.F(bn.a).selectionAnchor = 0;
+        bn.F(bn.a).caret = 2;
+        d.Tick(bn.W(), 4.0f, 4.0f, false, { kVkCtrl, 'X' });
+        check(d.ev.clipboardOut == "ae" && bn.TextOf(bn.a) == "ae", "input field: read only can copy but Ctrl+X does not delete");
+        d.Idle(bn.W(), 2);
+        bn.F(bn.a).readOnly = false;
+        bn.F(bn.a).contentType = kInputContentPassword;
+        bn.F(bn.a).selectionAnchor = 0;
+        bn.F(bn.a).caret = 2;
+        d.Tick(bn.W(), 4.0f, 4.0f, false, { kVkCtrl, 'C' });
+        check(d.ev.clipboardOut.empty(), "input field: a password is never copied");
+        d.Idle(bn.W(), 2);
+        d.Tick(bn.W(), 4.0f, 4.0f, false, { kVkCtrl, 'X' });
+        check(d.ev.clipboardOut.empty() && bn.TextOf(bn.a) == "ae", "input field: a password is neither cut nor deleted by Ctrl+X");
+    }
+
+    // (20) 複数行: 押した位置 (行と列)、上下キー (同じ x に最も近い境界)、Enter の 2 種と貼り付けの改行
+    {
+        const UITextStyleComponent style = uiinput::DisplayStyle(nullptr);
+        const uitext::AdvanceSource adv = uitext::SimAdvanceSource(AssetID{});
+        uitext::ShapedText scratch;
+        UIInputFieldComponent m;
+        m.lineType = kInputLineMultiNewline;
+        m.editing = true;
+        uiinput::AssignText(m.text, "ab\ncdef\nghi");
+        m.caret = m.selectionAnchor = 0;
+        uiinput::TextFrame frame;
+        frame.style = style;
+        frame.fontScale = 2.0f;
+        frame.rectW = 380.0f;
+        frame.rectH = 400.0f;
+        frame.align = 0;
+        frame.advance = adv;
+        frame.scratch = &scratch;
+        std::string display;
+        uiinput::BuildDisplayText(m, display);
+        uiinput::View mv;
+        uiinput::LayoutView(m, display, style, 2.0f, frame.rectW, frame.rectH, 0, adv, scratch, mv);
+        const float lh = mv.lineH;
+        check(uiinput::IndexAtPoint(m, frame, 20.0f, lh + 2.0f) == 4, "input field: multi line: a press on the 2nd line reads line and column (c|def)");
+        check(uiinput::IndexAtPoint(m, frame, 300.0f, 2.0f) == 2, "input field: multi line: right of a short line is its end (before the newline)");
+        check(uiinput::IndexAtPoint(m, frame, 300.0f, 2.0f * lh + 2.0f) == 11, "input field: multi line: right of the last line is the end of the text");
+        check(uiinput::IndexAtPoint(m, frame, 20.0f, 300.0f) == 9 && uiinput::IndexAtPoint(m, frame, 20.0f, -50.0f) == 1,
+              "input field: multi line: below the last line / above the first line clamp to those lines");
+        m.caret = m.selectionAnchor = 5; // c d | e f (x = 32)
+        check(uiinput::IndexVertical(m, frame, -1) == 2 && uiinput::IndexVertical(m, frame, 1) == 10,
+              "input field: multi line: Up / Down keep the x (nearest boundary on the line)");
+        m.caret = m.selectionAnchor = 1;
+        check(uiinput::IndexVertical(m, frame, -1) == 0, "input field: multi line: Up on the first line goes to the start");
+        m.caret = m.selectionAnchor = 9;
+        check(uiinput::IndexVertical(m, frame, 1) == 11, "input field: multi line: Down on the last line goes to the end");
+
+        // 実際の tick: Enter で改行 (lineType 2) → 上下キー → Shift + 上
+        Bench bn;
+        Driver d;
+        d.actions = &actions;
+        bn.F(bn.a).lineType = kInputLineMultiNewline;
+        d.Click(bn.W(), bn.kAx, bn.kAy);
+        d.Type(bn.W(), u"ab");
+        d.Press(bn.W(), kVkEnter);
+        d.Type(bn.W(), u"cdef");
+        const UIInputFieldComponent& f = bn.F(bn.a);
+        check(bn.TextOf(bn.a) == "ab\ncdef" && f.caret == 7, "input field: multi line (Enter inserts a new line): text and caret");
+        d.Press(bn.W(), kVkUp);
+        check(f.caret == 2 && f.selectionAnchor == 2, "input field: Up moves to the line above at the nearest x (the end of the shorter line)");
+        d.Press(bn.W(), kVkDown);
+        check(f.caret == 5, "input field: Down moves back to the same x on the line below");
+        d.PressWith(bn.W(), kVkShift, kVkUp);
+        check(f.caret == 2 && f.selectionAnchor == 5, "input field: Shift + Up extends the selection upward");
+        // 1 行の欄は上下キーで動かない
+        bn.F(bn.a).lineType = kInputLineSingle;
+        bn.F(bn.a).caret = bn.F(bn.a).selectionAnchor = 3;
+        d.Press(bn.W(), kVkUp);
+        check(f.caret == 3, "input field: a single line ignores Up / Down");
+    }
+
+    // (21) 貼り付け: Input の文字キュー (BMP の可視文字と改行だけ、CRLF は 1 つ、サロゲートは捨てる、8 文字ずつ持ち越す)。
+    //     クリップボード自体の読み書きは実機でだけ確かめる (selftest がユーザーのクリップボードを書き換えないため)
+    {
+        const auto drain = [](Input& input, std::u16string& out) {
+            for (int guard = 0; guard < 100; ++guard) {
+                const InputSnapshot s = input.CaptureSnapshot(0, InputSurface{});
+                if (s.charCount == 0) {
+                    break;
+                }
+                for (uint8_t i = 0; i < s.charCount; ++i) {
+                    out.push_back(static_cast<char16_t>(s.chars[i]));
+                }
+                input.ConsumeChars(s.charCount);
+            }
+        };
+        {
+            Input input;
+            const char16_t text[] = u"ab\r\ncd\re\tf\xD83D\xDE00g\x7F" u"h\nz";
+            input.PushPastedText(reinterpret_cast<const uint16_t*>(text), sizeof(text) / sizeof(text[0]) - 1);
+            std::u16string got;
+            drain(input, got);
+            check(got == u"ab\ncd\nefgh\nz", "input field: a paste keeps visible BMP characters and newlines (CRLF / CR become one '\\n'; tab, DEL, surrogates are dropped)");
+        }
+        {
+            Input input;
+            std::u16string longText(300, u'x');
+            for (size_t i = 0; i < longText.size(); ++i) {
+                longText[i] = static_cast<char16_t>(u'a' + (i % 26));
+            }
+            input.PushPastedText(reinterpret_cast<const uint16_t*>(longText.data()), longText.size());
+            const InputSnapshot first = input.CaptureSnapshot(0, InputSurface{});
+            check(first.charCount == 8, "input field: a long paste reaches the sim 8 characters per tick");
+            input.ConsumeChars(first.charCount);
+            std::u16string got;
+            drain(input, got);
+            check(got.size() == 248 && got.substr(0, 40) == longText.substr(8, 40),
+                  "input field: the rest of a paste is carried over to the following ticks (up to 256 characters, in order)");
+            const InputSnapshot after = input.CaptureSnapshot(0, InputSurface{});
+            check(after.charCount == 0, "input field: nothing is left after the paste is consumed");
+        }
+        // 門: 編集中の InputField が無い (信号が false の) ときの Ctrl+V (WM_CHAR 0x16) は、クリップボードを読まず
+        // 文字キューを空のままにする (入力欄を使わないゲームの Ctrl+V が .rep・ネットへ出ない)。
+        // 信号が true のときの読み出しは実ウィンドウで確かめる (selftest がユーザーのクリップボードに触らないため)
+        {
+            Input input;
+            int64_t result = 0;
+            check(!input.TextInputActive(), "input field: the text input signal starts off");
+            input.HandleMessage(nullptr, 0x0102 /* WM_CHAR */, 0x16, 0, result);
+            check(input.CaptureSnapshot(0, InputSurface{}).charCount == 0, "input field: Ctrl+V with no editing InputField leaves the char queue empty");
+            Bench bn;
+            check(!uiinput::AnyEditing(bn.W()), "input field: AnyEditing is false while no field is editing");
+            Driver d;
+            d.actions = &actions;
+            d.Click(bn.W(), bn.kAx, bn.kAy);
+            check(uiinput::AnyEditing(bn.W()), "input field: AnyEditing is true while a field is editing");
+            d.Tick(bn.W(), 1800.0f, 1000.0f, true);
+            check(!uiinput::AnyEditing(bn.W()), "input field: AnyEditing is false again after the edit ends");
+        }
+        // 持ち越した文字は、本物の打鍵と同じく InputField が受ける (1 行は改行を捨て、複数行は入れる)
+        const auto pasteInto = [&](int32_t lineType, const char16_t* text) {
+            Bench bn;
+            Driver d;
+            d.actions = &actions;
+            bn.F(bn.a).lineType = lineType;
+            d.Click(bn.W(), bn.kAx, bn.kAy);
+            Input input;
+            input.PushPastedText(reinterpret_cast<const uint16_t*>(text), std::char_traits<char16_t>::length(text));
+            for (int guard = 0; guard < 40; ++guard) {
+                const InputSnapshot s = input.CaptureSnapshot(0, InputSurface{});
+                if (s.charCount == 0) {
+                    break;
+                }
+                char16_t chunk[9] = {};
+                for (uint8_t i = 0; i < s.charCount; ++i) {
+                    chunk[i] = static_cast<char16_t>(s.chars[i]);
+                }
+                d.Type(bn.W(), chunk);
+                input.ConsumeChars(s.charCount);
+            }
+            return bn.TextOf(bn.a);
+        };
+        check(pasteInto(kInputLineSingle, u"line1\r\nline2 and more words") == "line1line2 and more words",
+              "input field: a paste into a single line drops the newline and keeps the rest (more than 8 characters over several ticks)");
+        check(pasteInto(kInputLineMultiNewline, u"line1\r\nline2") == "line1\nline2", "input field: a paste into a multi line keeps the newline");
+        check(pasteInto(kInputLineMultiSubmit, u"a\nb") == "a\nb", "input field: a paste into a multi line (Enter submits) keeps the newline");
     }
 
     // (16) Create > UI > Input Field の子構成とプレハブ往復 (EntityRef が各インスタンスの子へ付け替わる)

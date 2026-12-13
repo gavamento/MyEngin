@@ -593,6 +593,11 @@ bool EditorApp::GameMouseArea(InputRect& out)
     return true;
 }
 
+bool EditorApp::GameOwnsKeyboard()
+{
+    return ImGui::GetCurrentContext() == nullptr || !ImGui::GetIO().WantTextInput;
+}
+
 void EditorApp::OnRenderViews(EngineContext& ctx)
 {
     // 水面プレビュー: Edit 中かつオンの間だけ、描画専用の経過秒を進める。Play 中・オフでは 0 に戻す

@@ -118,7 +118,7 @@ public:
     }
 
     // e の未回転フレームでのポインタ位置と e の矩形
-    bool Local(EntityID e, float& lx, float& ly, uilayout::UIRect& rect)
+    bool Local(EntityID e, float& lx, float& ly, uilayout::UIRect& rect, float* scale = nullptr)
     {
         const uilayout::UIResolved r = uilayout::Resolve(world_, e, canvas_.w, canvas_.h, wc_, &scratch_);
         if (!r.visible) {
@@ -137,6 +137,9 @@ public:
             uilayout::XformPoint(inv, x, y, lx, ly);
         }
         rect = r.rect;
+        if (scale != nullptr) {
+            *scale = r.scale;
+        }
         return true;
     }
 
@@ -1299,6 +1302,24 @@ bool IsDropdownItemRoot(World& world, EntityID e)
     }
     const UIDropdownComponent* d = DropdownOf(world, OwnerDropdown(world, e));
     return d != nullptr && d->expanded;
+}
+
+bool PointerInElement(World& world, const InputSnapshot& in, EntityID e, PointerInRect& out)
+{
+    PointerFrame frame(world, in);
+    float lx = 0.0f;
+    float ly = 0.0f;
+    uilayout::UIRect rect;
+    float scale = 1.0f;
+    if (!frame.Local(e, lx, ly, rect, &scale)) {
+        return false;
+    }
+    out.x = lx - rect.x;
+    out.y = ly - rect.y;
+    out.w = rect.w;
+    out.h = rect.h;
+    out.scale = scale;
+    return true;
 }
 
 void Update(World& world, const InputSnapshot& in, uiinteract::TickEvents& events,

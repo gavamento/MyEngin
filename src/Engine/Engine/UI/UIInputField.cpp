@@ -125,8 +125,9 @@ bool DeleteSelection(UIInputFieldComponent& f)
 bool Accepts(const UIInputFieldComponent& f, uint32_t cp, int32_t at, const char* after)
 {
     if (cp == '\n') {
-        // Enter から来る改行だけ (文字キューは制御文字を落とす)。複数行・Enter で改行の標準 / パスワードだけ
-        return f.lineType == kInputLineMultiNewline
+        // 改行は Enter (複数行・Enter で改行) と貼り付けの文字キューから来る (WM_CHAR の制御文字は落ちている)。
+        // 1 行の欄は捨てる。内容の種類は標準 / パスワードだけ
+        return f.lineType != kInputLineSingle
             && (f.contentType == kInputContentStandard || f.contentType == kInputContentPassword);
     }
     if (cp < 0x20u || cp == 0x7Fu || cp > 0x10FFFFu) {
@@ -145,8 +146,9 @@ bool Accepts(const UIInputFieldComponent& f, uint32_t cp, int32_t at, const char
     }
 }
 
-// キー 1 つ分の編集 (Backspace / Delete / ← / → / Home / End)。何か変えたら true
-bool ApplyKey(UIInputFieldComponent& f, uint8_t vk)
+// キー 1 つ分の編集 (Backspace / Delete / ← / → / ↑ / ↓ / Home / End)。何か変えたら true。
+// shift = 選択を伸ばす (caret だけ動かし anchor は残す)。frame = 上下キーの配置 (null なら上下は何もしない)
+bool ApplyKey(UIInputFieldComponent& f, uint8_t vk, bool shift, const TextFrame* frame)
 {
     const int32_t n = CodePointCount(f.text);
     int32_t a = 0;
@@ -172,12 +174,27 @@ bool ApplyKey(UIInputFieldComponent& f, uint8_t vk)
         return true;
     }
     case kVkLeft:
-        f.caret = hasSelection ? a : std::max(0, f.caret - 1);
-        f.selectionAnchor = f.caret;
+        // 選択があって Shift なしなら、選択を畳んで先頭へ (Unity と同じ)
+        f.caret = (hasSelection && !shift) ? a : std::max(0, f.caret - 1);
+        if (!shift) {
+            f.selectionAnchor = f.caret;
+        }
         return true;
     case kVkRight:
-        f.caret = hasSelection ? b : std::min(n, f.caret + 1);
-        f.selectionAnchor = f.caret;
+        f.caret = (hasSelection && !shift) ? b : std::min(n, f.caret + 1);
+        if (!shift) {
+            f.selectionAnchor = f.caret;
+        }
+        return true;
+    case kVkUp:
+    case kVkDown:
+        if (frame == nullptr || f.lineType == kInputLineSingle) {
+            return false;
+        }
+        f.caret = IndexVertical(f, *frame, vk == kVkUp ? -1 : 1);
+        if (!shift) {
+            f.selectionAnchor = f.caret;
+        }
         return true;
     case kVkHome:
     case kVkEnd: {
@@ -205,7 +222,9 @@ bool ApplyKey(UIInputFieldComponent& f, uint8_t vk)
             ++idx;
         }
         f.caret = (vk == kVkHome) ? lineStart : lineEnd;
-        f.selectionAnchor = f.caret;
+        if (!shift) {
+            f.selectionAnchor = f.caret;
+        }
         return true;
     }
     default:
@@ -215,7 +234,7 @@ bool ApplyKey(UIInputFieldComponent& f, uint8_t vk)
 
 bool IsRepeatable(uint8_t vk)
 {
-    return vk == kVkBack || vk == kVkDelete || vk == kVkLeft || vk == kVkRight;
+    return vk == kVkBack || vk == kVkDelete || vk == kVkLeft || vk == kVkRight || vk == kVkUp || vk == kVkDown;
 }
 
 } // namespace
@@ -321,7 +340,7 @@ bool InsertCodePoint(UIInputFieldComponent& f, uint32_t cp)
 }
 
 TickOutcome ApplyEditTick(UIInputFieldComponent& f, const InputSnapshot& in, const uint8_t keyEdges[32],
-                          bool cancelPressed)
+                          bool cancelPressed, const EditContext& ctx)
 {
     TickOutcome out;
     Normalize(f);
@@ -330,6 +349,42 @@ TickOutcome ApplyEditTick(UIInputFieldComponent& f, const InputSnapshot& in, con
     const int32_t caretBefore = f.caret;
     const int32_t anchorBefore = f.selectionAnchor;
     bool acted = false;
+
+    // 0. マウス: 指した文字境界へキャレットを置く。ドラッグ・Shift + クリックは anchor を残す (= 選択)
+    if (ctx.pointerIndex >= 0) {
+        f.caret = std::clamp(ctx.pointerIndex, 0, CodePointCount(f.text));
+        if (!ctx.pointerKeepAnchor) {
+            f.selectionAnchor = f.caret;
+        }
+        acted = true;
+    }
+
+    // 0'. Ctrl + A / C / X (Alt も押していれば AltGr の文字入力なので読まない)。
+    //     コピー・切り取りはクリップボードへ書く値を copyOut へ渡すだけ (書くのは EngineLoop。sim は外へ触れない)。
+    //     パスワードはコピーも切り取りもしない。切り取りの copyOut は削除より前に取る
+    const bool shift = in.KeyDown(kVkShift);
+    if (in.KeyDown(kVkControl) && !in.KeyDown(kVkMenu)) {
+        if (Edge(keyEdges, 'A')) {
+            f.selectionAnchor = 0;
+            f.caret = CodePointCount(f.text);
+            acted = true;
+        }
+        const bool wantCopy = Edge(keyEdges, 'C');
+        const bool wantCut = Edge(keyEdges, 'X');
+        int32_t a = 0;
+        int32_t b = 0;
+        SelectionRange(f, a, b);
+        if ((wantCopy || wantCut) && a != b && f.contentType != kInputContentPassword) {
+            if (ctx.copyOut != nullptr) {
+                const size_t b0 = ByteOffsetOf(f.text, a);
+                ctx.copyOut->assign(f.text + b0, ByteOffsetOf(f.text, b) - b0);
+                out.copied = true;
+            }
+            if (wantCut && !f.readOnly) {
+                acted = DeleteSelection(f) || acted;
+            }
+        }
+    }
 
     // 1. 文字 (読み取り専用は受けない)
     const uint32_t count = std::min<uint32_t>(in.charCount, kMaxCharsPerTick);
@@ -345,13 +400,13 @@ TickOutcome ApplyEditTick(UIInputFieldComponent& f, const InputSnapshot& in, con
 
     // 2. 移動と削除: キーのエッジ + リピート。押した tick に 1 回、押し続けて kKeyRepeatDelayTicks 後から
     //    kKeyRepeatIntervalTicks ごと。リピート中のキーは最後に押したもの (リピートできないキーを押すと止まる)
-    constexpr uint8_t kEditKeys[] = { kVkBack, kVkDelete, kVkLeft, kVkRight, kVkHome, kVkEnd };
+    constexpr uint8_t kEditKeys[] = { kVkBack, kVkDelete, kVkLeft, kVkRight, kVkUp, kVkDown, kVkHome, kVkEnd };
     bool newRepeat = false;
     for (const uint8_t vk : kEditKeys) {
         if (!Edge(keyEdges, vk)) {
             continue;
         }
-        acted = ApplyKey(f, vk) || acted;
+        acted = ApplyKey(f, vk, shift, ctx.frame) || acted;
         f.repeatKey = IsRepeatable(vk) ? vk : 0;
         f.repeatTicks = 0;
         newRepeat = true;
@@ -365,7 +420,7 @@ TickOutcome ApplyEditTick(UIInputFieldComponent& f, const InputSnapshot& in, con
             ++f.repeatTicks;
             if (f.repeatTicks >= kKeyRepeatDelayTicks) {
                 if ((f.repeatTicks - kKeyRepeatDelayTicks) % kKeyRepeatIntervalTicks == 0) {
-                    acted = ApplyKey(f, vk) || acted;
+                    acted = ApplyKey(f, vk, shift, ctx.frame) || acted;
                 }
                 if (f.repeatTicks >= kKeyRepeatDelayTicks + kKeyRepeatIntervalTicks) {
                     f.repeatTicks -= kKeyRepeatIntervalTicks; // 位相を保ったまま有界にする
@@ -422,6 +477,51 @@ EntityID EditingField(World& world, EntityID focused)
     return focused;
 }
 
+namespace {
+
+// 文字の要素 (textGraphic) の配置とポインタ位置 (矩形の左上が原点)。描画 (UIRenderer) が文字を置くときと同じ値
+// (矩形 = Resolve の結果、倍率 = el.fontScale * 距離スケール、整列 = el.align) を sim 側で引く。
+// 文字の要素が無い / 解けない (非表示・カメラ背面) ときは false
+bool BuildTextFrame(World& world, const InputSnapshot& in, const UIInputFieldComponent& f,
+                    uitext::ShapedText& scratch, TextFrame& frame, float& pointerX, float& pointerY)
+{
+    if (f.textGraphic.IsNull() || !world.IsAlive(f.textGraphic)) {
+        return false;
+    }
+    const auto* el = world.GetComponent<UIElementComponent>(f.textGraphic);
+    uiwidgets::PointerInRect p;
+    if (el == nullptr || !uiwidgets::PointerInElement(world, in, f.textGraphic, p)) {
+        return false;
+    }
+    frame.style = DisplayStyle(world.GetComponent<UITextStyleComponent>(f.textGraphic));
+    frame.fontScale = el->fontScale * p.scale;
+    frame.rectW = p.w;
+    frame.rectH = p.h;
+    frame.align = el->align;
+    frame.advance = uitext::SimAdvanceSource(frame.style.font);
+    frame.scratch = &scratch;
+    pointerX = p.x;
+    pointerY = p.y;
+    return true;
+}
+
+} // namespace
+
+bool AnyEditing(World& world)
+{
+    bool found = false;
+    const ComponentTypeId req[] = { UIInputFieldComponent::sTypeId };
+    world.ForEachArchetype(req, [&](Archetype& arch) {
+        const int fi = arch.FindTypeIndex(UIInputFieldComponent::sTypeId);
+        for (uint32_t row = 0; row < arch.Count() && !found; ++row) {
+            const auto* f = static_cast<const UIInputFieldComponent*>(arch.GetPtr(fi, row));
+            const EntityID e = arch.EntityAt(row);
+            found = f->editing && IsEntityActive(world, e) && !uiwidgets::IsUiHidden(world, e);
+        }
+    });
+    return found;
+}
+
 void Update(World& world, const InputSnapshot& in, uiinteract::TickEvents& events, UIInteractionState& state)
 {
     std::vector<EntityID> fields;
@@ -439,6 +539,7 @@ void Update(World& world, const InputSnapshot& in, uiinteract::TickEvents& event
     // 走査順 (アーキタイプの並び) に依らない明示的なキー
     std::sort(fields.begin(), fields.end(), [](EntityID a, EntityID b) { return a.index < b.index; });
 
+    uitext::ShapedText scratch; // 組版の作業領域 (欄ごとに使い回す)
     for (const EntityID e : fields) {
         auto* f = world.GetComponent<UIInputFieldComponent>(e);
         const bool usable = IsEntityActive(world, e) && !uiwidgets::IsUiHidden(world, e)
@@ -455,11 +556,45 @@ void Update(World& world, const InputSnapshot& in, uiinteract::TickEvents& event
             // 開始した tick は何も読まない (Submit を押した Enter / Space や、押下と同時の文字を編集に流さない)
             BeginEdit(*f);
             state.focused = e;
+            // マウスで始めたときは、押した位置へキャレットを置く (編集の前のスクロール 0 の見た目で換算する)。
+            // Submit で始めたときは BeginEdit のまま (末尾)
+            TextFrame frame;
+            float px = 0.0f;
+            float py = 0.0f;
+            if (events.pressBegan == e && BuildTextFrame(world, in, *f, scratch, frame, px, py)) {
+                UIInputFieldComponent idle = *f;
+                idle.editing = false;
+                f->caret = IndexAtPoint(idle, frame, px, py);
+                f->selectionAnchor = f->caret;
+            }
             continue;
         } else {
             continue;
         }
-        const TickOutcome r = ApplyEditTick(*f, in, events.keyEdges, events.cancel);
+        // マウス: 押した tick はそこへキャレットを置く (Shift ならそこまで選択を伸ばす)。押したまま動かすと
+        // キャレットだけ追う (= ドラッグ選択)。欄の外へ出ても追い続け、はみ出した分だけスクロールが進む
+        // 配置 (レイアウトの解決 + 組版) が要るのは、ポインタで動かす tick と上下キーを読む tick だけ
+        EditContext ctx;
+        TextFrame frame;
+        float px = 0.0f;
+        float py = 0.0f;
+        const bool began = events.pressBegan == e;
+        const bool dragging = !began && state.pressed == e && in.MouseDown(0);
+        const bool vertical = Edge(events.keyEdges, kVkUp) || Edge(events.keyEdges, kVkDown)
+            || f->repeatKey == kVkUp || f->repeatKey == kVkDown;
+        if ((began || dragging || vertical) && BuildTextFrame(world, in, *f, scratch, frame, px, py)) {
+            ctx.frame = &frame;
+            if (began || dragging) {
+                ctx.pointerIndex = IndexAtPoint(*f, frame, px, py);
+                ctx.pointerKeepAnchor = dragging || in.KeyDown(kVkShift);
+            }
+        }
+        std::string copyText;
+        ctx.copyOut = &copyText;
+        const TickOutcome r = ApplyEditTick(*f, in, events.keyEdges, events.cancel, ctx);
+        if (r.copied) {
+            events.clipboardOut = copyText;
+        }
         if (r.textChanged) {
             state.changed = e;
         }
@@ -498,30 +633,27 @@ UITextStyleComponent DisplayStyle(const UITextStyleComponent* authored)
     return style;
 }
 
-void LayoutView(const UIInputFieldComponent& f, const std::string& display, const UITextStyleComponent& style,
-                float fontScale, float rectW, float rectH, int32_t align, const uitext::AdvanceSource& advance,
-                uitext::ShapedText& scratch, View& out)
+namespace {
+
+// 組版の結果: 文字境界ごとの位置 (pts は n + 1 個。最後は末尾の位置) と行の上端、View
+struct Placement {
+    struct Point {
+        float x = 0.0f;    // この文字の左端
+        float xEnd = 0.0f; // この文字の右端 (次の文字の左端 / 行末)
+        int32_t line = 0;
+        bool newline = false; // この文字が '\n' (行末にあり、幅 0)
+    };
+    std::vector<Point> pts;
+    std::vector<float> lineY;
+    View view;
+};
+
+// 文字境界の表を作る。glyphs は制御文字を含まないので、本文のコードポイントと順に突き合わせる
+void BuildPoints(const UIInputFieldComponent& f, const std::string& display, const uitext::ShapedText& shaped,
+                 Placement& out)
 {
-    out = View{};
-    const bool multi = f.lineType != kInputLineSingle;
-    align = std::clamp(align, 0, 8);
-    uitext::ShapeStyled(display.c_str(), fontScale, style, multi, rectW, rectH, align, advance, scratch);
-    // 矩形より長い (高い) 文字を中央 / 右 (下) 寄せにすると、はみ出した側の頭が矩形の外へ出る。頭を揃えて組み直す
-    const bool tooWide = !multi && rectW > 0.0f && scratch.size.w > rectW && align % 3 != 0;
-    const bool tooTall = multi && rectH > 0.0f && scratch.size.h > rectH && (align / 3) % 3 != 0;
-    if (tooWide || tooTall) {
-        const int32_t col = tooWide ? 0 : align % 3;
-        const int32_t row = tooTall ? 0 : (align / 3) % 3;
-        align = row * 3 + col;
-        uitext::ShapeStyled(display.c_str(), fontScale, style, multi, rectW, rectH, align, advance, scratch);
-    }
-    out.align = align;
-    const std::vector<uitext::ShapedLine>& lines = scratch.lines;
-    const std::vector<uitext::ShapedGlyph>& glyphs = scratch.glyphs;
-    out.lineH = uitext::kLineH * scratch.fontScale;
-    if (lines.empty()) {
-        return; // 番兵で必ず 1 行はある。壊れた入力でも落とさない
-    }
+    const std::vector<uitext::ShapedLine>& lines = shaped.lines;
+    const std::vector<uitext::ShapedGlyph>& glyphs = shaped.glyphs;
     const int32_t lineCount = static_cast<int32_t>(lines.size());
     const auto lineIndex = [&](int32_t li) { return std::clamp(li, 0, lineCount - 1); };
     const auto lineEndX = [&](int32_t li) {
@@ -529,15 +661,8 @@ void LayoutView(const UIInputFieldComponent& f, const std::string& display, cons
         return ln.x + ln.width;
     };
 
-    // 文字ごとの位置。glyphs は制御文字を含まないので、本文のコードポイントと順に突き合わせる
-    struct Point {
-        float x = 0.0f;    // この文字の左端
-        float xEnd = 0.0f; // この文字の右端 (次の文字の左端 / 行末)
-        int32_t line = 0;
-    };
     const int32_t n = CodePointCount(f.text);
-    std::vector<Point> pts;
-    pts.reserve(static_cast<size_t>(n) + 1);
+    out.pts.reserve(static_cast<size_t>(n) + 1);
     const char* p = display.c_str();
     size_t gi = 0;
     int32_t curLine = 0;
@@ -545,12 +670,13 @@ void LayoutView(const UIInputFieldComponent& f, const std::string& display, cons
     bool lastWasNewline = false;
     for (int32_t i = 0; i < n; ++i) {
         const uint32_t cp = fontgeom::Utf8Next(p);
-        Point pt;
+        Placement::Point pt;
         lastWasNewline = false;
         if (cp == '\n') {
             pt.line = lineIndex(curLine);
             pt.x = lineEndX(pt.line);
             pt.xEnd = pt.x;
+            pt.newline = true;
             ++curLine;
             lastWasNewline = true;
         } else if (cp < 0x20u || gi >= glyphs.size()) {
@@ -565,24 +691,57 @@ void LayoutView(const UIInputFieldComponent& f, const std::string& display, cons
             pt.xEnd = (gi < glyphs.size() && glyphs[gi].line == g.line) ? glyphs[gi].x : lineEndX(g.line);
         }
         lastEnd = pt.xEnd;
-        pts.push_back(pt);
+        out.pts.push_back(pt);
     }
     // 末尾の位置: 本文が改行で終わるなら次の行の頭 (番兵がその行を作っている)、そうでなければ最後の文字の右
-    Point endPt;
+    Placement::Point endPt;
     if (n == 0 || lastWasNewline) {
         endPt.line = lineIndex(curLine);
         endPt.x = lines[static_cast<size_t>(endPt.line)].x;
     } else {
-        endPt.line = pts.back().line;
-        endPt.x = pts.back().xEnd;
+        endPt.line = out.pts.back().line;
+        endPt.x = out.pts.back().xEnd;
     }
     endPt.xEnd = endPt.x;
-    pts.push_back(endPt);
+    out.pts.push_back(endPt);
+}
 
+// 配置の全部 (View と文字境界の表)。LayoutView と IndexAtPoint / IndexVertical が共有する
+void Place(const UIInputFieldComponent& f, const std::string& display, const UITextStyleComponent& style,
+           float fontScale, float rectW, float rectH, int32_t align, const uitext::AdvanceSource& advance,
+           uitext::ShapedText& scratch, Placement& out)
+{
+    View& view = out.view;
+    view = View{};
+    const bool multi = f.lineType != kInputLineSingle;
+    align = std::clamp(align, 0, 8);
+    uitext::ShapeStyled(display.c_str(), fontScale, style, multi, rectW, rectH, align, advance, scratch);
+    // 矩形より長い (高い) 文字を中央 / 右 (下) 寄せにすると、はみ出した側の頭が矩形の外へ出る。頭を揃えて組み直す
+    const bool tooWide = !multi && rectW > 0.0f && scratch.size.w > rectW && align % 3 != 0;
+    const bool tooTall = multi && rectH > 0.0f && scratch.size.h > rectH && (align / 3) % 3 != 0;
+    if (tooWide || tooTall) {
+        const int32_t col = tooWide ? 0 : align % 3;
+        const int32_t row = tooTall ? 0 : (align / 3) % 3;
+        align = row * 3 + col;
+        uitext::ShapeStyled(display.c_str(), fontScale, style, multi, rectW, rectH, align, advance, scratch);
+    }
+    view.align = align;
+    const std::vector<uitext::ShapedLine>& lines = scratch.lines;
+    view.lineH = uitext::kLineH * scratch.fontScale;
+    if (lines.empty()) {
+        return; // 番兵で必ず 1 行はある。壊れた入力でも落とさない
+    }
+    for (const uitext::ShapedLine& ln : lines) {
+        out.lineY.push_back(ln.y);
+    }
+    BuildPoints(f, display, scratch, out);
+    const std::vector<Placement::Point>& pts = out.pts;
+
+    const int32_t n = CodePointCount(f.text);
     const int32_t caret = std::clamp(f.caret, 0, n);
-    const Point& caretPt = pts[static_cast<size_t>(caret)];
-    out.caretX = caretPt.x;
-    out.caretY = lines[static_cast<size_t>(caretPt.line)].y;
+    const Placement::Point& caretPt = pts[static_cast<size_t>(caret)];
+    view.caretX = caretPt.x;
+    view.caretY = lines[static_cast<size_t>(caretPt.line)].y;
 
     if (!f.editing) {
         return; // 編集中でなければ選択もスクロールもない
@@ -591,19 +750,110 @@ void LayoutView(const UIInputFieldComponent& f, const std::string& display, cons
     const int32_t selA = std::min(caret, anchor);
     const int32_t selB = std::max(caret, anchor);
     for (int32_t i = selA; i < selB; ++i) {
-        const Point& pt = pts[static_cast<size_t>(i)];
-        if (!out.selection.empty() && out.selection.back().y == lines[static_cast<size_t>(pt.line)].y) {
-            ViewRect& r = out.selection.back();
+        const Placement::Point& pt = pts[static_cast<size_t>(i)];
+        if (!view.selection.empty() && view.selection.back().y == lines[static_cast<size_t>(pt.line)].y) {
+            ViewRect& r = view.selection.back();
             r.w = std::max(r.w, pt.xEnd - r.x); // 同じ行は 1 枚に繋ぐ
         } else {
-            out.selection.push_back({ pt.x, lines[static_cast<size_t>(pt.line)].y, pt.xEnd - pt.x, out.lineH });
+            view.selection.push_back({ pt.x, lines[static_cast<size_t>(pt.line)].y, pt.xEnd - pt.x, view.lineH });
         }
     }
     if (multi) {
-        out.scrollY = std::max(0.0f, out.caretY + out.lineH - rectH);
+        view.scrollY = std::max(0.0f, view.caretY + view.lineH - rectH);
     } else if (rectW > 0.0f) {
-        out.scrollX = std::max(0.0f, out.caretX + std::max(f.caretWidth, 0.0f) - rectW);
+        view.scrollX = std::max(0.0f, view.caretX + std::max(f.caretWidth, 0.0f) - rectW);
     }
+}
+
+// 行 line の中で x に最も近い文字境界の添字。同じ距離なら小さい添字
+int32_t NearestBoundary(const Placement& pl, int32_t line, float x)
+{
+    const std::vector<Placement::Point>& pts = pl.pts;
+    const int32_t count = static_cast<int32_t>(pts.size());
+    int32_t best = -1;
+    float bestDist = 0.0f;
+    const auto consider = [&](int32_t index, float bx) {
+        const float diff = bx - x;
+        const float d = diff < 0.0f ? -diff : diff;
+        if (best < 0 || d < bestDist) {
+            best = index;
+            bestDist = d;
+        }
+    };
+    int32_t last = -1;
+    for (int32_t i = 0; i < count; ++i) {
+        if (pts[static_cast<size_t>(i)].line == line) {
+            consider(i, pts[static_cast<size_t>(i)].x);
+            last = i;
+        }
+    }
+    // 折り返しで終わる行の末尾の境界 (= 次の行の先頭の添字) は、最後の文字の右端。改行で終わる行は
+    // 改行の文字自身の左端 (= 行末) がすでに候補に入っている
+    if (last >= 0 && last + 1 < count && !pts[static_cast<size_t>(last)].newline
+        && pts[static_cast<size_t>(last + 1)].line != line) {
+        consider(last + 1, pts[static_cast<size_t>(last)].xEnd);
+    }
+    return best < 0 ? 0 : best;
+}
+
+} // namespace
+
+void LayoutView(const UIInputFieldComponent& f, const std::string& display, const UITextStyleComponent& style,
+                float fontScale, float rectW, float rectH, int32_t align, const uitext::AdvanceSource& advance,
+                uitext::ShapedText& scratch, View& out)
+{
+    Placement pl;
+    Place(f, display, style, fontScale, rectW, rectH, align, advance, scratch, pl);
+    out = std::move(pl.view);
+}
+
+int32_t IndexAtPoint(const UIInputFieldComponent& f, const TextFrame& frame, float x, float y)
+{
+    if (frame.scratch == nullptr) {
+        return 0;
+    }
+    std::string display;
+    BuildDisplayText(f, display);
+    Placement pl;
+    Place(f, display, frame.style, frame.fontScale, frame.rectW, frame.rectH, frame.align, frame.advance,
+          *frame.scratch, pl);
+    if (pl.pts.empty()) {
+        return 0;
+    }
+    const float px = x + pl.view.scrollX;
+    const float py = y + pl.view.scrollY;
+    int32_t line = 0; // 上端が py 以下の最後の行 (py が最初の行より上なら最初の行)
+    for (int32_t i = 1; i < static_cast<int32_t>(pl.lineY.size()); ++i) {
+        if (pl.lineY[static_cast<size_t>(i)] <= py) {
+            line = i;
+        }
+    }
+    return NearestBoundary(pl, line, px);
+}
+
+int32_t IndexVertical(const UIInputFieldComponent& f, const TextFrame& frame, int32_t dir)
+{
+    const int32_t n = CodePointCount(f.text);
+    if (frame.scratch == nullptr) {
+        return std::clamp(f.caret, 0, n);
+    }
+    std::string display;
+    BuildDisplayText(f, display);
+    Placement pl;
+    Place(f, display, frame.style, frame.fontScale, frame.rectW, frame.rectH, frame.align, frame.advance,
+          *frame.scratch, pl);
+    if (pl.pts.empty()) {
+        return std::clamp(f.caret, 0, n);
+    }
+    const Placement::Point& at = pl.pts[static_cast<size_t>(std::clamp(f.caret, 0, n))];
+    const int32_t target = at.line + (dir < 0 ? -1 : 1);
+    if (target < 0) {
+        return 0;
+    }
+    if (target >= static_cast<int32_t>(pl.lineY.size())) {
+        return n;
+    }
+    return NearestBoundary(pl, target, at.x);
 }
 
 } // namespace uiinput
