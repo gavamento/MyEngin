@@ -504,6 +504,25 @@ bool RunInputActionsSelfTest()
         Input::MaskMouseOutside(hidden, InputRect{});
         check(hidden.mouseButtons == 0, "game area: an empty area (view not visible) receives no clicks");
 
+        // M111q: エディタの ImGui の文字入力欄が使っている間は、ゲームへキーと文字を渡さない (マウス・パッドは残す)
+        InputSnapshot typing = base;
+        typing.chars[0] = u'a';
+        typing.chars[1] = u'b';
+        typing.charCount = 2;
+        typing.padButtons = 0x1000;
+        Input::MaskKeyboard(typing);
+        bool keysClear = true;
+        for (const uint8_t k : typing.keys) {
+            keysClear = keysClear && k == 0;
+        }
+        bool charsClear = typing.charCount == 0;
+        for (const uint16_t c : typing.chars) {
+            charsClear = charsClear && c == 0;
+        }
+        check(keysClear && charsClear, "imgui typing: keys and the character queue are dropped (chars zero-filled)");
+        check(typing.mouseButtons == 0x03 && typing.mouseX == 420 && typing.mouseDeltaX == 5 && typing.padButtons == 0x1000,
+              "imgui typing: mouse and pad pass untouched");
+
         // エディタの Game ビュー: ゲーム面を画像の矩形に取り直す (UI のヒットテストが画像の上の位置で当たる)
         InputSnapshot rebased = base;
         rebased.surfW = 1920;

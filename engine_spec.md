@@ -3985,7 +3985,13 @@ coordinates are client px). Right after `CaptureSnapshot`, `Input::MaskMouseOuts
 mouse buttons and wheel when the cursor is outside that rect. Without this, a click on the Stop
 button reached the game as a screen click and re-acquired a cursor the player had released with
 `Escape`, so the button could never be pressed. Masking before the recorder and the verify/synth
-substitutions keeps it inside the recorded input. The lock clips to and centres on the same rect,
+substitutions keeps it inside the recorded input. **The keyboard is masked the same way (M111q):**
+while an ImGui text field is active (`IEngineApp::GameOwnsKeyboard()` is false), `Input::MaskKeyboard`
+clears the keys and the character queue of every captured lane, as Unity does when the Game view
+does not have focus. Without it, text typed into the Inspector during Play also edited the game's
+InputField and WASD moved the player. The dropped characters are still consumed from the queue
+(the count is taken before masking), so they do not flood into the game when the field is left.
+The lock clips to and centres on the same rect,
 and is not applied while the rect is empty (view hidden) or while `simulateScripts` is false
 (after Stop / while paused), since a stopped game can no longer issue `SetCursorMode(0)`.
 Suppression covers recording, verification, time-travel scrubbing

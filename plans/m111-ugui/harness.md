@@ -72,6 +72,6 @@
   - `WindowFromPoint` の最上位窓が、自分の起動した窓であること。
   - sub-16 r1 では、副モニタの最前面にあった別アプリの窓へ、クリックとドラッグが数回届いた (内容の変更は未確認)。
 - 司会 (2026-12-13、完了): review round 2 PASS (4/4/4/4)。reviewer が完走できなかった net_verify と replay_verify は、司会が 172ba706 で回し直して PASS (net 4 ケース + desync 検出、replay 全 24 ジョブ 435 s)。
-  - 残り (別件・既知の制限): R9 (エディタで ImGui の欄に打っている間もゲームへキーが届く)、R10 (font 0 に戻した InputField はずれが残る)、R11 (--ui-demo が未実在のフォントのパスを AssetDatabase に登録し、FirstGuidOfType が拾い得る)、ゲームが IME を要求する API が無い、文節ごとの強調が無い。
+  - 残り (別件・既知の制限): R9 (エディタで ImGui の欄に打っている間もゲームへキーが届く → PR #10 のレビューで M111q として解消)、R10 (font 0 に戻した InputField はずれが残る)、R11 (--ui-demo が未実在のフォントのパスを AssetDatabase に登録し、FirstGuidOfType が拾い得る)、ゲームが IME を要求する API が無い、文節ごとの強調が無い。
   - 未確認 (手動チェック = docs/test_checklists.md「M111」): 高 DPI での候補窓、ゲームパッド、複数行の「Enter で確定」と変換中の折り返し、板 RT のヒステリシス、ワールド追従 UI のクリック、IsPending の表示、回転した要素の影、ja 画面での UIEvents、CI の WARP での ui_text (MYE_SHOT_SKIP_UI_TEXT は説明のみ)。
   - 保留質問 Notion Q1〜Q11 は未回答 (推奨案で実装済み)。版 0.95.4 のタグと push はユーザーの指示待ち。master へ入れる前に、他ブランチが先に 0.95.x を入れていないか確認する。

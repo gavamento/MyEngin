@@ -2217,6 +2217,15 @@ int EngineLoop::Run(const EngineConfig& config, IEngineApp& app)
                 }
             }
             liveCharsPending = ctx.inputs[0].charCount;
+            // ---- エディタの ImGui の文字入力欄が使っている間は、ゲームへキーと文字を渡さない (M111q) ----
+            // Unity で Game ビューにフォーカスが無いときと同じ。渡すと Inspector に打った文字がゲームの InputField にも
+            // 入り、WASD で自機も動く。★上の Mask と同じく .rep の記録より前。文字は捨てる: liveCharsPending は
+            // 捨てる前の数なので、tick が回ればキューから消える (残すと ImGui を離れた後でゲームへ流れ込む)
+            if (!gameOwnsKeyboard) {
+                for (uint32_t p = 0; p < captureLanes; ++p) {
+                    Input::MaskKeyboard(ctx.inputs[p]);
+                }
+            }
             if (deterministicShot) {
                 // ---- 撮影モードの決定化 (M68c / M70c) ----
                 // 生デバイス由来のマウスのデルタ・位置・ボタンを中立化する (キーボードは触らない)。

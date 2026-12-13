@@ -498,6 +498,13 @@ void Input::MaskMouseOutside(InputSnapshot& s, const InputRect& area)
     s.wheelDelta = 0;
 }
 
+void Input::MaskKeyboard(InputSnapshot& s)
+{
+    std::memset(s.keys, 0, sizeof(s.keys));
+    std::memset(s.chars, 0, sizeof(s.chars));
+    s.charCount = 0;
+}
+
 void Input::RebaseSurfaceToArea(InputSnapshot& s, const InputRect& area)
 {
     if (area.w <= 0 || area.h <= 0) {

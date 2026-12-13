@@ -196,6 +196,12 @@ public:
     // ★EngineLoop が CaptureSnapshot の**直後**に呼ぶ = .rep の記録と verify / synth の置換より前
     static void MaskMouseOutside(InputSnapshot& s, const InputRect& area);
 
+    // キーと文字を捨てる (M111q、エディタで ImGui の文字入力欄が使っている間。Unity で Game ビューに
+    // フォーカスが無いときと同じ)。マウス・パッドは触らない。chars は 0 で埋める (.rep に未初期化バイトを載せない)。
+    // ★MaskMouseOutside と同じく CaptureSnapshot の直後に呼ぶ。文字キューの消費 (ConsumeChars) は呼び出し側が
+    //   捨てる前の charCount で行う (残すと ImGui を離れた後でゲームへ流れ込む)
+    static void MaskKeyboard(InputSnapshot& s);
+
     // ゲーム面を area に取り直す (エディタの Game ビュー用)。面の寸法を area の大きさに、ゲーム面 px のマウスを
     // area の左上からの位置にする。エディタのマウス座標はメインウィンドウのクライアント px なので、取り直さないと
     // sim の UI ヒットテスト (キャンバスへの換算) が Game ビューの画像からずれ、ホバーもクリックも当たらない。
