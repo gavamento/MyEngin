@@ -26,6 +26,7 @@ class ShaderManager;
 struct RenderResources;
 namespace uilayout {
 struct UIWorldContext;
+struct UIRect;
 }
 
 // ゲーム内 UI 描画 (M21)。UIElementComponent を screen-space クアッド (色/画像/テキスト) として
@@ -103,6 +104,12 @@ private:
     // SDF 文字の四角形 (UV 範囲 rect 付き)。hasXform_ の変換は PushQuad と同じ
     void PushSdfQuad(ID3D11ShaderResourceView* srv, float x, float y, float w, float h, float u0, float v0,
                      float u1, float v1, const DirectX::XMFLOAT4& rect, const SdfStyleBlock& block);
+    // M111k: InputField の文字の要素 (owner = UIInputField の根)。display は uiinput::BuildDisplayText の結果。
+    // rectW / rectH / fontScale はキャンバス単位、rectPx は実 px の矩形
+    void PushInputFieldText(World& world, GraphicsDevice& device, EntityID owner,
+                            const UITextStyleComponent* authoredStyle, const std::string& display, float rectW,
+                            float rectH, const uilayout::UIRect& rectPx, float fontScale, int align,
+                            float canvasScale, const DirectX::XMFLOAT4& color);
     // World が入れ替わった (シーンを読み込んだ) ときに、その World の書式付きの文字を上限なしで先に焼く
     void PrebakeStyledText(World& world, GraphicsDevice& device);
 

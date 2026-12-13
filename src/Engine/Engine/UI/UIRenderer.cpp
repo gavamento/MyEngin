@@ -14,6 +14,7 @@
 #include "Engine/Core/Ecs/Components.h"
 #include "Engine/Core/Ecs/World.h"
 #include "Engine/Engine/UI/UIGeometry.h"
+#include "Engine/Engine/UI/UIInputField.h" // M111k: InputField の配置 (キャレット・選択・スクロール)
 #include "Engine/Engine/UI/UILayout.h"
 #include "Engine/Engine/UI/UILayoutGroup.h" // M75e: LayoutScratch
 #include "Engine/Engine/UI/UITextLayout.h"
@@ -563,6 +564,53 @@ void UIRenderer::PushStyledSdf(SdfFontAtlas& sdf, const UITextStyleComponent& st
     }
 }
 
+// M111k: InputField の文字の要素。組版は共通の 1 本 (uiinput::LayoutView と PushStyledText が同じ入力で Shape を呼ぶ)。
+// 選択の矩形 → 文字 → キャレットの順 (選択は文字の下、キャレットは上)。矩形の外へはみ出す分 (横 / 縦のスクロール) は
+// シザーで切る。回転 / スケールのある要素は矩形が実位置でないので、切らない
+void UIRenderer::PushInputFieldText(World& world, GraphicsDevice& device, EntityID owner,
+                                    const UITextStyleComponent* authoredStyle, const std::string& display,
+                                    float rectW, float rectH, const uilayout::UIRect& rectPx, float fontScale,
+                                    int align, float canvasScale, const XMFLOAT4& color)
+{
+    const auto* field = (!owner.IsNull() && world.IsAlive(owner)) ? world.GetComponent<UIInputFieldComponent>(owner)
+                                                                    : nullptr;
+    if (field == nullptr) {
+        return;
+    }
+    const UITextStyleComponent style = uiinput::DisplayStyle(authoredStyle);
+    uiinput::View view;
+    uiinput::LayoutView(*field, display, style, fontScale, rectW, rectH, align,
+                        uitext::RenderAdvanceSource(style.font, DefaultFace()), shaped_, view);
+
+    const D3D11_RECT savedScissor = curScissor_;
+    if (!hasXform_) {
+        const D3D11_RECT own = ToScissor(rectPx);
+        curScissor_.left = std::max(curScissor_.left, own.left);
+        curScissor_.top = std::max(curScissor_.top, own.top);
+        curScissor_.right = std::max(curScissor_.left, std::min(curScissor_.right, own.right));
+        curScissor_.bottom = std::max(curScissor_.top, std::min(curScissor_.bottom, own.bottom));
+    }
+    const float originX = rectPx.x - view.scrollX * canvasScale;
+    const float originY = rectPx.y - view.scrollY * canvasScale;
+    const auto faded = [&](XMFLOAT4 c) {
+        c.w *= color.w; // 要素のフェードで一緒に消える
+        return c;
+    };
+    for (const uiinput::ViewRect& r : view.selection) {
+        if (r.w > 0.0f) {
+            PushQuad(whiteSrv_, false, originX + r.x * canvasScale, originY + r.y * canvasScale, r.w * canvasScale,
+                     r.h * canvasScale, 0, 0, 1, 1, faded(field->selectionColor));
+        }
+    }
+    PushStyledText(device, display.c_str(), style, rectW, rectH, originX, originY, fontScale, canvasScale, color,
+                   view.align, field->lineType != kInputLineSingle);
+    if (uiinput::CaretVisible(*field) && field->caretWidth > 0.0f) {
+        PushQuad(whiteSrv_, false, originX + view.caretX * canvasScale, originY + view.caretY * canvasScale,
+                 field->caretWidth * canvasScale, view.lineH * canvasScale, 0, 0, 1, 1, faded(field->caretColor));
+    }
+    curScissor_ = savedScissor;
+}
+
 // World が入れ替わった (シーンを読み込んだ) とき、書式付きの文字を上限なしで焼く。
 // 読み込みの 1 回だけ時間を使い、以後の描画では 1 フレーム kSdfBakePerFrame 字の上限が効く
 void UIRenderer::PrebakeStyledText(World& world, GraphicsDevice& device)
@@ -677,28 +725,31 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
         if (it.el->kind != 1 && it.el->kind != 2) {
             continue;
         }
-        if (it.style == nullptr) {
+        uiwidgets::VisualOverride visText;
+        if (!overrides.empty()) {
+            visText = uiwidgets::MergedOverrideFor(overrides, it.e);
+        }
+        // M111k: InputField の文字は書式の有無に依らず新しい経路 (キャレット位置が組版と 1 対 1 になる) で描く
+        const bool inputText = it.el->kind == 1 && (visText.flags & uiwidgets::kVisInputText) != 0;
+        if (it.style == nullptr && !inputText) {
             font_.EnsureText(it.el->text);
             continue;
         }
         // M111g: 書式付きは SDF (内蔵 8x8 のときは従来のアトラス)。Dropdown の差し替え文字も同じ文字列を使う
+        const UITextStyleComponent bakeStyle = inputText ? uiinput::DisplayStyle(it.style) : *it.style;
         const char* text = it.el->text;
-        uiwidgets::VisualOverride visText;
-        if (!overrides.empty()) {
-            visText = uiwidgets::MergedOverrideFor(overrides, it.e);
-            if ((visText.flags & uiwidgets::kVisText) != 0) {
-                text = visText.text.c_str();
-            }
+        if ((visText.flags & uiwidgets::kVisText) != 0) {
+            text = visText.text.c_str();
         }
-        text = BakeSource(text, *it.style, bakeRich);
-        if (SdfFontAtlas* sdf = SdfFor(device, it.style->font)) {
+        text = BakeSource(text, bakeStyle, bakeRich);
+        if (SdfFontAtlas* sdf = SdfFor(device, bakeStyle.font)) {
             sdf->EnsureText(text, bakeBudget_);
-            if (it.style->overflow == 2) {
+            if (bakeStyle.overflow == 2) {
                 sdf->EnsureText(kEllipsisBakeText, bakeBudget_);
             }
         } else {
             font_.EnsureText(text);
-            if (it.style->overflow == 2) {
+            if (bakeStyle.overflow == 2) {
                 font_.EnsureText(kEllipsisBakeText);
             }
         }
@@ -804,7 +855,11 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
         }
         if (el.kind == 1) {
             // テキスト (背景無し)。M51e: 矩形 (w,h) 内で整列 + 折返し (既定 0/0 = 左上)
-            if (it.style != nullptr) {
+            if ((vis.flags & uiwidgets::kVisInputText) != 0) {
+                // M111k: InputField の文字。キャレット・選択・横 / 縦のスクロール・矩形でのクリップを足して描く
+                PushInputFieldText(world, device, vis.inputOwner, it.style, vis.text, res.rect.w, res.rect.h, rect,
+                                   el.fontScale * res.scale, el.align, canvasScale, color);
+            } else if (it.style != nullptr) {
                 PushStyledText(device, text, *styleToDraw, res.rect.w, res.rect.h, rx, ry,
                                el.fontScale * res.scale, canvasScale, color, el.align, el.wrap != 0);
             } else {

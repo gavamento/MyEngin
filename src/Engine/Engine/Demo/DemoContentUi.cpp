@@ -9,6 +9,7 @@
 #include "Engine/Core/Ecs/Components.h"
 #include "Engine/Engine/Loop/EngineLoop.h"
 #include "Engine/Engine/Scene/GameObject.h"
+#include "Engine/Engine/UI/UIInputField.h" // M111k: --ui-demo の入力欄 (編集中の初期状態)
 #include "Engine/Engine/UI/UILayout.h" // M75a: 旧 anchor/x/y/w/h → RectTransform
 #include "Engine/Engine/UI/UILayoutGroup.h" // M75e: --ui-demo の自動レイアウト
 #include "Engine/Engine/UI/UIWidgetFactory.h" // M75f: --ui-demo のウィジェット (Create > UI と同じ構成)
@@ -424,6 +425,47 @@ void BuildUiShowcaseScene(EngineContext& ctx)
             std::snprintf(d->option3, sizeof(d->option3), "%s", "EXPERT");
         }
     }
+
+    // ---- M111k: 入力欄 (Input Field) ----
+    // 下辺中央の帯 (Toggle の箱と Slider の箱の間、y 972..1072)。子の構成は Create > UI > Input Field と同じ
+    // uiwidgets::CreateInputField。★座標は入力台本 (UiDemoScriptInput) と対:
+    //   名前 (556,1016)-(876,1060) / パスワード (890,1016)-(1210,1060) / 整数 (1224,1016)-(1544,1060)
+    // 名前の欄は「編集中 + フォーカス済み」で始める = golden にキャレットと、欄より長い文字の横スクロールが写る
+    // (台本の最初の押下は他を押すので、そこで編集は終わる)。パスワードは '*' の表示、整数は空 = プレースホルダ
+    {
+        GameObject box = panel("WidgetInputs", nullptr, 0.0f, 0.0f, 540.0f, 972.0f, 1020.0f, 100.0f,
+                               { 0.14f, 0.16f, 0.22f, 1.0f }, -400);
+        placeTopLeft(box, 540.0f, 972.0f, 1020.0f, 100.0f);
+        caption("InputsCaption", box, "INPUT FIELD  NAME / PASSWORD / INTEGER");
+        const float fieldX[3] = { 16.0f, 350.0f, 684.0f };
+        GameObject fields[3];
+        const char* const names[3] = { "InputName", "InputPassword", "InputInteger" };
+        for (int i = 0; i < 3; ++i) {
+            fields[i] = uiwidgets::CreateInputField(s, names[i], 2.0f);
+            fields[i].SetParent(box);
+            placeTopLeft(fields[i], fieldX[i], 44.0f, 320.0f, 44.0f);
+        }
+        const auto placeholderOf = [&](GameObject& field, const char* text) {
+            GameObject ph(&s.GetWorld(), field.GetComponent<UIInputFieldComponent>()->placeholder);
+            std::snprintf(ph.GetComponent<UIElementComponent>()->text, sizeof(ph.GetComponent<UIElementComponent>()->text),
+                          "%s", text);
+        };
+        placeholderOf(fields[0], "NAME");
+        placeholderOf(fields[1], "PASSWORD");
+        placeholderOf(fields[2], "AGE (NUMBERS ONLY)");
+        {
+            auto* f = fields[0].GetComponent<UIInputFieldComponent>();
+            uiinput::AssignText(f->text, "Wolfgang Amadeus Mozart the Third");
+            uiinput::BeginEdit(*f); // キャレットは末尾 = 長い文字は左へスクロールして末尾が見える
+            fields[0].GetComponent<UIElementComponent>()->focused = 1;
+        }
+        {
+            auto* f = fields[1].GetComponent<UIInputFieldComponent>();
+            f->contentType = kInputContentPassword;
+            uiinput::AssignText(f->text, "secret99");
+        }
+        fields[2].GetComponent<UIInputFieldComponent>()->contentType = kInputContentInteger;
+    }
 }
 
 void UiDemoScriptInput(uint64_t tick, InputSnapshot& lane0)
@@ -437,7 +479,9 @@ void UiDemoScriptInput(uint64_t tick, InputSnapshot& lane0)
         uint8_t buttons;
         uint8_t vk;
         int16_t wheel;
+        char16_t ch; // M111k: その区間の毎 tick に文字キューへ入れる 1 文字 (0 = なし)。区間は 1 tick にする
     };
+    constexpr uint8_t kVkBack = 0x08;   // VK_BACK (M111k: 入力欄の Backspace)
     constexpr uint8_t kVkReturn = 0x0D; // VK_RETURN = UINavSubmit
     constexpr uint8_t kVkEscape = 0x1B; // VK_ESCAPE = UINavCancel (M75g)
     constexpr uint8_t kVkLeft = 0x25;   // VK_LEFT = UINavLeft
@@ -522,15 +566,39 @@ void UiDemoScriptInput(uint64_t tick, InputSnapshot& lane0)
         // 開く → 一覧の外 (Title の上) を押す = Blocker で閉じる
         { 466, 470, 1010, 180, 1010, 180, 1, 0 }, { 470, 476, 1010, 180, 700, 450, 0, 0 },
         { 476, 480, 700, 450, 700, 450, 1, 0 },   { 480, 490, 700, 450, 700, 450, 0, 0 },
+        // ---- M111k: 入力欄 (名前 (716,1038) / パスワード (1050,1038) / 整数 (1384,1038) の中心) ----
+        // ★600 tick の replay で 1 周が収まるよう kPeriod は 570。★離す tick も欄の上 (根の外で離すと押下が欄に残らない)
+        // 名前: 押して編集を始める → "Moz" を 1 文字ずつ → Backspace ("Mo") → Enter で確定
+        { 490, 496, 700, 450, 716, 1038, 0, 0 },   { 496, 500, 716, 1038, 716, 1038, 1, 0 },
+        { 500, 503, 716, 1038, 716, 1038, 0, 0 },
+        { 503, 504, 716, 1038, 716, 1038, 0, 0, 0, u'M' }, { 504, 506, 716, 1038, 716, 1038, 0, 0 },
+        { 506, 507, 716, 1038, 716, 1038, 0, 0, 0, u'o' }, { 507, 509, 716, 1038, 716, 1038, 0, 0 },
+        { 509, 510, 716, 1038, 716, 1038, 0, 0, 0, u'z' }, { 510, 513, 716, 1038, 716, 1038, 0, 0 },
+        { 513, 515, 716, 1038, 716, 1038, 0, kVkBack },    { 515, 518, 716, 1038, 716, 1038, 0, 0 },
+        { 518, 520, 716, 1038, 716, 1038, 0, kVkReturn },  { 520, 522, 716, 1038, 716, 1038, 0, 0 },
+        // 整数: 押して "a4b2" を打つ = 数字だけが入る ("42") → Enter
+        { 522, 525, 716, 1038, 1384, 1038, 0, 0 },         { 525, 529, 1384, 1038, 1384, 1038, 1, 0 },
+        { 529, 532, 1384, 1038, 1384, 1038, 0, 0 },
+        { 532, 533, 1384, 1038, 1384, 1038, 0, 0, 0, u'a' }, { 533, 535, 1384, 1038, 1384, 1038, 0, 0 },
+        { 535, 536, 1384, 1038, 1384, 1038, 0, 0, 0, u'4' }, { 536, 538, 1384, 1038, 1384, 1038, 0, 0 },
+        { 538, 539, 1384, 1038, 1384, 1038, 0, 0, 0, u'b' }, { 539, 541, 1384, 1038, 1384, 1038, 0, 0 },
+        { 541, 542, 1384, 1038, 1384, 1038, 0, 0, 0, u'2' }, { 542, 545, 1384, 1038, 1384, 1038, 0, 0 },
+        { 545, 547, 1384, 1038, 1384, 1038, 0, kVkReturn }, { 547, 549, 1384, 1038, 1384, 1038, 0, 0 },
+        // パスワード: 押して 'x' を打ち、Escape で編集開始前の値へ戻す (restoreOnEscape)
+        { 549, 553, 1384, 1038, 1050, 1038, 0, 0 },        { 553, 556, 1050, 1038, 1050, 1038, 1, 0 },
+        { 556, 559, 1050, 1038, 1050, 1038, 0, 0 },
+        { 559, 560, 1050, 1038, 1050, 1038, 0, 0, 0, u'x' }, { 560, 562, 1050, 1038, 1050, 1038, 0, 0 },
+        { 562, 564, 1050, 1038, 1050, 1038, 0, kVkEscape }, { 564, 570, 1050, 1038, 1050, 1038, 0, 0 },
     };
     constexpr uint64_t kStart = 30;   // シーンが落ち着くまで待つ
-    constexpr uint64_t kPeriod = 490; // 600 tick で 1.2 周
+    constexpr uint64_t kPeriod = 570; // 600 tick で 1 周 (M111k で 490 から延ばした。入力欄の台本が最後に付く)
 
     float x = 8.0f; // 待機位置: 背景だけがある左下の隅
     float y = 1072.0f;
     uint8_t buttons = 0;
     uint8_t vk = 0;
     int16_t wheel = 0;
+    char16_t ch = 0;
     if (tick >= kStart) {
         const uint64_t p = (tick - kStart) % kPeriod;
         for (const Step& st : kSteps) {
@@ -541,6 +609,7 @@ void UiDemoScriptInput(uint64_t tick, InputSnapshot& lane0)
                 buttons = st.buttons;
                 vk = st.vk;
                 wheel = st.wheel;
+                ch = st.ch;
                 break;
             }
         }
@@ -561,6 +630,15 @@ void UiDemoScriptInput(uint64_t tick, InputSnapshot& lane0)
     }
     if (vk != 0) {
         lane0.keys[vk >> 3] |= static_cast<uint8_t>(1u << (vk & 7));
+    }
+    // M111k: 文字キューも丸ごと置き換える (前の tick の文字を持ち越さない)
+    for (uint16_t& c : lane0.chars) {
+        c = 0;
+    }
+    lane0.charCount = 0;
+    if (ch != 0) {
+        lane0.chars[0] = static_cast<uint16_t>(ch);
+        lane0.charCount = 1;
     }
 }
 

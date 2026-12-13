@@ -2762,6 +2762,49 @@ struct UITextStyleComponent {
     static inline ComponentTypeId sTypeId = kInvalidComponentType;
 };
 
+// ---- InputField (M111k、TypeId=104) ----
+// Unity の InputField / TMP_InputField。押下かフォーカス中の Submit で編集が始まり、編集中は文字・Backspace・
+// Delete・矢印・Home・End を読む。Enter で確定、Escape で取り消し (restoreOnEscape なら originalText へ戻す)。
+// 文字は textGraphic の UIElement (kind 1) へ描画の上書きで描き (UIElement.text には書かない)、空ならプレースホルダを見せる。
+// ★**ハッシュ対象** — 入力した文字が sim の状態になる (UIElement は NoHash なので、ここを外すと入力が replay に出ない)。
+//   text / originalText は 256 バイト全部が畳まれるので、**どこで書いても終端より後ろを 0 にする**
+//   (uiinput::AssignText)。内容は最大 255 バイト (終端の 0 を必ず残す)
+// 表示専用の状態 (キャレットの点滅) も idleTicks として持つ = 描画が現在の tick を知らなくても、tick から決まる絵になる
+inline constexpr int kInputFieldTextBytes = 256;
+// contentType (Unity の InputField.ContentType の一部)
+inline constexpr int32_t kInputContentStandard = 0;
+inline constexpr int32_t kInputContentInteger = 1;
+inline constexpr int32_t kInputContentDecimal = 2;
+inline constexpr int32_t kInputContentAlphanumeric = 3;
+inline constexpr int32_t kInputContentPassword = 4;
+// lineType (Unity の InputField.LineType)
+inline constexpr int32_t kInputLineSingle = 0;
+inline constexpr int32_t kInputLineMultiSubmit = 1;  // 複数行 (折り返す)。Enter で確定
+inline constexpr int32_t kInputLineMultiNewline = 2; // 複数行 (折り返す)。Enter で改行
+struct UIInputFieldComponent {
+    char text[kInputFieldTextBytes] = {};
+    char originalText[kInputFieldTextBytes] = {}; // 編集開始時の text (Escape で戻す)
+    EntityID textGraphic = kNullEntity;           // 文字を描く UIElement (kind 1)
+    EntityID placeholder = kNullEntity;           // text が空の間だけ見せる UIElement
+    DirectX::XMFLOAT4 caretColor = { 0.19607843f, 0.19607843f, 0.19607843f, 1.0f };     // Unity の既定 (50, 50, 50)
+    DirectX::XMFLOAT4 selectionColor = { 0.65882355f, 0.80784315f, 1.0f, 0.7529412f }; // Unity の既定 (168, 206, 255, 192)
+    float caretWidth = 2.0f;                      // キャンバス単位
+    int32_t caret = 0;                            // コードポイント位置 (0..文字数)
+    int32_t selectionAnchor = 0;                  // 選択の反対側。caret と同じなら選択なし
+    int32_t characterLimit = 0;                   // コードポイント数の上限。0 = 無制限 (255 バイトの上限は常に効く)
+    int32_t contentType = kInputContentStandard;
+    int32_t lineType = kInputLineSingle;
+    // ---- ここから Inspector に出さない状態 (どれも sim が書く) ----
+    int32_t repeatKey = 0;   // キーリピート中の VK (0 = なし)
+    int32_t repeatTicks = 0; // repeatKey を押し続けた tick 数
+    int32_t idleTicks = 0;   // 最後の編集 / キャレット移動からの tick 数 (キャレットの点滅の位相)。点滅 2 周期で 0 へ戻る
+    bool editing = false;
+    bool readOnly = false;         // 編集と削除を受けない (キャレットと選択は動く)
+    bool restoreOnEscape = true;
+    uint8_t reserved = 0;          // 暗黙の詰め物を作らない (SimSnapshot は列の生バイト)
+    static inline ComponentTypeId sTypeId = kInvalidComponentType;
+};
+
 class World;
 
 // エンティティが有効か。ActiveComponent が無ければ有効 / enabled==false なら無効。

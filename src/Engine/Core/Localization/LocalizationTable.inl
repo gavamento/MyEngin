@@ -1329,6 +1329,7 @@ MYE_STR(Create_UISlider,      "Slider",            "スライダー")
 MYE_STR(Create_UIScrollbar,   "Scrollbar",         "スクロールバー")
 MYE_STR(Create_UIScrollView,  "Scroll View",       "スクロールビュー")
 MYE_STR(Create_UIDropdown,    "Dropdown",          "ドロップダウン")
+MYE_STR(Create_UIInputField,  "Input Field",       "入力欄 (Input Field)")
 
 // ---- 統計ウィンドウ / 未保存確認 (M47b) ----
 MYE_STR(Stats_Fps,            "FPS: %.1f (%.3f ms)",        "FPS: %.1f (%.3f ms)")

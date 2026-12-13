@@ -2677,6 +2677,9 @@ bool RunUISelfTest()
     if (!RunUITextSelfTest()) {
         ++failCount;
     }
+    if (!RunUIInputFieldSelfTest()) {
+        ++failCount;
+    }
 
     if (failCount == 0) {
         MYE_LOG_INFO("==== UI self test: ALL PASS ====");

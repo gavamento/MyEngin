@@ -357,5 +357,42 @@ GameObject CreateDropdown(Scene& scene, const char* name, float labelScale)
     return root;
 }
 
+GameObject CreateInputField(Scene& scene, const char* name, float labelScale)
+{
+    const DirectX::XMFLOAT4 textColor = { 0.19607843f, 0.19607843f, 0.19607843f, 1.0f }; // Unity の既定 (50, 50, 50)
+
+    GameObject root = scene.CreateGameObjectTracked(name);
+    AddRect(root, { 0.5f, 0.5f }, { 0.5f, 0.5f }, { 0.5f, 0.5f }, { 0.0f, 0.0f }, { 160.0f, 30.0f });
+    AddPanel(root, { 1.0f, 1.0f, 1.0f, 1.0f }); // 状態色を掛けるので白 (Unity の既定と同じ)
+
+    // 文字の要素。UITextStyle を付けるのは、InputField の文字が共通の組版 (キャレット位置と描画が同じ送り幅) で
+    // 描かれ、フォント・太字・字間・縁取りを Inspector から変えられるようにするため。UIElement のポインタを使い終えてから足す
+    const auto addText = [&](const char* childName, DirectX::XMFLOAT4 color, const char* initialText) {
+        GameObject go = scene.CreateGameObjectTracked(childName);
+        AddInsetRect(go, { 0.0f, 0.0f }, { 1.0f, 1.0f }, 10.0f, 6.0f, 10.0f, 7.0f);
+        {
+            auto* el = go.AddComponent<UIElementComponent>();
+            el->kind = 1;
+            el->align = 3; // 左中央
+            el->color = color;
+            el->fontScale = labelScale;
+            std::snprintf(el->text, sizeof(el->text), "%s", initialText);
+        }
+        go.AddComponent<UITextStyleComponent>();
+        go.SetParent(root);
+        return go;
+    };
+    GameObject text = addText("Text", textColor, "");
+    GameObject placeholder = addText("Placeholder", { textColor.x, textColor.y, textColor.z, 0.5f }, "Enter text...");
+
+    root.AddComponent<UISelectableComponent>();
+    {
+        auto* field = root.AddComponent<UIInputFieldComponent>();
+        field->textGraphic = text.Id();
+        field->placeholder = placeholder.Id();
+    }
+    return root;
+}
+
 } // namespace uiwidgets
 } // namespace mye

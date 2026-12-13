@@ -7,6 +7,7 @@
 #include "Engine/Core/Ecs/Components.h"
 #include "Engine/Core/Util/Hash.h"
 #include "Engine/Core/Ecs/World.h"
+#include "Engine/Engine/UI/UIInputField.h" // M111k: EditingField (編集中は UINav* を止める)
 #include "Engine/Engine/UI/UILayout.h"
 #include "Engine/Engine/UI/UILayoutGroup.h" // M75e: LayoutScratch
 #include "Engine/Engine/UI/UINav.h"
@@ -327,10 +328,14 @@ uint32_t BitsFor(const UIInteractionState& state, EntityID e)
 void Evaluate(World& world, const InputSnapshot& in, const InputSnapshot& prevIn,
               const InputActions* actions, UIInteractionState& state, TickEvents* events)
 {
-    (void)prevIn; // M75h (InputField のキーエッジ) が読む。配線だけ先に通してある
     TickEvents localEvents;
     TickEvents& ev = (events != nullptr) ? *events : localEvents;
     ev = TickEvents{};
+    // M111k: InputField が編集のキーを「押した tick」だけ読めるよう、前 tick との差を載せる
+    for (size_t i = 0; i < sizeof(ev.keyEdges); ++i) {
+        ev.keyEdges[i] = static_cast<uint8_t>(in.keys[i] & ~prevIn.keys[i]);
+    }
+    ev.pointerPressEdge = in.MouseDown(0) && !prevIn.MouseDown(0);
     // clicked / changed は 1 tick だけ立つ値。ここで必ず落とす
     state.clicked = kNullEntity;
     state.changed = kNullEntity;
@@ -440,8 +445,13 @@ void Evaluate(World& world, const InputSnapshot& in, const InputSnapshot& prevIn
         const auto navPressed = [actions](const char* name) {
             return (actions->ActionState(HashStr(name)) & kActionPressed) != 0;
         };
+        // M111k: InputField の編集中は UINav* / Submit の通常の意味を止める (Space は文字、矢印はキャレット、
+        // Enter は確定 = InputField の規則で読む)。Cancel は ev.cancel へ載せるだけで、Escape の扱いは InputField が決める
+        const bool inputEditing = !uiinput::EditingField(world, state.focused).IsNull();
         int dir = -1;
-        if (navPressed(kActionNavUp)) {
+        if (inputEditing) {
+            // フォーカス移動もクリックへの合流もしない
+        } else if (navPressed(kActionNavUp)) {
             dir = uinav::kNavUp;
         } else if (navPressed(kActionNavDown)) {
             dir = uinav::kNavDown;
@@ -472,10 +482,11 @@ void Evaluate(World& world, const InputSnapshot& in, const InputSnapshot& prevIn
         // Submit = フォーカス中の要素を「クリックした」ことにする (マウスと同じ出口へ合流させる)。
         // マウスの click より後なので、同 tick で両方来たら Submit が勝つ。
         // M75f: 操作できないウィジェットはクリックにしない
-        if (state.focused != kNullEntity && navPressed(kActionSubmit)
+        if (!inputEditing && state.focused != kNullEntity && navPressed(kActionSubmit)
             && !(uiwidgets::IsWidgetRoot(world, state.focused)
                  && !uiwidgets::IsInteractable(world, state.focused))) {
             state.clicked = state.focused;
+            ev.submitTarget = state.focused; // M111k: InputField の編集の開始
         }
         // M75g: Cancel は開いている Dropdown を閉じる (uiwidgets::Update が読む)
         ev.cancel = navPressed(kActionNavCancel);

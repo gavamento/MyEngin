@@ -407,6 +407,12 @@ GameObject CreateUIDropdown(EngineContext& ctx, const char* name)
     return uiwidgets::CreateDropdown(*ctx.scene, name);
 }
 
+// M111k: 入力欄 (構成の正本は uiwidgets::CreateInputField)
+GameObject CreateUIInputField(EngineContext& ctx, const char* name)
+{
+    return uiwidgets::CreateInputField(*ctx.scene, name);
+}
+
 GameObject RecordCreate(EngineContext& ctx, Selection& selection, UndoStack& undo, const char* label,
                         const std::function<GameObject()>& make)
 {
@@ -568,6 +574,8 @@ void DrawCreateMenuItems(EngineContext& ctx, Selection& selection, UndoStack& un
                      &CreateUIScrollView);
         CreateUIItem(ctx, selection, undo, parent, Tr(StrId::Create_UIDropdown), "Dropdown",
                      &CreateUIDropdown);
+        CreateUIItem(ctx, selection, undo, parent, Tr(StrId::Create_UIInputField), "Input Field",
+                     &CreateUIInputField); // M111k
         ImGui::Separator(); // M75e: 自動レイアウトの器
         CreateUIItem(ctx, selection, undo, parent, Tr(StrId::Create_UIHLayout),
                      "Horizontal Layout Group", &CreateUIHorizontalLayout);

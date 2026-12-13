@@ -444,7 +444,8 @@ int HexValue(char c)
     return -1;
 }
 
-// 色名 (TMP の色名の値。記憶による)。0xRRGGBBAA
+// 色名。値は Unity uGUI の Rich Text の表に合わせる。0xRRGGBBAA
+// 出典: https://docs.unity3d.com/Packages/com.unity.ugui@1.0/manual/StyledText.html
 struct NamedColor {
     const char* name;
     uint32_t rgba;

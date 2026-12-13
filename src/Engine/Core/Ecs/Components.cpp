@@ -2194,6 +2194,30 @@ void RegisterBuiltinComponents()
         MYE_JP("はみ出し", MYE_FIELD_TIP(UITextStyleComponent, overflow, Int32, "0 = overflow 1 = truncate 2 = ellipsis")),
         MYE_JP("リッチテキスト", MYE_FIELD_TIP(UITextStyleComponent, richText, Bool, "interpret <color> <b> <size> tags")),
     }, kComponentNoHash | kComponentUiAux);
+
+    // M111k: InputField (TypeId=104、末尾 append)。★**ハッシュ対象** (入力した文字が sim の状態) + kComponentUiAux。
+    // text / originalText は 256 バイト全部が畳まれる (終端より後ろは 0 に保つ。uiinput::AssignText)
+    static_assert(sizeof(UIInputFieldComponent) == 600, "UIInputFieldComponent: no implicit padding");
+    RegisterComponent<UIInputFieldComponent>("UIInputField", {
+        MYE_JP("文字", MYE_FIELD_TIP(UIInputFieldComponent, text, String256, "the current value (UTF-8, at most 255 bytes)")),
+        MYE_JP("編集開始時の文字", MYE_FIELD_TIP(UIInputFieldComponent, originalText, String256, "text when editing started. Escape restores it")),
+        MYE_JP("文字の要素", MYE_FIELD_TIP(UIInputFieldComponent, textGraphic, EntityRef, "UIElement (text) that shows the value")),
+        MYE_JP("プレースホルダ", MYE_FIELD_TIP(UIInputFieldComponent, placeholder, EntityRef, "UIElement shown only while the value is empty")),
+        MYE_JP("キャレットの色", MYE_FIELD(UIInputFieldComponent, caretColor, Color)),
+        MYE_JP("選択の色", MYE_FIELD(UIInputFieldComponent, selectionColor, Color)),
+        MYE_JP("キャレットの幅", MYE_FIELD_TIP(UIInputFieldComponent, caretWidth, Float, "canvas units")),
+        MYE_JP("キャレット", MYE_FIELD_TIP(UIInputFieldComponent, caret, Int32, "code point index (0 = before the first character)")),
+        MYE_JP("選択の起点", MYE_FIELD_TIP(UIInputFieldComponent, selectionAnchor, Int32, "same as Caret = no selection")),
+        MYE_JP("文字数の上限", MYE_FIELD_TIP(UIInputFieldComponent, characterLimit, Int32, "code points. 0 = no limit (the 255 byte limit always applies)")),
+        MYE_JP("内容の種類", MYE_FIELD_TIP(UIInputFieldComponent, contentType, Int32, "0 = standard 1 = integer 2 = decimal 3 = alphanumeric 4 = password")),
+        MYE_JP("行の種類", MYE_FIELD_TIP(UIInputFieldComponent, lineType, Int32, "0 = single line 1 = multi line (Enter submits) 2 = multi line (Enter inserts a new line)")),
+        MYE_JP("リピートのキー", MYE_FIELD_FLAGS(UIInputFieldComponent, repeatKey, Int32, kFieldHidden)),
+        MYE_JP("リピートの経過", MYE_FIELD_FLAGS(UIInputFieldComponent, repeatTicks, Int32, kFieldHidden)),
+        MYE_JP("無操作の経過", MYE_FIELD_FLAGS(UIInputFieldComponent, idleTicks, Int32, kFieldHidden)),
+        MYE_JP("編集中", MYE_FIELD(UIInputFieldComponent, editing, Bool)),
+        MYE_JP("読み取り専用", MYE_FIELD(UIInputFieldComponent, readOnly, Bool)),
+        MYE_JP("Escape で元に戻す", MYE_FIELD(UIInputFieldComponent, restoreOnEscape, Bool)),
+    }, kComponentUiAux);
 }
 
 } // namespace mye

@@ -15,4 +15,7 @@ bool RunUIRectEditSelfTest();
 // M111g: UITextStyle・共通組版・導出送り幅・フォントの fingerprint (UITextSelfTest.cpp)。RunUISelfTest の末尾から呼ぶ
 bool RunUITextSelfTest();
 
+// M111k: InputField の編集規則・表示の配置・Create 構成 (UIInputFieldSelfTest.cpp)。RunUISelfTest の末尾から呼ぶ
+bool RunUIInputFieldSelfTest();
+
 } // namespace mye

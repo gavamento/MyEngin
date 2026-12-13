@@ -398,6 +398,13 @@ constexpr const char* kUIScrollMovementJa[] = { "制限なし", "Elastic (端で
 // M111g: UITextStyle.overflow (0 はみ出し / 1 切り詰め / 2 末尾「…」)
 constexpr const char* kUIOverflowLabels[] = { "Overflow", "Truncate", "Ellipsis" };
 constexpr const char* kUIOverflowJa[] = { "はみ出し", "切り詰め", "末尾「…」" };
+// M111k: InputField.contentType / lineType (Components.h の kInputContent* / kInputLine* と同じ並び)
+constexpr const char* kUIInputContentLabels[] = { "Standard", "Integer", "Decimal", "Alphanumeric", "Password" };
+constexpr const char* kUIInputContentJa[] = { "標準", "整数", "小数", "英数字", "パスワード" };
+constexpr const char* kUIInputLineLabels[] = { "Single Line", "Multi Line (Enter submits)", "Multi Line (Enter inserts a new line)" };
+constexpr const char* kUIInputLineJa[] = { "1 行", "複数行 (Enter で確定)", "複数行 (Enter で改行)" };
+static_assert(kInputContentPassword == 4 && std::size(kUIInputContentLabels) == 5 && std::size(kUIInputContentJa) == 5);
+static_assert(kInputLineMultiNewline == 2 && std::size(kUIInputLineLabels) == 3 && std::size(kUIInputLineJa) == 3);
 constexpr const char* kUIPresetColJa[] = { "左", "中央", "右", "伸縮" };
 constexpr const char* kUIPresetRowJa[] = { "上", "中央", "下", "伸縮" };
 // RayTracing.inScene / receiver (kRtScopeInherit / On / Off の並び)
@@ -452,6 +459,8 @@ constexpr EnumFieldLabels kEnumFields[] = {
     { "UIScrollRect", "movementType", kUIScrollMovementLabels, 3, kUIScrollMovementJa },
     { "UIElement", "wrap", kOffOnLabels, 2, kOffOnJa },
     { "UITextStyle", "overflow", kUIOverflowLabels, 3, kUIOverflowJa }, // M111g
+    { "UIInputField", "contentType", kUIInputContentLabels, 5, kUIInputContentJa }, // M111k
+    { "UIInputField", "lineType", kUIInputLineLabels, 3, kUIInputLineJa },
     { "ConstantForce", "relative", kForceSpaceLabels, 2, kForceSpaceJa },
     { "SpriteRenderer", "billboardMode", kBillboardLabels, 3, kBillboardJa },
     { "TextMesh", "billboardMode", kBillboardLabels, 3, kBillboardJa },

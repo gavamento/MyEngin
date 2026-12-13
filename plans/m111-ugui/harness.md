@@ -39,8 +39,8 @@
 | sub-07 | OK | 1 | b8362c21 | フォントアセット + UITextStyle + 共通組版 + SDF + テストフォント + fingerprint |
 | sub-08 | OK | 1 | b2861af9 | 太字・字間・行間・縁取り・影 |
 | sub-09 | OK | 1 | f52fd2ea | Auto Size + Overflow |
-| sub-10 | 実装中 | 0 | | リッチテキスト |
-| sub-11 | 未着手 | 0 | | InputField 基本 |
+| sub-10 | OK | 1 | a980cd27 | リッチテキスト |
+| sub-11 | 実装中 | 0 | | InputField 基本 |
 | sub-12 | 未着手 | 0 | | InputField マウス・選択・クリップボード・複数行 |
 | sub-13 | 未着手 | 0 | | IME |
 | sub-14 | 未着手 | 0 | | イベント配線 + ABI v38 |

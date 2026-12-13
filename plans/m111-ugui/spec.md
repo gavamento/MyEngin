@@ -251,6 +251,17 @@ A,B+18+19
 - 表示 (描画の上書き、D23): textGraphic の UIElement の位置・書式 (UITextStyle があればそれ) で `text` を描く。空ならプレースホルダの要素を描き、空でなければ隠す。パスワードは文字数ぶんの '*'。キャレット = 幅 `caretWidth` の縦棒、編集中だけ、`(現在の tick − 最後に編集した tick)` から決まる 0.5 秒周期の点滅 (tick から導く = スクショが決定的)。選択範囲 = selectionColor の矩形を文字の下に。
 - 表示のスクロール (状態を持たない純関数、描画とクリック位置の換算で共有): 1 行は「キャレットが見える最小の左ずらし」、複数行は「キャレットの行が見える最小の上ずらし」。
 - 組版は新経路 (sub-07 の関数、richText は常に off)。
+- (sub-11 round 1 で追記) 細目:
+  - 点滅の位相は「最後に編集した tick」ではなく、隠しフィールド idleTicks (ハッシュ対象、60 で循環) で持つ。点灯 30 tick → 消灯 30 tick で、打つ・動かすと点灯から始まる。描画が sim の tick を知らなくて済む。
+    - uGUI の既定 caretBlinkRate 0.85 Hz (半周期 約 0.59 秒) に近い。
+    - 「0.5 秒周期」は、点灯と消灯それぞれ 0.5 秒の意味に訂正する。
+  - 本文は最大 255 バイト。「256 バイト」は終端 NUL を含む配列長のこと。
+  - 編集を開始した tick には入力を読まない。確定は、生の VK_RETURN のエッジで判定する (Space を確定にしない)。
+  - Escape と Enter が同じ tick に来たら、取り消しが勝つ。
+  - Home / End は、'\n' で区切った論理行の先頭 / 末尾。← / → は、選択があれば選択の端へ畳む。
+  - 既定値は uGUI InputField に合わせる。caretColor (50,50,50,255)、selectionColor (168,206,255,192)。
+    - 出典は Unity-Technologies/uGUI の UnityEngine.UI/UI/Core/InputField.cs (2017.2)。
+    - caretWidth は uGUI では 1 px だが、ここでは 2 キャンバス単位にする。基準解像度 1920 で 0.5 倍に縮んでも消えないため。
 - Create > UI > Input Field: 根 (UIElement panel + Selectable + UIInputField + RectTransform 160x30 相当) + 子の Text (UITextStyle 付き) + 子の Placeholder (灰色・斜体なし) を作る (`UIWidgetFactory` に足す。プレハブ往復で EntityRef が再マップされる)。
 - **IME** (sub-13、表示専用・sim の外): Platform 層が WM_IME_STARTCOMPOSITION / COMPOSITION / ENDCOMPOSITION を扱い、未確定文字列 (UTF-16) を保持。確定文字は既存の WM_CHAR 経路。描画はキャレット位置に未確定文字列を下線付きで差し込んで見せる (text は変えない)。候補窓はキャレットの画面位置へ (`ImmSetCandidateWindow` / `ImmSetCompositionWindow`)。**InputField が編集中のときだけ IME を有効**、それ以外はゲームの窓の IME を無効にする (ゲームのキーを IME が食わない)。エディタの GameView でも同じ (ImGui の IME 処理と衝突しないこと)。
 
@@ -427,3 +438,8 @@ A (sub-01〜06) と B〜19 (sub-07〜14) は独立。司会は番号順に直列
     - 深さ 16
     - `<color>` の α に要素の α を掛ける
     - 行間の下限
+- 2026-12-13 sub-11 round 1 (coder の追加と質問):
+  - InputField の細目を 4.1 19 に明記した。点滅の位相 (idleTicks)、255 バイト、開始 tick、確定キー、Escape 優先、Home/End、既定の色を、coder の解釈どおりに追認した。
+  - 「0.5 秒周期」の曖昧さを解消した。
+  - 既定の色を uGUI のソースで裏取りした (caret / selection は一致)。caretWidth を 2 にした理由を残した。
+  - `--ui-demo-input` の台本の kPeriod を 490 → 570 に延ばしたことを承認した。kStart 30 + 570 = 600 tick で 1 周が収まり、既存の手の tick は変わらない。

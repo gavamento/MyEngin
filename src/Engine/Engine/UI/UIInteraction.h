@@ -113,6 +113,14 @@ struct TickEvents {
     // M75g: この tick にドラッグ閾値を越え、ドラッグを ScrollRect が引き取った (pressed がその ScrollRect に
     // 移っている)。ドラッグの起点はこの tick のポインタ位置 (Unity の OnBeginDrag と同じ)
     EntityID scrollDragBegan = kNullEntity;
+    // ---- M111k: InputField ----
+    // この tick に新しく押されたキー (VK のビット列。今 tick で押されていて前 tick で押されていない)。編集のキーのエッジ
+    uint8_t keyEdges[32] = {};
+    bool pointerPressEdge = false;     // マウスの左ボタンがこの tick に押された (空き地を押しても立つ = 編集を終える条件)
+    EntityID submitTarget = kNullEntity; // UINavSubmit を受けたフォーカス中の要素 (編集中は止めるので立たない)。編集の開始
+    // uiwidgets::Update (uiinput::Update) が書く。sub-14 の OnSubmit / OnEndEdit が読む
+    EntityID submitted = kNullEntity;  // Enter で確定した InputField
+    EntityID endEdited = kNullEntity;  // 編集が終わった InputField (確定・Escape・フォーカス移動・他を押した)
 };
 
 // 1 tick 分の評価。スクリプト層より前に 1 回だけ呼ぶ (TickRunner)。
