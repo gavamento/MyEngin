@@ -484,6 +484,153 @@ bool RunUITextSelfTest()
                 shapeRect("Hello World Hello World", both, false, 40.0f, 6.0f, 0, t);
                 check(approx(t.fontScale, 0.5f) && t.truncated, "overflow: Auto Size at its minimum still truncates what does not fit");
             }
+
+            // ---- リッチテキスト (M111j): 解釈 (純関数) ----
+            {
+                uitext::TextRun base;
+                uitext::RichText rt;
+                uitext::ParseRichText("a<b>bc</b>d", base, 1.0f, rt);
+                check(rt.text == "abcd" && rt.runs.size() == 3 && rt.runs[0].byteBegin == 0 && !rt.runs[0].bold
+                          && rt.runs[1].byteBegin == 1 && rt.runs[1].bold && rt.runs[2].byteBegin == 3
+                          && !rt.runs[2].bold,
+                      "rich: <b>..</b> makes a bold run and the tags leave the text");
+
+                uitext::ParseRichText("<color=#F00>a</color><color=#11AA22>b</color><color=#11223344>c</color>"
+                                      "<color=RED>d</color><color=green>e</color>",
+                                      base, 1.0f, rt);
+                check(rt.text == "abcde" && rt.runs.size() >= 5 && rt.runs[0].hasColor && rt.runs[0].colorRgba == 0xFF0000FFu
+                          && rt.runs[1].colorRgba == 0x11AA22FFu && rt.runs[2].colorRgba == 0x11223344u
+                          && rt.runs[3].colorRgba == 0xFF0000FFu && rt.runs[4].colorRgba == 0x008000FFu
+                          && !rt.runs.back().hasColor,
+                      "rich: color accepts #RGB / #RRGGBB / #RRGGBBAA / names (case-insensitive) and </color> restores");
+
+                const auto scaleAfter = [&](const char* src, float fs) {
+                    uitext::ParseRichText(src, base, fs, rt);
+                    return static_cast<int>(rt.runs.back().scaleMilli);
+                };
+                check(scaleAfter("<size=20>x", 1.0f) == 2000 && scaleAfter("<size=20px>x", 1.0f) == 2000
+                          && scaleAfter("<size=5>x", 1.0f) == 500 && scaleAfter("<size=50%>x", 1.0f) == 500
+                          && scaleAfter("<size=+5>x", 1.0f) == 1500 && scaleAfter("<size=-5>x", 1.0f) == 500
+                          && scaleAfter("<size=200%><size=50%>x", 1.0f) == 1000
+                          && scaleAfter("<size=20>x", 2.0f) == 1000 && scaleAfter("<size=12.5>x", 1.0f) == 1250,
+                      "rich: size = N / Npx (line height N units, a ratio to fontScale) / N% (of the current) / +N -N (from the base)");
+                uitext::ParseRichText("<size=200%>a<size=50%>b</size>c</size>d", base, 1.0f, rt);
+                check(rt.text == "abcd" && rt.runs.size() == 4 && rt.runs[0].scaleMilli == 2000
+                          && rt.runs[1].scaleMilli == 1000 && rt.runs[2].scaleMilli == 2000 && rt.runs[3].scaleMilli == 1000,
+                      "rich: nested size tags are a stack (each </size> restores the previous scale)");
+
+                // 解釈できないタグは文字のまま (runs は base の 1 つ)
+                const char* const literals[] = { "<戻る", "a<b", "<color=zzz>x", "<size=>x", "<size=abc>", "<b", "x</b>",
+                                                 "<unknown>y", "<color>x", "<color=#12>x", "1 < 2 > 0", "<<b>>" };
+                bool litOk = true;
+                for (const char* s : literals) {
+                    uitext::ParseRichText(s, base, 1.0f, rt);
+                    // "<<b>>" は内側の <b> だけ解釈される (外の '<' と '>' は文字)
+                    if (std::strcmp(s, "<<b>>") == 0) {
+                        litOk = litOk && rt.text == "<>" && rt.runs.size() == 2 && rt.runs[1].bold;
+                        continue;
+                    }
+                    litOk = litOk && rt.text == s && rt.runs.size() == 1;
+                }
+                check(litOk, "rich: tags that cannot be interpreted stay as plain characters ('<戻る', 'a<b', '<color=zzz>', '<size=>', stray </b>)");
+
+                uitext::ParseRichText("<b><color=red>abc", base, 1.0f, rt);
+                check(rt.text == "abc" && rt.runs.back().bold && rt.runs.back().hasColor,
+                      "rich: tags left open run to the end of the text");
+
+                std::string deep;
+                for (int i = 0; i < 20; ++i) {
+                    deep += "<b>";
+                }
+                deep += "x";
+                uitext::ParseRichText(deep.c_str(), base, 1.0f, rt);
+                check(rt.text.size() == 3 * 4 + 1 && rt.runs.back().bold,
+                      "rich: nesting deeper than 16 turns the extra opening tags into characters");
+
+                UITextStyleComponent off;
+                off.richText = false;
+                uitext::ShapedText o;
+                shapeRect("<b>AB</b>", off, false, 0.0f, 100.0f, 0, o);
+                check(o.glyphs.size() == 9 && o.runs.size() == 1, "rich: richText off shapes the tags as characters");
+            }
+
+            // ---- リッチテキスト: 組版への効き ----
+            {
+                UITextStyleComponent st; // richText = true
+                uitext::ShapedText o;
+                shapeRect("<size=200%>AB</size>", st, false, 0.0f, 100.0f, 0, o);
+                check(o.glyphs.size() == 2 && approx(o.size.w, 32.0f) && approx(o.size.h, 20.0f)
+                          && approx(o.glyphs[1].x, 16.0f) && o.lines[0].scaleMilli == 2000,
+                      "rich: size 200% doubles the advance and the line height; the tags are not measured");
+                shapeRect("A<size=200%>B</size>C", st, false, 0.0f, 100.0f, 0, o);
+                check(approx(o.size.w, 8.0f + 16.0f + 8.0f) && approx(o.size.h, 20.0f) && o.lines[0].scaleMilli == 2000,
+                      "rich: a mixed line is as high as its largest glyph (the baselines are aligned by the renderer)");
+                shapeRect("A\n<size=200%>B</size>\nC", st, false, 0.0f, 100.0f, 0, o);
+                check(o.lines.size() == 3 && approx(o.size.h, 40.0f) && approx(o.lines[1].y, 10.0f)
+                          && approx(o.lines[2].y, 30.0f),
+                      "rich: each line has its own height (10 + 20 + 10)");
+                shapeRect("<b>AB</b>", st, false, 0.0f, 100.0f, 0, o);
+                check(approx(o.size.w, 17.0f) && o.runs.size() == 2 && o.runs[o.glyphs[0].run].bold,
+                      "rich: <b> adds the bold advance and marks the glyph run");
+                shapeRect("<color=red>AB</color>", st, false, 0.0f, 100.0f, 0, o);
+                shapeRect("AB", st, false, 0.0f, 100.0f, 0, t);
+                check(approx(o.size.w, t.size.w) && o.runs[o.glyphs[0].run].hasColor, "rich: color does not change the size");
+
+                // 「…」は直前の文字の色・太字・倍率
+                UITextStyleComponent es = st;
+                es.overflow = 2;
+                shapeRect("<color=red>ABCDEFGH</color>", es, false, 40.0f, 100.0f, 0, o);
+                check(o.truncated && o.glyphs.size() == 5 && o.runs[o.glyphs.back().run].hasColor
+                          && o.runs[o.glyphs.back().run].colorRgba == 0xFF0000FFu && o.glyphs.back().cp == '.',
+                      "rich: the ellipsis takes the colour of the last kept character");
+                shapeRect("AB<size=200%>CDEFGH</size>", es, false, 60.0f, 100.0f, 0, o);
+                check(o.truncated && o.lines[0].width <= 60.0f && o.runs[o.glyphs.back().run].scaleMilli == 2000,
+                      "rich: the ellipsis takes the scale of the last kept character and still fits the box");
+
+                // Auto Size は size タグを比として一緒に縮める
+                UITextStyleComponent as = st;
+                as.autoSize = true;
+                as.fontScaleMin = 0.5f;
+                as.fontScaleMax = 4.0f;
+                shapeRect("<size=200%>Hello</size>", as, false, 200.0f, 1000.0f, 0, o);
+                check(approx(o.fontScale, 2.5f) && o.size.w <= 200.0f,
+                      "rich: Auto Size scales the size tags together (5 x 8 x 2.0 x s <= 200 -> 2.5)");
+
+                // Measure (sim) と ShapeForRender (描画) の一致
+                const char* const richStrs[] = { "<b>Hello</b>, world", "A<size=150%>B</size>C <color=red>D</color>",
+                                                 "<size=300%>big</size> small\nnext <size=50%>tiny</size> line",
+                                                 "<size=+8>x</size>\n\n<size=-3>y</size>", "<戻る <b>x</b>",
+                                                 "ひかり<size=200%>の</size>塔 <b>と</b>", "<size=20>long text that wraps</size>" };
+                uint32_t rc = 0;
+                uint32_t rbad = 0;
+                for (int variant = 0; variant < 2; ++variant) {
+                    UITextStyleComponent rs;
+                    rs.font = AssetID{ variant == 0 ? kTestFontGuid : 0ull };
+                    for (float cs : { 0.0f, 20.0f }) {
+                        for (float ls : { 0.0f, -30.0f, 40.0f }) {
+                            rs.characterSpacing = cs;
+                            rs.lineSpacing = ls;
+                            for (const char* str : richStrs) {
+                                for (float fs : { 1.0f, 2.5f }) {
+                                    for (float w : { 0.0f, 60.0f, 300.0f }) {
+                                        for (int wrap = 0; wrap < 2; ++wrap) {
+                                            const uitext::TextSize m = uitext::Measure(str, fs, rs, wrap != 0, w);
+                                            uitext::ShapedText r;
+                                            uitext::ShapeForRender(str, fs, rs, wrap != 0, w, 100.0f, 0, nullptr, r);
+                                            ++rc;
+                                            if (m.w != r.size.w || m.h != r.size.h || m.lines != r.size.lines) {
+                                                ++rbad;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                check(rbad == 0 && rc > 500,
+                      "rich: Measure and ShapeForRender agree with size / b / color tags (7 strings x 2 fonts x spacing x 2 scales x 3 widths x wrap)");
+            }
         }
 
         uitext::SetActiveFontMetrics(savedMetrics);

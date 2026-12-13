@@ -112,6 +112,12 @@ private:
     void PushStyledText(GraphicsDevice& device, const char* text, const UITextStyleComponent& style,
                         float rectW, float rectH, float originX, float originY, float fontScale,
                         float canvasScale, const DirectX::XMFLOAT4& col, int align, bool wrap);
+    // PushStyledText の描き分け (shaped_ を読む)。縁取り・影の寸法は StyledDecor。区間ごとの倍率・太字・色を使う
+    struct StyledDecor;
+    void PushStyledBitmap(const UITextStyleComponent& style, const StyledDecor& decor, float originX, float originY,
+                          float textScale, float canvasScale, const DirectX::XMFLOAT4& col);
+    void PushStyledSdf(SdfFontAtlas& sdf, const UITextStyleComponent& style, const StyledDecor& decor, float originX,
+                       float originY, float textScale, float canvasScale, const DirectX::XMFLOAT4& col);
     // style.font の SDF アトラス。内蔵 8x8 (既定フォントが TTF でない) のときは nullptr。初回に作る
     SdfFontAtlas* SdfFor(GraphicsDevice& device, AssetID font);
     // 既定フォントの実体 (TTF のとき)。内蔵 8x8 は nullptr

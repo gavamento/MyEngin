@@ -799,6 +799,12 @@ void BuildUiTextShowcaseScene(EngineContext& ctx)
                              testFont);
         go.GetComponent<UITextStyleComponent>()->overflow = b.overflow;
     }
+
+    // ---- M111j: リッチテキスト (色の切替・太字・大きさの混在 1 行。ボタンと SdfOutlineShadow の間の空き) ----
+    text("RichLine", 660.0f, 246.0f, 710.0f, 56.0f,
+         "Rich <color=#FF7A45>colour</color> <b>bold</b> <size=170%>big</size> and <size=60%>small</size> "
+         "<color=#5FE0A0><b>mix</b></color>",
+         3.0f, { 0.93f, 0.95f, 1.0f, 1.0f }, 0, false, true, testFont);
 }
 
 } // namespace mye

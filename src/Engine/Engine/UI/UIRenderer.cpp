@@ -57,6 +57,16 @@ constexpr int kSdfBakePerFrame = 24;
 // 末尾「…」(Overflow = 2) が使う文字。U+2026 がフォントに無いときの "..." の '.' も一緒に焼く
 constexpr const char* kEllipsisBakeText = "\xE2\x80\xA6.";
 
+// 焼く文字列。リッチテキストのタグ (<b> など) は描かないので焼かない (解釈できないタグは文字として残る)
+const char* BakeSource(const char* text, const UITextStyleComponent& style, uitext::RichText& scratch)
+{
+    if (text == nullptr || !style.richText || std::strchr(text, '<') == nullptr) {
+        return text;
+    }
+    uitext::ParseRichText(text, uitext::TextRun{}, 1.0f, scratch);
+    return scratch.text.c_str();
+}
+
 // M111h: 太字は縁のしきい値を下げる量 (距離場の単位。spread の 15%。仮置き)
 constexpr float kSdfBoldShift = 0.15f * SdfFontAtlas::kEdgeValue;
 // 縁取りの外縁・影の縁がこれ未満になると、距離場が飽和して 0 の外側まで塗ってしまう
@@ -351,6 +361,41 @@ void UIRenderer::PushSdfQuad(ID3D11ShaderResourceView* srv, float x, float y, fl
     batches_.back().count += 6;
 }
 
+// 要素の色 col の上に、区間の色 (<color>) を載せる。RGB は区間の値、α は区間の α × 要素の α
+// (フェードで区間の色も一緒に消える)
+static XMFLOAT4 RunColor(const uitext::TextRun& run, const XMFLOAT4& col)
+{
+    if (!run.hasColor) {
+        return col;
+    }
+    const auto channel = [&](int shift) {
+        return static_cast<float>((run.colorRgba >> shift) & 0xFFu) / 255.0f;
+    };
+    return { channel(24), channel(16), channel(8), channel(0) * col.w };
+}
+
+// 区間の倍率 (1000 = 1.0) → float。1000 は 1.0f そのもの (リッチテキストが無い文字の寸法を変えない)
+static float ScaleOfMilli(int32_t scaleMilli)
+{
+    return scaleMilli == 1000 ? 1.0f : static_cast<float>(scaleMilli) / 1000.0f;
+}
+
+// グリフの上端 (実 px)。行のベースラインは行の最大倍率の文字で決まり、小さい文字はベースラインを揃える。
+// ascent / yoff は焼き px、kLine / kRun は行・区間の倍率を掛けた焼き px → 実 px
+static float GlyphTopPx(float lineTop, float ascent, float yoff, float kLine, float kRun, bool sameScale)
+{
+    return sameScale ? lineTop + (ascent + yoff) * kRun : lineTop + ascent * kLine + yoff * kRun;
+}
+
+// 縁取り・影の共通の寸法 (キャンバス単位 → 実 px。色の α は要素の透明度に従う)
+struct UIRenderer::StyledDecor {
+    XMFLOAT4 outlineColor;
+    XMFLOAT4 shadowColor;
+    float outlinePx = 0.0f;
+    float shadowDx = 0.0f;
+    float shadowDy = 0.0f;
+};
+
 void UIRenderer::PushStyledText(GraphicsDevice& device, const char* text,
                                 const UITextStyleComponent& style, float rectW, float rectH,
                                 float originX, float originY, float fontScale, float canvasScale,
@@ -364,99 +409,143 @@ void UIRenderer::PushStyledText(GraphicsDevice& device, const char* text,
     // 行高 = 10 × textScale px。Auto Size の要素は組版が選んだ倍率 (shaped_.fontScale) で描く
     const float textScale = shaped_.fontScale * canvasScale;
     // 縁取り・影の色の透明度は要素の透明度に従う (フェードで一緒に消える)
-    XMFLOAT4 outlineCol = style.outlineColor;
-    outlineCol.w *= col.w;
-    XMFLOAT4 shadowCol = style.shadowColor;
-    shadowCol.w *= col.w;
-    const float outlinePx = std::max(0.0f, style.outlineWidth) * canvasScale;
-    const float shadowDx = style.shadowOffset.x * canvasScale;
-    const float shadowDy = style.shadowOffset.y * canvasScale;
+    StyledDecor decor;
+    decor.outlineColor = style.outlineColor;
+    decor.outlineColor.w *= col.w;
+    decor.shadowColor = style.shadowColor;
+    decor.shadowColor.w *= col.w;
+    decor.outlinePx = std::max(0.0f, style.outlineWidth) * canvasScale;
+    decor.shadowDx = style.shadowOffset.x * canvasScale;
+    decor.shadowDy = style.shadowOffset.y * canvasScale;
 
-    SdfFontAtlas* sdf = SdfFor(device, style.font);
-    if (sdf == nullptr) {
-        // 内蔵 8x8: ビットマップ・点サンプリングのまま (旧経路の PushTextLine と同じ寸法の式)。
-        // 縁取り = 8 方向 (±幅) の複写を本体の下 / 影 = 1 枚の複写 / 太字 = 送り幅の増分だけずらした重ね描き。ぼかしは無視
-        if (!font_.IsReady() || !font_.SRV()) {
-            return;
-        }
-        const float k = font_.GlyphScale(textScale);
-        const float ascent = font_.AscentPx();
-        const FontGlyphInfo* fallback = font_.Find(static_cast<uint32_t>('?'));
-        const float boldShift = style.bold
-            ? static_cast<float>(uitext::kBoldAdvanceMilli) * 0.001f * uitext::kLineH * textScale
-            : 0.0f;
-        const auto emit = [&](float dx, float dy, const XMFLOAT4& c) {
-            for (const uitext::ShapedGlyph& g : shaped_.glyphs) {
-                const FontGlyphInfo* gp = font_.Find(g.cp);
-                if (!gp) {
-                    gp = fallback;
-                }
-                if (!gp || gp->w <= 0.0f || gp->h <= 0.0f) {
-                    continue;
-                }
-                const float gx = originX + g.x * canvasScale + gp->xoff * k + dx;
-                const float gy = originY + g.y * canvasScale + (ascent + gp->yoff) * k + dy;
-                PushQuad(font_.SRV(), false, gx, gy, gp->w * k, gp->h * k, gp->u0, gp->v0, gp->u1, gp->v1, c);
-                if (boldShift > 0.0f) {
-                    PushQuad(font_.SRV(), false, gx + boldShift, gy, gp->w * k, gp->h * k, gp->u0, gp->v0, gp->u1,
-                             gp->v1, c);
-                }
-            }
-        };
-        if (style.shadow && shadowCol.w > 0.0f) {
-            emit(shadowDx, shadowDy, shadowCol);
-        }
-        if (style.outline && outlinePx > 0.0f && outlineCol.w > 0.0f) {
-            for (int iy = -1; iy <= 1; ++iy) {
-                for (int ix = -1; ix <= 1; ++ix) {
-                    if (ix != 0 || iy != 0) {
-                        emit(static_cast<float>(ix) * outlinePx, static_cast<float>(iy) * outlinePx, outlineCol);
-                    }
-                }
-            }
-        }
-        emit(0.0f, 0.0f, col);
+    if (SdfFontAtlas* sdf = SdfFor(device, style.font)) {
+        PushStyledSdf(*sdf, style, decor, originX, originY, textScale, canvasScale, col);
+    } else {
+        PushStyledBitmap(style, decor, originX, originY, textScale, canvasScale, col);
+    }
+}
+
+// 内蔵 8x8: ビットマップ・点サンプリングのまま (旧経路の PushTextLine と同じ寸法の式)。
+// 縁取り = 8 方向 (±幅) の複写を本体の下 / 影 = 1 枚の複写 / 太字 = 送り幅の増分だけずらした重ね描き。ぼかしは無視
+void UIRenderer::PushStyledBitmap(const UITextStyleComponent& style, const StyledDecor& decor, float originX,
+                                  float originY, float textScale, float canvasScale, const XMFLOAT4& col)
+{
+    if (!font_.IsReady() || !font_.SRV()) {
         return;
     }
-    const float k = sdf->GlyphScale(textScale); // 焼き px → 実 px
-    const float ascent = sdf->AscentPx();
-    const float atlasSize = static_cast<float>(sdf->Size());
-    const float inv = 1.0f / atlasSize;
+    const float k = font_.GlyphScale(textScale);
+    const float ascent = font_.AscentPx();
+    const FontGlyphInfo* fallback = font_.Find(static_cast<uint32_t>('?'));
+    const auto emit = [&](float dx, float dy, const XMFLOAT4* fixedColor) {
+        for (const uitext::ShapedGlyph& g : shaped_.glyphs) {
+            const FontGlyphInfo* gp = font_.Find(g.cp);
+            if (!gp) {
+                gp = fallback;
+            }
+            if (!gp || gp->w <= 0.0f || gp->h <= 0.0f) {
+                continue;
+            }
+            const uitext::TextRun& run = shaped_.runs[static_cast<size_t>(g.run)];
+            const uitext::ShapedLine& line = shaped_.lines[static_cast<size_t>(g.line)];
+            const int32_t runMilli = static_cast<int32_t>(run.scaleMilli);
+            const float kRun = k * ScaleOfMilli(runMilli);
+            const float kLine = k * ScaleOfMilli(line.scaleMilli);
+            const float boldShift = run.bold
+                ? static_cast<float>(uitext::kBoldAdvanceMilli) * 0.001f * uitext::kLineH * textScale
+                    * ScaleOfMilli(runMilli)
+                : 0.0f;
+            const XMFLOAT4 c = fixedColor != nullptr ? *fixedColor : RunColor(run, col);
+            const float gx = originX + g.x * canvasScale + gp->xoff * kRun + dx;
+            const float gy = GlyphTopPx(originY + g.y * canvasScale, ascent, gp->yoff, kLine, kRun,
+                                        runMilli == line.scaleMilli) + dy;
+            PushQuad(font_.SRV(), false, gx, gy, gp->w * kRun, gp->h * kRun, gp->u0, gp->v0, gp->u1, gp->v1, c);
+            if (boldShift > 0.0f) {
+                PushQuad(font_.SRV(), false, gx + boldShift, gy, gp->w * kRun, gp->h * kRun, gp->u0, gp->v0, gp->u1,
+                         gp->v1, c);
+            }
+        }
+    };
+    if (style.shadow && decor.shadowColor.w > 0.0f) {
+        emit(decor.shadowDx, decor.shadowDy, &decor.shadowColor);
+    }
+    if (style.outline && decor.outlinePx > 0.0f && decor.outlineColor.w > 0.0f) {
+        for (int iy = -1; iy <= 1; ++iy) {
+            for (int ix = -1; ix <= 1; ++ix) {
+                if (ix != 0 || iy != 0) {
+                    emit(static_cast<float>(ix) * decor.outlinePx, static_cast<float>(iy) * decor.outlinePx,
+                         &decor.outlineColor);
+                }
+            }
+        }
+    }
+    emit(0.0f, 0.0f, nullptr);
+}
 
-    // 書式を距離場の単位へ換算する (距離場は縁 = kEdgeValue、内側へ焼き px 1 つあたり kValuePerPx 増える)。
+// SDF: 区間 (倍率・太字・色) ごとに距離場の単位への換算を作り直し、グリフごとに四角形を積む
+void UIRenderer::PushStyledSdf(SdfFontAtlas& sdf, const UITextStyleComponent& style, const StyledDecor& decor,
+                               float originX, float originY, float textScale, float canvasScale,
+                               const XMFLOAT4& col)
+{
+    const float kBase = sdf.GlyphScale(textScale); // 焼き px → 実 px (倍率 1.0 の区間)
+    const float ascent = sdf.AscentPx();
+    const float inv = 1.0f / static_cast<float>(sdf.Size());
+    const bool wantOutline = style.outline && decor.outlinePx > 0.0f && decor.outlineColor.w > 0.0f;
+    const bool hasShadow = style.shadow && decor.shadowColor.w > 0.0f;
+
+    // 区間 1 つぶんの塗り。距離場は縁 = kEdgeValue、内側へ焼き px 1 つあたり kValuePerPx 増える。
     // 縁取りの外縁は 0 の手前で止める (上限は fontScale × kOutlineMaxLineFraction × 行高)
-    SdfStyleBlock block;
-    block.color = col;
-    block.outlineColor = outlineCol;
-    block.shadowColor = shadowCol;
-    const float bodyEdge = SdfFontAtlas::kEdgeValue - (style.bold ? kSdfBoldShift : 0.0f);
-    float outlineEdge = -1.0f; // <= 0: 縁取り無し
-    if (style.outline && outlinePx > 0.0f && outlineCol.w > 0.0f) {
-        const float widthValue = outlinePx / k * SdfFontAtlas::kValuePerPx;
-        outlineEdge = std::max(bodyEdge - widthValue, kSdfMinOuterEdge);
-    }
-    const bool hasShadow = style.shadow && shadowCol.w > 0.0f;
-    float shadowBlur = 0.0f;
-    float shadowDu = 0.0f;
-    float shadowDv = 0.0f;
-    float expandPx = 0.0f; // 影のずれとぼかしの分だけ四角形を広げる (実 px)
-    if (hasShadow) {
-        const float shadowEdge = outlineEdge > 0.0f ? outlineEdge : bodyEdge;
-        const float blurWanted = std::clamp(style.shadowSoftness, 0.0f, 1.0f) * kSdfMaxBlur;
-        shadowBlur = std::clamp(shadowEdge - kSdfMinOuterEdge, 0.0f, blurWanted);
-        shadowDu = shadowDx / k * inv;
-        shadowDv = shadowDy / k * inv;
-        expandPx = std::max(std::fabs(shadowDx), std::fabs(shadowDy)) + shadowBlur / SdfFontAtlas::kValuePerPx * k;
-    }
-    block.edges = { bodyEdge, outlineEdge, shadowDu, shadowDv };
-    block.blur = { shadowBlur, hasShadow ? 1.0f : 0.0f, 0.0f, 0.0f };
-    const float expandUv = expandPx / k * inv;
+    struct Paint {
+        SdfStyleBlock block;
+        float k = 1.0f;
+        float expandPx = 0.0f; // 影のずれとぼかしの分だけ四角形を広げる (実 px)
+        float expandUv = 0.0f;
+    };
+    const auto makePaint = [&](const uitext::TextRun& run) {
+        Paint paint;
+        paint.k = kBase * ScaleOfMilli(static_cast<int32_t>(run.scaleMilli));
+        const float k = paint.k;
+        SdfStyleBlock& block = paint.block;
+        block.color = RunColor(run, col);
+        block.outlineColor = decor.outlineColor;
+        block.shadowColor = decor.shadowColor;
+        const float bodyEdge = SdfFontAtlas::kEdgeValue - (run.bold ? kSdfBoldShift : 0.0f);
+        float outlineEdge = -1.0f; // <= 0: 縁取り無し
+        if (wantOutline) {
+            const float widthValue = decor.outlinePx / k * SdfFontAtlas::kValuePerPx;
+            outlineEdge = std::max(bodyEdge - widthValue, kSdfMinOuterEdge);
+        }
+        float shadowBlur = 0.0f;
+        float shadowDu = 0.0f;
+        float shadowDv = 0.0f;
+        if (hasShadow) {
+            const float shadowEdge = outlineEdge > 0.0f ? outlineEdge : bodyEdge;
+            const float blurWanted = std::clamp(style.shadowSoftness, 0.0f, 1.0f) * kSdfMaxBlur;
+            shadowBlur = std::clamp(shadowEdge - kSdfMinOuterEdge, 0.0f, blurWanted);
+            shadowDu = decor.shadowDx / k * inv;
+            shadowDv = decor.shadowDy / k * inv;
+            paint.expandPx = std::max(std::fabs(decor.shadowDx), std::fabs(decor.shadowDy))
+                + shadowBlur / SdfFontAtlas::kValuePerPx * k;
+        }
+        block.edges = { bodyEdge, outlineEdge, shadowDu, shadowDv };
+        block.blur = { shadowBlur, hasShadow ? 1.0f : 0.0f, 0.0f, 0.0f };
+        paint.expandUv = paint.expandPx / k * inv;
+        return paint;
+    };
 
+    int32_t paintRun = -1;
+    Paint paint;
     for (const uitext::ShapedGlyph& g : shaped_.glyphs) {
-        const SdfGlyphInfo* gi = sdf->Find(g.cp); // 未焼成 (予算待ち) は描かない。フォントに無い文字は '?'
+        const SdfGlyphInfo* gi = sdf.Find(g.cp); // 未焼成 (予算待ち) は描かない。フォントに無い文字は '?'
         if (!gi || gi->w <= 0 || gi->h <= 0) {
             continue;
         }
+        if (g.run != paintRun) {
+            paint = makePaint(shaped_.runs[static_cast<size_t>(g.run)]);
+            paintRun = g.run;
+        }
+        const uitext::ShapedLine& line = shaped_.lines[static_cast<size_t>(g.line)];
+        const int32_t runMilli = static_cast<int32_t>(shaped_.runs[static_cast<size_t>(g.run)].scaleMilli);
+        const float kLine = kBase * ScaleOfMilli(line.scaleMilli);
         const float u0 = static_cast<float>(gi->x) * inv;
         const float v0 = static_cast<float>(gi->y) * inv;
         const float u1 = static_cast<float>(gi->x + gi->w) * inv;
@@ -464,10 +553,13 @@ void UIRenderer::PushStyledText(GraphicsDevice& device, const char* text,
         // 隣のグリフを読まないよう、このグリフの範囲の外は距離 0 とする (半画素内側までを有効にする)
         const float half = 0.5f * inv;
         const XMFLOAT4 rect = { u0 + half, v0 + half, u1 - half, v1 - half };
-        PushSdfQuad(sdf->SRV(), originX + g.x * canvasScale + gi->xoff * k - expandPx,
-                    originY + g.y * canvasScale + (ascent + gi->yoff) * k - expandPx,
-                    static_cast<float>(gi->w) * k + expandPx * 2.0f, static_cast<float>(gi->h) * k + expandPx * 2.0f,
-                    u0 - expandUv, v0 - expandUv, u1 + expandUv, v1 + expandUv, rect, block);
+        const float k = paint.k;
+        const float top = GlyphTopPx(originY + g.y * canvasScale, ascent, static_cast<float>(gi->yoff), kLine, k,
+                                     runMilli == line.scaleMilli);
+        PushSdfQuad(sdf.SRV(), originX + g.x * canvasScale + gi->xoff * k - paint.expandPx, top - paint.expandPx,
+                    static_cast<float>(gi->w) * k + paint.expandPx * 2.0f,
+                    static_cast<float>(gi->h) * k + paint.expandPx * 2.0f, u0 - paint.expandUv, v0 - paint.expandUv,
+                    u1 + paint.expandUv, v1 + paint.expandUv, rect, paint.block);
     }
 }
 
@@ -478,6 +570,7 @@ void UIRenderer::PrebakeStyledText(World& world, GraphicsDevice& device)
     const auto t0 = std::chrono::steady_clock::now();
     uint32_t baked = 0;
     const ComponentTypeId req[] = { UIElementComponent::sTypeId, UITextStyleComponent::sTypeId };
+    uitext::RichText rich;
     world.ForEachArchetype(req, [&](Archetype& arch) {
         const int ei = arch.FindTypeIndex(UIElementComponent::sTypeId);
         const int si = arch.FindTypeIndex(UITextStyleComponent::sTypeId);
@@ -490,13 +583,13 @@ void UIRenderer::PrebakeStyledText(World& world, GraphicsDevice& device)
             if (SdfFontAtlas* sdf = SdfFor(device, style->font)) {
                 int unlimited = std::numeric_limits<int>::max();
                 const uint32_t before = sdf->BakedCount();
-                sdf->EnsureText(el->text, unlimited);
+                sdf->EnsureText(BakeSource(el->text, *style, rich), unlimited);
                 if (style->overflow == 2) {
                     sdf->EnsureText(kEllipsisBakeText, unlimited);
                 }
                 baked += sdf->BakedCount() - before;
             } else {
-                font_.EnsureText(el->text);
+                font_.EnsureText(BakeSource(el->text, *style, rich));
             }
         }
     });
@@ -579,6 +672,7 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
         PrebakeStyledText(world, device);
     }
     bakeBudget_ = kSdfBakePerFrame;
+    uitext::RichText bakeRich;
     for (const Item& it : items) {
         if (it.el->kind != 1 && it.el->kind != 2) {
             continue;
@@ -596,6 +690,7 @@ void UIRenderer::Render(World& world, GraphicsDevice& device, ShaderManager& sha
                 text = visText.text.c_str();
             }
         }
+        text = BakeSource(text, *it.style, bakeRich);
         if (SdfFontAtlas* sdf = SdfFor(device, it.style->font)) {
             sdf->EnsureText(text, bakeBudget_);
             if (it.style->overflow == 2) {

@@ -14,6 +14,7 @@
 // ★単位はキャンバス単位 (行高 = kLineH × fontScale)。描画は結果を実 px へ一様に拡大するだけで、
 //   折返しの判定をやり直さない (sim と同じ数値の上で折る)。
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "Engine/Core/Ecs/Components.h"
@@ -60,7 +61,7 @@ constexpr int32_t kBoldAdvanceMilli = 50;
 constexpr float kOutlineMaxLineFraction = 0.11f;
 
 // 書式の区間。byteBegin から次の区間の byteBegin まで (最後は文字列の終わりまで)。
-// いまは UITextStyle.bold を載せた 1 区間だけ。リッチテキスト (<color> <b> <size>) が区間を足す
+// リッチテキスト (<color> <b> <size>) がなければ UITextStyle.bold を載せた 1 区間だけ
 struct TextRun {
     uint32_t byteBegin = 0;
     uint32_t scaleMilli = 1000; // 倍率 (1000 = 1.0)。送り幅に整数で掛ける
@@ -91,7 +92,7 @@ struct ShapedGlyph {
     float x = 0.0f;      // 箱の左上からのペン位置 (整列込み)
     float y = 0.0f;      // 行の上端 (整列込み)
     int32_t line = 0;
-    int32_t run = 0;     // runs の添字
+    int32_t run = 0;     // ShapedText::runs の添字 (倍率・太字・色)
 };
 
 struct ShapedLine {
@@ -100,11 +101,15 @@ struct ShapedLine {
     float width = 0.0f;  // 行の幅
     float x = 0.0f;      // 整列オフセット
     float y = 0.0f;      // 行の上端 (整列込み)
+    // 行の文字の倍率の最大 (1000 = 1.0)。行高 = kLineH × fontScale × この倍率。行のベースラインはこの倍率で決まり、
+    // 小さい文字はベースラインを揃えて描く
+    int32_t scaleMilli = 1000;
 };
 
 struct ShapedText {
     std::vector<ShapedGlyph> glyphs; // 行順・行内は文字順 (制御文字は含まない)
     std::vector<ShapedLine> lines;
+    std::vector<TextRun> runs;       // 組版に使った区間 (ShapedGlyph::run が指す)
     TextSize size;                   // Measure と同じ (最長行の幅 / 行数 × 行高 / 行数)。切り詰め前
     TextSize visible;                // 描く範囲 (lines / glyphs が指す行と同じ寸法)。切り詰めが無ければ size と同値
     float fontScale = 1.0f;          // 組版に使った倍率 (Auto Size が選んだ値。描画のグリフ寸法はこれを使う)
@@ -114,12 +119,26 @@ struct ShapedText {
     {
         glyphs.clear();
         lines.clear();
+        runs.clear();
         size = TextSize{};
         visible = TextSize{};
         fontScale = 1.0f;
         truncated = false;
     }
 };
+
+// リッチテキストの解釈結果。text = タグを除いた文字列 / runs = byteBegin が text の位置の区間列 (先頭は base)
+struct RichText {
+    std::string text;
+    std::vector<TextRun> runs;
+};
+
+// リッチテキスト (<color=…> <b> <size=…> と閉じタグ) を解釈する。D3D 非依存・純関数。
+// ・解釈できないタグ (未知の名前・値が読めない・閉じが無い・対応する開きが無い閉じ) は、文字としてそのまま text へ出す
+// ・入れ子はスタック (深さ 16 まで。超えた開きタグは文字として出す)。閉じ忘れは文末で閉じる (= 区間が文末まで続く)
+// ・size の N / Npx は行高 N キャンバス単位 (基準は kLineH × fontScale)、N% は今の倍率の N%、+N / -N は基準の行高 ± N
+// base = タグの外の書式 (要素の太字)。fontScale は size を比へ換えるための基準 (Auto Size で動かす前の値)
+void ParseRichText(const char* src, const TextRun& base, float fontScale, RichText& out);
 
 // 組版する。out は上書き (中身は再利用する)
 void Shape(const ShapeInput& in, const AdvanceSource& advance, ShapedText& out);

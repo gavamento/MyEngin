@@ -1,7 +1,7 @@
 # sub-09: 文字の Auto Size と Overflow (切り詰め・末尾の省略記号)
 
 - 依存: sub-08
-- 状態: OK (commit は司会が記入)
+- 状態: OK (commit f52fd2ea)
 - 往復: 1
 
 ## やること

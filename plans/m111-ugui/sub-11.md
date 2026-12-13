@@ -7,6 +7,10 @@
 ## やること
 spec 4.1「19. InputField」のうち、キーボードだけで完結する編集と表示。
 
+0. (sub-10 round 1 からの持ち越し、should)
+   - UITextShape.cpp の色名の表のコメント「TMP の色名の値。記憶による」を、出典 https://docs.unity3d.com/Packages/com.unity.ugui@1.0/manual/StyledText.html (Unity uGUI の Rich Text の表) に直す。値は変えない。
+   - InputField の組版は、richText = false で呼ぶ (sub-10 の申し送り)。
+
 1. **UIInputField** コンポーネント (ハッシュ対象 + UiAux、末尾 TypeId)。フィールドは spec 4.1 19 の全部 (マウス・選択の値も今作る — sub-12 でレイアウトを変えない)。String256 の 2 つは**どこで書いても尾部ゼロ** (エンジン内の編集・Inspector・SetInputText)。Inspector の列挙 (contentType / lineType)。
 2. **sim** (`uiwidgets::Update` の中、simulateScripts の門): 
    - 編集の開始 (pressBegan がこの根 / フォーカス中の UINavSubmit)、終了 (Enter・Escape・他を押す・フォーカス移動)。開始で originalText = text、キャレットは末尾。
