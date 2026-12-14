@@ -43,6 +43,23 @@ double RmsIn(const AudioClip& c, double t0, double t1)
     return std::sqrt(acc / static_cast<double>(b - a));
 }
 
+// [t0, t1) 秒の (x - base) の RMS。足した成分だけの大きさを測る (同じ長さ・同じレートの前提)
+double DiffRmsIn(const AudioClip& x, const AudioClip& base, double t0, double t1)
+{
+    const size_t a = static_cast<size_t>(t0 * x.sampleRate);
+    const size_t n = (std::min)(x.samples.size(), base.samples.size());
+    const size_t b = (std::min)(n, static_cast<size_t>(t1 * x.sampleRate));
+    if (b <= a) {
+        return 0.0;
+    }
+    double acc = 0.0;
+    for (size_t i = a; i < b; ++i) {
+        const double v = (static_cast<double>(x.samples[i]) - base.samples[i]) / 32767.0;
+        acc += v * v;
+    }
+    return std::sqrt(acc / static_cast<double>(b - a));
+}
+
 // [t0, t1) 秒の窓の「正へ向かう」零交差をサブサンプル線形補間で拾い、
 // (交差数-1)/(最後-最初の時刻) で周波数を推定する (高い周波数でも ±1% を満たすため)
 double ZeroCrossingHz(const AudioClip& c, double t0, double t1)
@@ -369,12 +386,16 @@ bool RunModalSynthSelfTest()
         ModalSynthRender(withTr, cTr2);
 
         check(cTr1.samples == cTr2.samples, "transient burst renders bit-identically for the same seed");
+        // 足した後の全体 RMS では比べない: ノイズとモードの相関はシード次第で、+3.8% (このシード)
+        // 〜 -2.3% までぶれる。差 (= バーストだけ) を測れば、シードによらず 0.18〜0.24 倍に収まる
         const double headBase = RmsIn(cBase, 0.0, 0.015);
-        const double headTr = RmsIn(cTr1, 0.0, 0.015);
+        const double headBurst = DiffRmsIn(cTr1, cBase, 0.0, 0.015);
+        const double lateBurst = DiffRmsIn(cTr1, cBase, 0.015, 0.05);
         const double tailBase = RmsIn(cBase, 0.15, 0.25);
         const double tailTr = RmsIn(cTr1, 0.15, 0.25);
-        check(headTr > headBase * 1.05,
-              "transient burst increases initial impact energy in [0, 15ms]");
+        check(cTr1.samples.size() == cBase.samples.size() && headBurst > headBase * 0.1,
+              "transient burst adds energy in [0, 15ms] (> 10% of the modal RMS there)");
+        check(lateBurst < headBurst * 0.2, "transient burst is concentrated in the first 15ms");
         check(tailBase > 0.0 && std::fabs(tailTr - tailBase) / tailBase < 1.0e-3,
               "transient burst decays before [150, 250ms] and leaves the modal tail intact");
     }
