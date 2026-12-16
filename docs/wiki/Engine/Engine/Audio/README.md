@@ -2,9 +2,9 @@
 
 | 項目 | 内容 |
 |---|---|
-| 対象ソース | [`src/Engine/Engine/Audio/`](../../../../src/Engine/Engine/Audio/) |
+| 対象ソース | [`src/Engine/Engine/Audio/`](../../../../../src/Engine/Engine/Audio/) |
 | 層 | Engine（出力レーン。決定論のシミュレーションからは読まれない） |
-| 関連する仕様 | [engine_spec.md](../../../../engine_spec.md) §10.7、[ADR-017](../../../adr/ADR-017-acoustic-audio.md)、[ADR-020](../../../adr/ADR-020-deep-modal.md) |
+| 関連する仕様 | [engine_spec.md](../../../../../engine_spec.md) §10.7、[ADR-017](../../../../adr/ADR-017-acoustic-audio.md)、[ADR-020](../../../../adr/ADR-020-deep-modal.md) |
 | 確認したコミット | `2863e97` |
 
 ## 1. 役割
@@ -71,5 +71,5 @@ flowchart TD
 - [Spatial/README.md](Spatial/README.md)
 - [Synth/README.md](Synth/README.md)
 - [Acoustic/README.md](../Acoustic/README.md)
-- [ADR-017](../../../adr/ADR-017-acoustic-audio.md)
-- [ADR-020](../../../adr/ADR-020-deep-modal.md)
+- [ADR-017](../../../../adr/ADR-017-acoustic-audio.md)
+- [ADR-020](../../../../adr/ADR-020-deep-modal.md)
