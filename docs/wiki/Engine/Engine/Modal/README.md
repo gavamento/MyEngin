@@ -220,7 +220,7 @@ sequenceDiagram
 | `BakeSync(ref)` | このスレッドでボクセル化 + 推論。`cache_` へ反映してから返す（SelfTest と `--modal-bake` 用） |
 | `Register(id, map)` / `Clear()` / `Shutdown()` | 直接登録、キャッシュの破棄、ワーカー停止と `FlushDirtyTables` |
 | `FlushDirtyTables()` / `FlushOneTable(srcPath)` | dirty な `.msfm` 表を書き出す。`UpdateTableEntry` は毎回は書かず、`kFlushEveryNUpdates = 20` 件ごとにそのモデルの表だけを書く（毎回書くと累積 I/O が枚数の 2 乗で増える）。異常終了で失うのは 1 モデルにつき高々 19 件 |
-| `GatherGeometry(ref, pos, idx, nameOut)` | 全パーツの CPU 頂点を集め、`identity == false` のパーツには `toSource` を掛けて 1 本の三角形列へ連結する。1 つでも未登録 / CPU 頂点なしなら false（`Missing`。キャッシュしない）。表のキー名は単体ならメッシュの登録名、合成なら `guid://<16hex>#modal#<id 16hex>`（または `modal-composite://`）形式 |
+| `GatherGeometry(ref, pos, idx, nameOut)` | 全パーツの CPU 頂点を集め、`identity == false` のパーツには `toSource` を掛けて 1 本の三角形列へ連結する。1 つでも未登録 / CPU 頂点なしなら false（`Missing`。キャッシュしない）。表のキー名は単体ならメッシュの登録名、合成なら先頭パーツの登録名の `#` 以降を除いたものに `#modal#<suffix>` を付けた名前（先頭パーツに名前が無ければ `modal-composite://<suffix>`） |
 | `WorkerLoop()` | `cv_` で待ち、`Job` を取り、`VoxelizeMesh` → CPU バックエンドなら `BuildFeatureMap`、GPU ならグリッドを `JobResult` に載せて返す。`busy_` を維持 |
 
 **モジュール注入 `modalsound::`**: `Install(lib)`、`Library()`、`IsReady(mesh)`（未接続・未登録は false）、`Header()`（未接続・モデル未ロードは null）。`convexcol::` / `physmat::` と同じ流儀で、`AudioSourceSystem` とインスペクタのプレビューが使う。メインスレッド専用。

@@ -121,7 +121,7 @@ flowchart LR
 
 - `PhysicsSystem.h` の冒頭コメントは「収集 (entity.index 昇順)」と書くが、実装はアーキタイプ走査で `bodies` を集めた後に `std::stable_sort` で `entity.index` 昇順に並べ替えている。結果は一致する。
 - 履歴資料 [physics-replay.md](../../../../../history/physics-replay.md) は `PhysicsSystem.cpp` を「5,553 行」と書くが、現在は 4,872 行（その後 `Update` から切り出しが進んだ）。
-- `PhysicsCharacters.cpp` の冒頭コメントは決定論契約を「scalar float のみ」とするが、`SolveCharacters` は坂の限界 `cos(slopeLimitDeg)` を `std::cos` で CC ごと・Tick ごとに求める（Tick 頭に作る関節のリミットは三角関数を避けている）。CRT 依存の可能性があるが、実害の有無は未確認。
+- 面サンプリング空力（`AeroSampling.h`）は「三角関数を呼ばない（CRT 依存でビットが動きうる）」と明記して方位の `(cos, sin)` を表で持つ。一方、`PhysicsSystem.cpp` は関節リミット（Tick 頭）、車輪のステア角、翼の失速角に、`PhysicsCharacters.cpp` は坂の限界 `cos(slopeLimitDeg)` に `std::sin` / `std::cos` を使う。Debug / Release / WARP でのビット一致への影響は未確認（[決定論.md](決定論.md)）。
 - [ADR-034](../../../../../adr/ADR-034-character-contacts.md) は CC が運動量を交換しない（押し出しと通知だけ）とするが、2D モードは `pushPower` で押した剛体の `velocity.x` を加算する（[CharacterController.md](CharacterController.md)）。
 - `PhysicsSystem.cpp` のブロードフェーズ段は `sDisableBroadphaseForTest` で総当たりへ切り替わるテスト用分岐を持つ（結果は一致する設計で、`PhysicsSelfTest` が照合する）。
 

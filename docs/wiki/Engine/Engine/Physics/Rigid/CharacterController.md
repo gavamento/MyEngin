@@ -29,7 +29,7 @@ flowchart TD
 - スイープしないので、1 Tick で薄い壁を大きく越える速度（`v·dt > 壁厚`）では貫通しうる。60 Hz で `v = 30 m/s` でも 0.5 m/Tick、と関数コメントにある。
 - 決定論: 固定パス数（収束早期終了なし）、障害物は `bodies` の `entity.index` 昇順、CC も `entity.index` 昇順。
 
-`cosSlope` は `std::cos(slopeLimitDeg * π/180)` で CC ごと・Tick ごとに求める。`std::cos` は CRT 依存のため、ソースが示す決定論契約（「scalar float のみ」）との整合は未確認。
+`cosSlope` は `std::cos(slopeLimitDeg * π/180)` で CC ごと・Tick ごとに求める。`std::cos` は CRT 依存と `AeroSampling.h` が書いており、ソースの決定論契約（「scalar float のみ」）との整合は未確認（[決定論.md](決定論.md)）。
 
 ## 2. 定数
 
