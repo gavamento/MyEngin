@@ -150,7 +150,7 @@ brightness  = clamp(pre.brightness * brightScale + corr.brightnessAdd
 **1b. Body。** 低域の「ドン」。減衰正弦を 2 本足す。
 
 - 周波数は `clamp(rand(70, 110) / sqrt(size), 40, 160)`。もう 1 本は 2.1 倍。
-- 振幅は `bodyAmount * (footstep ? 1 : 0.8) * amp * 0.9`（GlassBreak はさらに 0.5 倍）。2.1 倍側は `* 0.25 / 0.9` 相当（係数 0.25）。
+- `bodyAmt = bodyAmount * (footstep ? 1 : 0.8)`（GlassBreak はさらに 0.5 倍）。基本側の振幅は `bodyAmt * amp * 0.9`、2.1 倍側は `bodyAmt * amp * 0.25`。
 - 減衰は足音 32、他 24。2.1 倍側は 1.6 倍。
 - 純正弦だと「ブー」になるため 2.1 倍成分を足す（コメント）。
 
@@ -194,19 +194,28 @@ for (int m = 0; m < modes; ++m) {
 
 ### 6.4 `.impact.json` と登録
 
-`ParseImpactSound` が受け取るキーは `impactSound`（必須。名前）と合成・再生の設定。確認した制約は次のとおり。
+`ParseImpactSound` が読むキー（`ImpactSoundAsset.cpp`）。
 
-- `durationSec` は 0.02〜5 にクランプ。`variations` は 1〜16。
-- `loop` と `stream` は強制的に false。
-- 種別・材質の名前が不正なら失敗する（`ParseImpactSoundKind` / `ParseAcousticMaterial` が false を返す）。
+| キー | 内容 |
+|---|---|
+| `impactSound` | 必須。存在だけを見る（値は使わない。テストは `1`） |
+| `name` | 文字列。ただし `LoadImpactSoundFile` が後でファイル名で上書きする |
+| `kind` / `materialA` / `materialB` | 文字列。未知の名前なら警告して失敗 |
+| `strength` / `size` / `brightness` | 数値。無ければ `ImpactSynthParams` の既定値 |
+| `durationSec` | 数値。0.02〜5 にクランプ |
+| `sampleRate` / `seed` | 符号なし整数 |
+| `variations` | 整数。1〜16 にクランプ |
+| `sound` | オブジェクト。`SoundLibrary::FromJson` が `.sound.json` と同じ規則で読む |
 
-JSON の個々のキー名は未確認（全部は読んでいない）。実例は `assets/` 配下の `*.impact.json` を参照。
+`sound` を読んだ後で `loop` と `stream` を false にし、`variations` を空にする。一発再生の資産なので BGM レーンへ迷い込ませないため（コメント）。
+
+名前の決め方: `LoadImpactSoundFile` はファイル名の stem（`glass_break.impact.json` なら `glass_break`）を正本にする。JSON の `name` は使われない。`RegisterImpactSound` は名前が空なら 0 を返す。
 
 `RegisterImpactSound` の流れ。
 
 1. `i = 0 .. variations-1` について、`seed + i` で `ImpactSynthRender` を呼ぶ。
-2. クリップ名 `synth://<name>#<i>`、ID は `HashStr(名前)`（`ImpactClipId`）。`AudioSystem` にクリップを登録する。
-3. `SoundAsset.variations` に ID を並べ、仮想パス `synth://<name>` で `SoundLibrary` に登録する。
+2. クリップ名 `synth://<name>#<i>`、ID は `HashStr(名前)`（`ImpactClipId`）。`AudioSystem::RegisterClip` で登録する。空クリップや登録失敗の変異は飛ばす。
+3. 1 本も作れなければ 0 を返す。作れたら `SoundAsset.variations`（重み 1）に ID を並べ、仮想パス `synth://<name>` で `SoundLibrary::Register` する。戻り値はそのハッシュ。
 
 再生側のバリエーション選択は [SoundAsset](../Playback/SoundAsset.md) の `PickVariationIndex` が行う。
 
@@ -224,15 +233,14 @@ JSON の個々のキー名は未確認（全部は読んでいない）。実例
 
 | 番号 | 内容 |
 |---|---|
-| (1) | 同じ入力で同じ PCM（決定性） |
-| (2) | 全種別 × 全材質で長さとピークが範囲内 |
-| (3) | GlassBreak の尾の構成（破片が crack より後で大きくならない） |
-| (4) | brightness が上がると高域が増える。body の確認 |
-| (5) | 名前の変換（種別・材質） |
-| (6) | `.impact.json` の解析 |
-| (7) | クリップ ID |
-| (8) | 登録パス（`synth://`）。WAV ダンプ |
+| (1) | 同じ入力で同じ PCM、seed が違えば違う PCM、長さ 0 は空クリップ（落ちない） |
+| (2) | 全種別 × 全材質で長さが `durationSec * sampleRate`、ピークが -6 dBFS 以上でクリップしない |
+| (3)〜(5) | GlassBreak の尾が Impact より長い、Impact・足音の尾が減衰する、brightness の単調性、Concrete 足音の低域成分（200 Hz 未満が RMS の 15% 超） |
+| (6) | 種別・材質の名前が往復し、未知の名前（`Marble`）は拒否される |
+| (7) | `.impact.json` の解析（名前・種別・`sound` の音量、既定値、`impactSound` 欠落と未知の kind は失敗） |
+| (8) | クリップ ID が `HashStr("synth://...")` と一致、登録で `variations` 本だけ登録される、名前キーで引ける、再登録で上書きされる、全プリセットの WAV ダンプ |
 
+番号と内容の対応は `check` の文言から読み取った範囲で、見出しの番号とずれる箇所がありうる。
 テスト本体の行単位の確認はしていない。実行は `MYE_SELFTEST_ONLY=impactsynth` を付けて `Editor.exe --selftest`。
 
 ## 9. 関連
