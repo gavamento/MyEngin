@@ -236,7 +236,7 @@ SelfTest スイートは `SelfTestSuites.cpp` に `Fast` 層で登録されて�
 | `feelmath` | `FeelMathSelfTest.cpp` | `MyeFeelSin` が `[-60, 60]` で 4e-6 以内、`MyeFeelExp2` の相対誤差 1e-6 未満と整数で厳密。全イージングが 0 → 0、1 → 1 で連続（STEP 以外）。STEP は `t = 1` まで 0 を保持。OUT_BACK は行き過ぎる。`t` は `[0,1]` にクランプ。未知のイージングは線形。preset と custom カーブの評価、1 点 / 0 点のカーブ。硬いばねが安定、臨界減衰で行き過ぎない、`MyeSmoothDamp` の収束。値ノイズが `[-1, 1]` で決定的 |
 | `feelsystem` | `FeelSystemSelfTest.cpp` | 時間効果だけの feel は `kFeelHandleTimeOnly` で表を占有しない。描画チャネルのある feel は経過 0 でスロットを占め、持続の間だけ残り、期限でスロットが既定値に戻る。満杯時の置換、古いハンドルが置換後の件を止めない、`Stop(-1)`、`Clear`。`EvaluateFeel` のキック、出力倍率 0 でカメラ出力が消える、振動の max 合成、揺れの振幅内、同じ入力で同じ出力、flash の色と重み。`SanitizeFeelDesc` のクランプとカーブ整列。未使用の feel はハッシュに何も畳まない、鳴らすとハッシュに入り、経過もハッシュに入る |
 | `feellibrary` | `FeelLibrarySelfTest.cpp` | `ToJson` → `FromJson` がビット単位で往復、欠けたキーは既定値、`"feel"` キーが無い JSON の拒否、プリセットが資産 ID で引ける、名前の解決と `.feel.json` の除去、未登録名は null。`FeelTrigger`: `minImpulse` 未満は鳴らさない、鳴らして `cooldown` が次 Tick を止める、未割当プリセットは鳴らさない |
-| （`SpringFollowSelfTest.cpp`） | `RunSpringFollowSelfTest` | 初回の瞬間移動、臨界減衰が行き過ぎず追いつく、`offset` は目標の空間、自分自身 / 目標なしは何もしない、親の空間への変換、回転が目標へ収束。**スイート名の登録は未確認**（`SelfTestSuites.cpp` の `spring` 系の行は grep で見つけていない） |
+| `springfollow` | `SpringFollowSelfTest.cpp` | 初回の瞬間移動、臨界減衰が行き過ぎず追いつく、`offset` は目標の空間、自分自身 / 目標なしは何もしない、親の空間への変換、回転が目標へ収束（`SelfTestSuites.cpp` 300 行目で `Fast` 登録） |
 
 `replay_verify.bat` には `feel` ジョブがある（ADR-035。先行入力は台本で入力を作らないため被覆しない）。
 
