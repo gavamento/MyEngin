@@ -358,7 +358,7 @@ sequenceDiagram
 
 - **消失後は D3D を呼ばない。** `EngineLoop` は検出したフレームの残りで `PumpDebugMessages` も呼ばない。
 - **Debug / Release の一致。** デバイス作成の分岐は構成値（`--warp`）によるもので、Debug / Release で変わるのはデバッグレイヤの有無だけ（診断出力のみ）。
-- **`RenderTexture::ReadbackRgba8`、`VolumeTexture::Readback*` は GPU を完全に待つ。** 毎フレームの経路から呼ばない（検証・撮影専用）。`VolumeTexture::ReadbackBytes` は CPU 配列と `memcmp` できる並び（x が最内、次に y、最後に z）で返し、`SysMemPitch` / `SysMemSlicePitch` の取り違えを捕まえる唯一の網になっている（コメント）。
+- **`RenderTexture::ReadbackRgba8`、`VolumeTexture::ReadbackTexel` / `ReadbackBytes` は GPU を完全に待つ。** 毎フレームの経路から呼ばない（検証・撮影専用）。`VolumeTexture::ReadbackBytes` は CPU 配列と `memcmp` できる並び（x が最内、次に y、最後に z）で返し、`SysMemPitch` / `SysMemSlicePitch` の取り違えを捕まえる唯一の網になっている（コメント）。
 - **`VolumeTexture` の UAV ロード。** FL11_0 の typed UAV ロード（`RWTexture3D` からの読み）は R32_FLOAT / UINT / SINT 限定。フロクセルの各パスは UAV へ書いて SRV で読むだけなのでこの制限に当たらない（コメント）。
 - **`ShadingModel` の番号を変えない。** cooked キャッシュに `Material` が `memcpy` で丸ごと書かれる（[GpuResources.md](GpuResources.md) §4.4）。
 - **`ParseReflectionClassJson` / `ParseShadingModelJson` は例外を投げない。** 呼び元の `ParseMaterialJson` は try の外なので、ここで nlohmann の `type_error` が飛ぶとマテリアル 1 枚で起動ごと落ちる。範囲外の `reflectionClass` はクランプせず既定値（4）+ 警告にする。`-1` が 0（Hero、最も重いクラス）に丸まると、打ち間違いが静かにコストだけ増やすため（コメント）。これらのヘッダは nlohmann を引くので、`.mat.json` を読む 2 か所だけが include する。
