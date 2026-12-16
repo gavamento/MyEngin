@@ -29,10 +29,10 @@
 
 | 子フォルダ | ファイル数 | 行数の概数 |
 |---|---|---|
-| `Rigid/` | 33 | 約 24,000（うち `PhysicsSelfTest.cpp` が約 9,300、`PhysicsSystem.cpp` が約 4,900、`Shapes.cpp` が約 2,600） |
-| `Fracture/` | 22 | 約 9,600 |
-| `Collider/` | 22 | 約 4,100 |
-| `Xpbd/` | 7 | 約 1,600 |
+| `Rigid/` | 24 | 約 20,400（うち `PhysicsSelfTest.cpp` が約 9,300、`PhysicsSystem.cpp` が約 4,900、`Shapes.cpp` が約 2,600） |
+| `Fracture/` | 20 | 約 10,300 |
+| `Collider/` | 18 | 約 4,100 |
+| `Xpbd/` | 6 | 約 1,600 |
 | `Ragdoll/` | 6 | 約 1,000 |
 
 ## 3. 全体図
@@ -125,16 +125,16 @@ flowchart TD
     J --> K["位置・姿勢の積分"]
 ```
 
-- `substeps` の既定値は `PhysicsEnvironmentComponent.substeps = 4`、上限は `kMaxSubsteps`。環境コンポーネントが無ければ 1。
+- `substeps` の既定値は `PhysicsEnvironmentComponent.substeps = 4`、上限は `kMaxSubsteps`（16）。環境コンポーネントが無ければ 1。
 - XPBD の `Predict` は剛体の速度積分の直後、`Solve` は剛体ソルバと位置補正の後で、CCD と位置積分の前（[Xpbd/README.md](Xpbd/README.md)）。
 
 ## 5. 前提と落とし穴
 
 - **決定論。** 物理は固定 60 Hz の Tick で動く。走査順は、`entity.index` 昇順などの明示キーで固定する。`Collider/` は凸包・BVH・SAT のいずれでも、同値のタイブレークを index の小さいほうに固定している。`Xpbd` は固定反復で早期終了しない。
-- **存在ゲート。** `RagdollComponent`、`Rigidbody` 以外の要素、XPBD の池、`StaticShapeSource`、破壊物は、無ければ該当の処理ごと通らない。既存シーンのハッシュを動かさないため。
+- **存在ゲート。** `RagdollComponent`、XPBD の池、`StaticShapeSource`、破壊物は、無ければ該当の処理ごと通らない。既存シーンのハッシュを動かさないため。
 - **sim 状態は 3 点セットで運ぶ。** ECS の外に状態を置く場合（`XpbdBackend` など）は、池・ハッシュ節・snapshot 節を同時に更新する（[Xpbd/README.md](Xpbd/README.md)）。
 - **ライブラリ注入。** `meshcol` / `convexcol` / `terraincol` / `shape2d` は、`SimInit.cpp` の `InstallSimLibraries` が起動時に `Install` し、`UninstallSimLibraries` が外す。メインスレッド専用（[Collider/ColliderLibraries.md](Collider/ColliderLibraries.md)）。
-- **並列化。** `engine_spec.md` §5.4 は、剛体ソルバと XPBD を、並列化しない対象（逐次のまま）として挙げている。
+- **並列化。** `engine_spec.md` §5.4 の表は、剛体ソルバと XPBD を「Serial on purpose」（意図的に逐次）の列に挙げている。
 
 ## 6. テスト
 
