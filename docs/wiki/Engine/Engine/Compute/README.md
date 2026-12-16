@@ -36,7 +36,7 @@
 | [カーネル.md](カーネル.md) | `*.kernel.hlsl` の検査（`KernelLint`、`KernelParser`）、C# 変換、C++ カーネル表の生成、ソースハッシュ、`KernelRunner` |
 | [スクリプト連携.md](スクリプト連携.md) | C++ / C# スクリプトからの呼び出し経路、登録、宣言、ホットリロード |
 | [設定とインスペクター.md](設定とインスペクター.md) | `ComputeSettings`（`project_settings.json`）、`ComputeInspectorRows` |
-| [テスト.md](テスト.md) | 9 本の `*SelfTest` が固定している性質 |
+| [テスト.md](テスト.md) | 7 組の `*SelfTest` が固定している性質 |
 
 ## 3. 構成ファイル
 
