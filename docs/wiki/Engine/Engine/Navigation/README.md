@@ -144,7 +144,7 @@ sequenceDiagram
 
 - **履歴依存の除去が決定性の要**。`dtNavMesh` のリンク順は `addTile` / `removeTile` の履歴で変わり、A\* の同点の選び方が変わる。`NavTileStore::Commit` が全タイルをスロット番号順に入れ直して履歴を消す。詳細は [NavTileStore](NavTileStore.md)。
 - **Recast のパッチ 6 件**が前提。状態の保存のため `MAX_ITERS_PER_UPDATE` を実質無制限にし（経路要求を同じ update で完走させる）、`dtLocalBoundary` に `friend` を足している。Recast を更新するときは [`PATCHES.md`](../../../../../external/recastnavigation/PATCHES.md) を引き継ぐ。
-- **ベイクは sim の外**。ベイクの `NavBakeTileLayers`、`NavGenerateLinks` はワーカースレッドから呼べる（World に触れない）。`NavPrepareBakeInputs` と `NavCollectTriangles` は `MeshCollider` などの資産を引くのでメインスレッド専用。
+- **ベイクは sim の外**。ベイクの `NavBakeTileLayers`、`NavGenerateLinks` はワーカースレッドから呼べる（World に触れない）。`NavPrepareBakeInputs` と `NavCollectTriangles` は `MeshColliderLibrary` などの資産を引くのでメインスレッド専用。
 - **`.mnav` の読み込みはメインスレッド専用**（ファイル I/O とログ）。`NavSystem::Update` が `SyncSurfaces` で読む。
 - **ベイクの結果が変わる変更**（入力収集、Recast 設定、球の分割数）をしたら `NavMeshAsset::kNavBakeVersion` を上げる。入力ハッシュに混ざるので、版が違えば別のファイルになる。
 - **ビット一致の根拠は実測**。ADR-023 決定 2 によれば、Debug / Release の Editor と Server.exe で `NavDeterminismSelfTest` のハッシュ 16 個が一致した。`/fp:precise` と `/arch` が前提で、`Common.props` を変えた構成では再確認が要る。
@@ -166,7 +166,7 @@ sequenceDiagram
 | [`NavAgentSelfTest.cpp`](../../../../../src/Engine/Engine/Navigation/NavAgentSelfTest.cpp) | `RunNavAgentSelfTest` | 庭（段差・坂・孤島・NoPath・Inactive・Idle）、傾斜設定、段差の量子化、すれ違い、スナップショットの Nav 節（空の `NavSystem` へ復元して連続実行と一致）、Presence gate、容量 128、障害物、表示、高さ、形状、TileCache の更新時間、詰まり検出、Modifier とフィルタ、Link（3 種、実行時の編集、渡りの途中の復元、削除・移動、警告、親付き）、スクリプト API（12、12b、12c）、細かい制御（13a〜13g）、Link の自動生成（14） |
 | [`GridNav2DSelfTest.cpp`](../../../../../src/Engine/Engine/Navigation/GridNav2DSelfTest.cpp) | `RunGridNav2DSelfTest` | 穴・段差のジャンプ、到達不能、展開上限、Inactive、2 ワールド並走のハッシュ一致、スナップショット往復 |
 
-`NavAgentSelfTest` の項目番号はソースの `// ---- N.` コメントのとおり。登録は [`SelfTestSuites.cpp`](../../../../../src/Editor/SelfTest/SelfTestSuites.cpp)。ADR-023 によると `tools\replay_verify.bat` の `nav` ジョブ（`--nav-demo`）も Debug・Release・Server.exe で PASS している（M82j、M84 の時点）。
+`NavAgentSelfTest` の項目番号はソースの `// ---- N.` コメントのとおり。登録は [`SelfTestSuites.cpp`](../../../../../src/Editor/SelfTest/SelfTestSuites.cpp) で、層は `navdeterminism`・`navsurface`・`gridnav2d` が Fast、`navagent` が Full。`naveditor`（`RunNavEditorSelfTest`）もあるがこのフォルダの外にあり、本書の対象外。ADR-023 によると `tools\replay_verify.bat` の `nav` ジョブ（`--nav-demo`）も Debug・Release・Server.exe で PASS している（M82j、M84 の時点）。
 
 ## 10. 関連
 
