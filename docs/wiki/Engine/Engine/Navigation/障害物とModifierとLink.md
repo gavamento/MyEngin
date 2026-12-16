@@ -217,12 +217,14 @@ flowchart TD
 
 | テスト | 内容 |
 |---|---|
-| `NavAgentSelfTest` 節6系（6, 6b, 6c, 6d） | 障害物、Modifier の差分と適用 |
-| `NavAgentSelfTest` 節10系 | Link の渡り（Jump、Manual など） |
-| `NavAgentSelfTest` 節13系 | フィルタ、生成 Link など（詳細な対応は未確認） |
-| `NavSurfaceSelfTest` | Surface ごとの絞り込み |
-
-節の対応は見出しだけを確認した。個別の検証内容は未確認。
+| `NavAgentSelfTest` 節6 | 障害物を経路上に置くと迂回し、外すと元の経路へ戻る |
+| `NavAgentSelfTest` 節6c | y 回転した箱は実形のまま切る。Surface の範囲外の障害物は付けない |
+| `NavAgentSelfTest` 節7 | 障害物の追加・移動・撤去の途中で SimSnapshot を撮って復元 |
+| `NavAgentSelfTest` 節10、10b | Modifier のコスト、重なる Modifier はキーの大きい方が勝つ |
+| `NavAgentSelfTest` 節10d | Modifier の SimSnapshot |
+| `NavAgentSelfTest` 節10f | `.navfilter.json` がコストを上書きし、通れないエリアを足す |
+| `NavAgentSelfTest` 節11、11b、11e | Link の渡り、実行時の編集、つながらない Link の警告 |
+| `NavAgentSelfTest` 節14 | Link の自動生成（飛び降り、飛び越え） |
 
 ## 関連
 
