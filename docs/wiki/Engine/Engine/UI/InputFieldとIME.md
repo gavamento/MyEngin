@@ -22,7 +22,7 @@ IME とクリップボードは sim の外に置く。理由は、sim が外部�
 | `originalText` | 同 | 編集開始時の `text`。Escape で戻す |
 | `caret` / `selectionAnchor` | `int32_t` | コードポイント位置。同じ値なら選択なし |
 | `characterLimit` | `int32_t` | コードポイント数の上限。0 = 無制限（255 バイトの上限は常に効く） |
-| `contentType` / `lineType` | `int32_t` | `kInputContentStandard` / `Integer` / `Decimal` / `Alphanumeric` / `Password`（0〜4）、`kInputLineSingle` / `MultiSubmit` / `MultiNewline`（0〜2） |
+| `contentType` / `lineType` | `int32_t` | `kInputContentStandard` / `Integer` / `Decimal` / `Alphanumeric` / `Password`（0〜4）、`kInputLineSingle` / `kInputLineMultiSubmit` / `kInputLineMultiNewline`（0〜2） |
 | `repeatKey` / `repeatTicks` | `int32_t` | キーリピート中の VK と押し続けた Tick 数 |
 | `idleTicks` | `int32_t` | 最後の編集・キャレット移動からの Tick 数。点滅の位相 |
 | `editing` / `readOnly` / `restoreOnEscape` | `bool` | 編集中 / 編集を受けない / Escape で元へ戻す |

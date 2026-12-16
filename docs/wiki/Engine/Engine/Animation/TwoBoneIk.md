@@ -110,7 +110,7 @@ midGoal = pa + dir * along + bend * across
 endGoal = pa + dir * reach
 ```
 
-6. **根を回す。** `gaNew = RotateAboutOwnOrigin(ga, ShortestArc(pb - pa, midGoal - pa))`。`RotateAboutOwnOrigin` は行列に回転を後ろから掛けて平行移動の行を元の位置に戻す。局所行列は `gaNew * inverse(parentGlobal(a))`。
+6. **根を回す。** `gaNew = RotateAboutOwnOrigin(ga, ShortestArc(pb - pa, midGoal - pa))`。`RotateAboutOwnOrigin` は行列に回転を後ろから掛けて平行移動の行を元の位置に戻す。局所行列は `gaNew * inverse(親のグローバル)`。
 7. **中間を回す。** 根を回した後の `gbMoved = locals[b] * gaNew`、`gcMoved = locals[c] * gbMoved`。`gbNew = RotateAboutOwnOrigin(gbMoved, ShortestArc(gcMoved.pos - gbMoved.pos, endGoal - gbMoved.pos))`。局所行列は `gbNew * inverse(gaNew)`。
 8. **先端の回転（`useRotation` のとき）。** `gcNew = locals[c] * gbNew` を `XMMatrixDecompose` し、回転を `slerp(rotation, normalize(targetRotation), w)` に置き換え、拡大と平行移動はそのまま `S·R·T` で組み直す。局所行列は `gcWanted * inverse(gbNew)`。分解に失敗したら回転は触らない。先端の位置は中間が運ぶので、先端の位置を別に書かない。
 
@@ -129,7 +129,7 @@ d <  -0.999999:  axis = u x (1,0,0)（|axis|^2 < ε なら u x (0,1,0)）を正�
 
 ### `OffsetJointGlobal`
 
-`g = JointGlobalFromLocals(joint)`、`g.r[3] += offset`、`locals[joint] = g * inverse(parentGlobal)`。子孫は局所行列のまま追従するので、骨盤を下げると足まで付いてくる。
+`g = JointGlobalFromLocals(joint)`、`g.r[3] += offset`、`locals[joint] = g * inverse(親のグローバル)`。子孫は局所行列のまま追従するので、骨盤を下げると足まで付いてくる。
 
 ## 7. 足の接地（`FootIkSystem`）
 
