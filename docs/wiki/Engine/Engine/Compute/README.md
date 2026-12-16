@@ -159,7 +159,7 @@ classDiagram
 
 読んだ範囲で見つけたもの。
 
-- ADR-030 D7 は State のストアを `ComputeStateStore` と書くが、実装の型名は `ComputeBufferStore`（State と Fx の両方の表を持つ）。
+- ADR-030 D7 は State のストアを「ComputeStateStore」と書くが、実装の型名は `ComputeBufferStore`（State と Fx の両方の表を持つ）。
 - `ComputeBufferStore.h` のコメントは「ADR-030 D29」を参照するが、ADR-030 の見出しは D1〜D28 までで、D29 は D7 と D11 の本文中の言及にとどまる。内容（State と Fx を別の表と採番にする）は ADR の D11 に書かれている。
 
 ## 8. 関連
