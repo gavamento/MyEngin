@@ -75,20 +75,20 @@ classDiagram
 
 ```mermaid
 sequenceDiagram
-    participant Loop as "EngineLoop（フェーズ 2）"
+    participant Main as "EngineLoop（フェーズ 2）"
     participant DR as "DllReloader"
     participant FS as "ファイルシステム"
     participant SH as "ScriptHost"
     participant W as "World"
-    Loop->>DR: "Update()"
+    Main->>DR: "Update()"
     DR->>DR: "前回から 500ms 経ったか"
     DR->>FS: "GetWriteTime(GameLogic.dll)"
     alt "時刻が 0 か lastWriteTime_ と同じ"
-        DR-->>Loop: "false"
+        DR-->>Main: "false"
     else "変わった"
         DR->>FS: "ProbeWritable"
         alt "書き手がいる"
-            DR-->>Loop: "false（次フレーム再試行）"
+            DR-->>Main: "false（次フレーム再試行）"
         else "書き込み完了"
             DR->>FS: "CopyFile → cache\\hot\\p{pid}\\v{N}\\GameLogic.dll と .pdb"
             DR->>SH: "LoadModule(コピー)"
@@ -103,7 +103,7 @@ sequenceDiagram
                 SH-->>DR: "true"
                 DR->>DR: "lastWriteTime_ 更新<br>loadedHash_ = コピーのバイト列ハッシュ"
             end
-            DR-->>Loop: "結果"
+            DR-->>Main: "結果"
         end
     end
 ```
