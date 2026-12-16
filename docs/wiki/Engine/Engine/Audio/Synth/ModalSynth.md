@@ -213,7 +213,7 @@ ADR-020 決定 13 の規則を 1 箇所に集約している。`CollectModalImpa
 - Tick と Frame: `CollectModalImpacts` の結果は Tick 側（`!resim` のとき）でキューに積まれ、Frame 側で取り出されて鳴る。シミュレーション状態には何も書かない出力レーン。リシミュレーション中に積まない。
 - クールダウンは Tick 数で数える（`ModalOnCooldown`）。実時間ではない。
 - 衝撃のキューは上限（`kMaxPendingModalImpacts`）を超えると捨てる。統計の `dropped` に数える。
-- `BuildModes` の内部では `sinf` などを使わないが、`ModalSynthRender` は `std::sin` / `std::exp` / `std::tanh` を使う。ビット単位の再現は同一ビルド・同一環境での話。
+- `BuildModes` は乱数を使わない。`BuildModes` も `ModalSynthRender` も標準ライブラリの `exp` / `sin` / `tanh` などを使うため、ビット単位の再現は同一ビルド・同一環境での話。
 - `k` は圧縮済みの値で、そのまま振幅に効く。`ampScale` の較正はこの前提に立つ。`p` を変えるなら ADR-020 決定 10 を先に読むこと。
 - 参照材質の寸法 `refSizeL` は 0.3 から 0.6 へ変更された（ADR-020 決定 7）。`.dmnet` のヘッダが正本で、コードは `hdr.refSizeL` を読むだけ。
 - 波ショットは、モーダルの焼き込みが済んだ後だけ消す（ADR-020 決定 6）。未焼きの間は波がそのまま鳴る。
