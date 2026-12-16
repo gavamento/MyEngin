@@ -249,7 +249,7 @@ ADR-020 決定 13 の規則を 1 箇所に集約している。`CollectModalImpa
 | (6) | クールダウン |
 | (7) | `ResolveWaveShotSound` の消音（焼き込み後のみ） |
 | (8) | suspend でキューが空になる |
-| (9) | `ModalImpulseCurve`（`ImpulseCurve`） |
+| (9) | `ModalImpulseCurve` |
 
 どちらも、番号は本体のコメント見出しを読んだ範囲。各 `check` の中身は行単位では確認していない（未確認）。実行は `MYE_SELFTEST_ONLY=modalsynth,modalaudio` を付けて `Editor.exe --selftest`。
 
