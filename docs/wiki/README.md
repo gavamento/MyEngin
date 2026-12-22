@@ -58,14 +58,14 @@ flowchart TD
 
 | フォルダ | 内容 | 状態 |
 |---|---|---|
-| [Shaders/](Shaders/README.md) | `assets/shaders/` の HLSL | 未着手 |
-| [Shared/](Shared/README.md) | `EngineAPI.h` などの C ABI 境界 | 未着手 |
-| [Scripting/](Scripting/README.md) | CoreCLR と Roslyn による C# スクリプト | 未着手 |
-| [GameLogic/](GameLogic/README.md) | ユーザースクリプト DLL | 未着手 |
-| [Runtime/](Runtime/README.md) | エディタなしの実行ファイル | 未着手 |
-| [Server/](Server/README.md) | ヘッドレス専用サーバ | 未着手 |
-| [Launcher/](Launcher/README.md) | ランチャーとインストール処理 | 未着手 |
-| [Editor/](Editor/README.md) | エディタ本体、ウィンドウ、変更追跡、ソース管理 | 未着手 |
+| [Shaders/](Shaders/README.md) | `assets/shaders/` の HLSL | ✅ |
+| [Shared/](Shared/README.md) | `EngineAPI.h` などの C ABI 境界 | ✅ |
+| [Scripting/](Scripting/README.md) | CoreCLR と Roslyn による C# スクリプト | ✅ |
+| [GameLogic/](GameLogic/README.md) | ユーザースクリプト DLL | ✅ |
+| [Runtime/](Runtime/README.md) | エディタなしの実行ファイル | ✅ |
+| [Server/](Server/README.md) | ヘッドレス専用サーバ | ✅ |
+| [Launcher/](Launcher/README.md) | ランチャーとインストール処理 | ✅ |
+| [Editor/](Editor/README.md) | エディタ本体、ウィンドウ、変更追跡、ソース管理 | ✅ |
 
 ## この wiki の読み方
 

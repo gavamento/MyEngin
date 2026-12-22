@@ -52,7 +52,7 @@ flowchart TD
 4. [Passes](Passes/README.md) で、パスごとの入力・出力・アルゴリズムを読む。
 5. [PostFx](PostFx/README.md) と [RayTracing](RayTracing/README.md) を読む。
 
-HLSL のシェーダー自体は `assets/shaders/` にあり、解説は [Shaders](../../Shaders/README.md) に置く予定である（未作成）。
+HLSL のシェーダー自体は `assets/shaders/` にあり、解説は [Shaders](../../Shaders/README.md) にある。
 
 ## 4. 関連
 
