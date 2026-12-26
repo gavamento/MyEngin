@@ -10,6 +10,9 @@ use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
 use serde_json::{json, Value};
+use windows_sys::Win32::Foundation::LocalFree;
+use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
+use windows_sys::Win32::Security::{EqualSid, PSID};
 
 use mye_track::client::{read_service_json, Client};
 use mye_track::pipe::{current_user_sid, open_client, pipe_name, read_dacl_sddl};
@@ -295,6 +298,28 @@ fn idle_service_stops_itself_and_leaves_service_stop() {
     assert!(!Paths::for_project(&project).dir.join("service.json").exists(), "service.json が残った");
 }
 
+/// SDDL の SID 文字列 2 つが同じ SID を指すか。
+/// Windows は SDDL を書き出すとき、よく知られた SID を 2 文字の略号に置き換える (組み込み Administrator の
+/// `S-1-5-21-...-500` は `LA`)。綴りではなく、SID に戻して比べる。
+fn is_same_sid(a: &str, b: &str) -> bool {
+    fn parse(text: &str) -> PSID {
+        let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut sid: PSID = std::ptr::null_mut();
+        // SAFETY: wide は NUL 終端。確保された SID は呼び出し側が LocalFree で解放する
+        let ok = unsafe { ConvertStringSidToSidW(wide.as_ptr(), &mut sid) };
+        assert!(ok != 0, "SID に戻せない: {text}: {}", std::io::Error::last_os_error());
+        sid
+    }
+    let (a, b) = (parse(a), parse(b));
+    // SAFETY: どちらも ConvertStringSidToSidW が返した有効な SID。比べた後に 1 回だけ解放する
+    unsafe {
+        let same = EqualSid(a, b) != 0;
+        LocalFree(a);
+        LocalFree(b);
+        same
+    }
+}
+
 #[test]
 fn pipe_is_owner_only_and_refuses_remote_clients() {
     let project = temp_project("acl");
@@ -308,7 +333,15 @@ fn pipe_is_owner_only_and_refuses_remote_clients() {
     let sid = current_user_sid().unwrap();
     assert!(sddl.starts_with("D:P("), "{sddl}");
     assert_eq!(sddl.matches('(').count(), 1, "許可が 1 件ではない: {sddl}");
-    assert!(sddl.starts_with("D:P(A;") && sddl.ends_with(&format!(";;;{sid})")), "{sddl}");
+    let trustee = sddl
+        .strip_prefix("D:P(A;")
+        .and_then(|ace| ace.strip_suffix(')'))
+        .and_then(|ace| ace.rsplit_once(";;;"))
+        .map(|(_, trustee)| trustee)
+        .unwrap_or_else(|| panic!("許可の ACE ではない: {sddl}"));
+    assert!(is_same_sid(trustee, &sid), "自分 ({sid}) 以外への許可: {sddl}");
+    // 比べ方が甘くない (別の SID を同じと見なさない)。WD = Everyone
+    assert!(!is_same_sid("WD", &sid), "{sid}");
     drop(file);
 
     // `\\localhost\pipe\...` (リモート経由の形) は開けない。PIPE_REJECT_REMOTE_CLIENTS の有無は
