@@ -199,9 +199,12 @@ jobs:
       - name: package contents
         shell: pwsh
         run: |
-          $need = @('Runtime.exe', 'GameLogic.dll', 'assets\shaders', 'assets\scenes', 'assets\scenes\main.scene.json', 'assets\content_manifest.json')
+          # 起動シーンは元の名前のまま入り、どれかは boot_scene.json が指す (main.scene.json へはコピーしない)
+          $need = @('Runtime.exe', 'GameLogic.dll', 'assets\shaders', 'assets\scenes\ui_probe.scene.json', 'assets\boot_scene.json', 'assets\content_manifest.json')
           $missing = $need | Where-Object { -not (Test-Path "cache\dist_ci\$_") }
           if ($missing) { throw "package is missing: $($missing -join ', ')" }
+          $boot = (Get-Content -Raw 'cache\dist_ci\assets\boot_scene.json' | ConvertFrom-Json).bootScene
+          if ($boot -ne 'scenes/ui_probe.scene.json') { throw "boot_scene.json points to '$boot', expected scenes/ui_probe.scene.json" }
           # M66a: 配布物に開発用の道具とリポジトリを混ぜない。--package は明示コピーなので
           # 現状は素通りするが、コピー規則を足したときに黙って入り込むのを止める
           # M104u: 追跡サービスと履歴 (.mye) もゲーム配布物へ入れない (要求 §14.2)
