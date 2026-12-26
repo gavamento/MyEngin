@@ -251,7 +251,7 @@ struct FakeAwsWorld
         if (!loggedIn) {
             return Fail("ExpiredTokenException", "GameLift", "The security token included in the request is expired");
         }
-        const std::string op(args[1].begin(), args[1].end());
+        const std::string op = WideToUtf8(args[1]);
         const std::string fleetArg = ArgValue(args, L"--fleet-id");
         if (op == "list-locations") {
             r.out = R"({"Locations":[)";
