@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "Editor/Tools/GameLift/GameLiftHost.h"
+#include "Engine/Platform/PathUtil.h"
 
 namespace mye {
 namespace flowtest {
@@ -199,7 +200,7 @@ struct FakeAwsWorld
     {
         for (size_t i = 0; i + 1 < args.size(); ++i) {
             if (args[i] == name) {
-                return std::string(args[i + 1].begin(), args[i + 1].end());
+                return WideToUtf8(args[i + 1]);
             }
         }
         return std::string();
