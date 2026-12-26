@@ -232,6 +232,10 @@ private:
 
         STARTUPINFOEXW si = {};
         si.StartupInfo.cb = sizeof(si);
+        // 標準ハンドルは空のまま「指定した」ことにする。指定しないと、Editor の標準出力がファイルやパイプへ向いているとき、
+        // bInheritHandles = FALSE でもその値が子へ写り、子の出力が疑似コンソールではなく Editor のリダイレクト先へ流れる。
+        // 空なら、コンソールの子は起動時に自分のコンソール (= 疑似コンソール) を開く
+        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
         si.lpAttributeList = attrs;
 
         std::wstring cmdline = QuoteCommandLineArg(Utf8ToWide(spec.exePath));
