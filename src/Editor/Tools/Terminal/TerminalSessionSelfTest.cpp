@@ -307,6 +307,8 @@ void TestSessionFailures(const auto& check)
 }
 
 // ---- 実 ConPTY ----
+// 標準出力をリダイレクトした起動 (`Editor.exe --selftest-full > log.txt`、CI) でも通ること。
+// 子がリダイレクト先を引き継ぐと、マーカーは画面に出ずログへ流れる
 
 constexpr auto kConPtyTimeout = std::chrono::seconds(15);
 
